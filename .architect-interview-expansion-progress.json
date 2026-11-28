@@ -1133,10 +1133,21 @@
       "completed_at": "2026-11-28T06:38:11.637Z",
       "original_blob_sha": "153dfec725b908930243ff9524516bc6df723512",
       "content_blob_sha": "e73b33e95fa770cd37f1f8ebd26371664fddd1c8",
-      "commit_sha": null,
+      "commit_sha": "1b5e37392f28bb428379f47d06cdfbe3fe0e0a24",
       "sha_note": "Resolve own commit via progress-file history; self commit SHA cannot be embedded.",
       "coverage": "原位覆盖四类模型、推理适用场景、多模态四类场景及媒体治理、七项能力边界、风险分层、路由降级与评估；补充机制、确定性验证、事务幂等、成本推导、完整面试追问和10道答案自测。",
       "checks": "逐节自足性、原主题覆盖、研究结论范围、教学数字、伪代码流程、Markdown标题围栏链接及重复内容检查；一手论文核验；伪代码未运行，未调用模型或业务API。"
+    },
+    {
+      "path": "03-AI全栈架构/01-AI与大模型基础/04-Fine-tuning、Prompt-Engineering与RAG的选择.md",
+      "status": "completed",
+      "completed_at": "2026-11-28T12:35:08.186Z",
+      "original_blob_sha": "714dc08eb6576535b89fc1094c188bb07da8b229",
+      "content_blob_sha": "33fb8f1de28d8c822e6af660f74be782455abfbb",
+      "commit_sha": null,
+      "sha_note": "Resolve own commit via progress-file history; self commit SHA cannot be embedded.",
+      "coverage": "原位覆盖三种手段、六类选择、组合方案、七步微调流程、RAG完整链路与代价、五类常见错误；补充SFT/LoRA/DPO机制、权限删除与数据血缘、金标准归因、成本、完整面试追问和10道答案自测。",
+      "checks": "逐节自足性、原主题覆盖、研究范围、LoRA参数算术、流程与失败语义、标题围栏链接和重复检查；一手论文核验；伪代码未运行，未执行模型训练或业务操作。"
     }
   ],
   "content_standard": "self-contained-interview-preparation-v2",
