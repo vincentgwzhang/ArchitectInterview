@@ -1188,10 +1188,21 @@
       "completed_at": "2026-11-29T12:34:22.084Z",
       "original_blob_sha": "c17cdd0347f6a2bfc74c4a4465bc6d0218ce1267",
       "content_blob_sha": "c16d69f04d8800a32204ae8e30edf14737ba3880",
-      "commit_sha": null,
+      "commit_sha": "49ee3b2c9397bc19cf16dc3858bc0be91c741c97",
       "sha_note": "Resolve own commit via progress-file history; self commit SHA cannot be embedded.",
       "coverage": "原位覆盖语义弱点、BM25与关键词、Weighted/RRF/Learned融合、六类元数据过滤、Cross-encoder及LLM重排、完整流水线、四类多样性和五类评测指标；补充分析器、RRF算例、失败降级、金标准归因、完整面试追问及10道答案自测。",
       "checks": "逐节自足性、原知识点覆盖、RRF与指标算术、授权与失败语义、围栏标题链接及重复检查；官方RRF及Cross-encoder文档核验；未运行检索或模型实验，正文已注明。"
+    },
+    {
+      "path": "03-AI全栈架构/02-RAG系统设计/04-Query-Rewrite、Context-Compression与引用溯源.md",
+      "status": "completed",
+      "completed_at": "2026-11-29T18:38:25.143Z",
+      "original_blob_sha": "b462da710b38bd20c652f160d41d5bab9f889ebf",
+      "content_blob_sha": "ec16639d0b1b30d1797257cdf0b707993fd37b3e",
+      "commit_sha": null,
+      "sha_note": "Resolve own commit via progress-file history; self commit SHA cannot be embedded.",
+      "coverage": "原位覆盖独立查询、指代缩写多查询HyDE及分解、五类压缩、全部引用元数据及四维质量、点击高亮权限、证据不足与Lineage；补充保护字段、依赖覆盖、原文映射、分页状态、逐Claim支持校验、完整面试追问和10道答案自测。",
+      "checks": "逐节自足性、原主题覆盖、HyDE与引用研究范围、Token预算、JSON偏移示例及伪代码一致性、标题围栏链接重复检查；一手论文核验；未运行模型检索或压缩实验，正文已注明。"
     }
   ],
   "content_standard": "self-contained-interview-preparation-v2",
