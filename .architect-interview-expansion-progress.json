@@ -1177,10 +1177,21 @@
       "completed_at": "2026-11-29T06:36:48.098Z",
       "original_blob_sha": "07f3549f093b87f22ae8fa26fec822f30610e2b3",
       "content_blob_sha": "f9fedbd45b5ca87ff7fda472d768209429f16623",
-      "commit_sha": null,
+      "commit_sha": "be4d44af8c387e900be864f1274478ec2f92bc22",
       "sha_note": "Resolve own commit via progress-file history; self commit SHA cannot be embedded.",
       "coverage": "原位覆盖Embedding七维选型与Recall/MRR/nDCG、三种距离、Exact/HNSW/IVF/PQ、向量库运营选型、租户地域namespace冷热布局、并行版本蓝绿重建和ACL；补充公式算例、过滤召回、恢复TCO、完整面试追问与10道答案自测。",
       "checks": "逐节自足性、原主题覆盖、距离和容量算术、索引机制与厂商边界、伪代码一致性、标题围栏链接及重复检查；一手论文与官方项目文档核验；未运行Embedding数据库或ANN实验，已注明。"
+    },
+    {
+      "path": "03-AI全栈架构/02-RAG系统设计/03-语义检索、关键词检索、混合检索与重排序.md",
+      "status": "completed",
+      "completed_at": "2026-11-29T12:34:22.084Z",
+      "original_blob_sha": "c17cdd0347f6a2bfc74c4a4465bc6d0218ce1267",
+      "content_blob_sha": "c16d69f04d8800a32204ae8e30edf14737ba3880",
+      "commit_sha": null,
+      "sha_note": "Resolve own commit via progress-file history; self commit SHA cannot be embedded.",
+      "coverage": "原位覆盖语义弱点、BM25与关键词、Weighted/RRF/Learned融合、六类元数据过滤、Cross-encoder及LLM重排、完整流水线、四类多样性和五类评测指标；补充分析器、RRF算例、失败降级、金标准归因、完整面试追问及10道答案自测。",
+      "checks": "逐节自足性、原知识点覆盖、RRF与指标算术、授权与失败语义、围栏标题链接及重复检查；官方RRF及Cross-encoder文档核验；未运行检索或模型实验，正文已注明。"
     }
   ],
   "content_standard": "self-contained-interview-preparation-v2",
