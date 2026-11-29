@@ -1155,10 +1155,21 @@
       "completed_at": "2026-11-28T18:35:49.184Z",
       "original_blob_sha": "97bf997730231ece3b1bc85de993ddf25cb336db",
       "content_blob_sha": "57810d2b27702b49b2da9af2b99b9ce6c1d7c24e",
-      "commit_sha": null,
+      "commit_sha": "fb68a3a62e872f252c129af2c79d39f9a45c436f",
       "sha_note": "Resolve own commit via progress-file history; self commit SHA cannot be embedded.",
       "coverage": "原位覆盖九类选型维度、延迟分解、Token及TCO成本、Benchmark要求、级联路由、八类优化和决策记录；补充质量分段、TTFT/TPOT/P95、容量背压、缓存与配额并发、成本算例、完整面试追问及10道答案自测。",
       "checks": "逐节自足性、原主题覆盖、指标边界、成本与延迟算术、研究适用范围、标题围栏链接及重复内容检查；一手论文核验；未调用模型API或运行真实压测，教学数字已明确。"
+    },
+    {
+      "path": "03-AI全栈架构/02-RAG系统设计/01-文档采集、清洗、切分、元数据与版本管理.md",
+      "status": "completed",
+      "completed_at": "2026-11-29T00:31:50.681Z",
+      "original_blob_sha": "2a2671ecc18b00e222d3a42757578c7ab35e28b2",
+      "content_blob_sha": "85459a60eb7db1e35315f52a4bd60d07ccf3770c",
+      "commit_sha": null,
+      "sha_note": "Resolve own commit via progress-file history; self commit SHA cannot be embedded.",
+      "coverage": "原位覆盖接入全链路、来源与增量删除权限限流Webhook、稳定ID校验摘要、解析清洗OCR定位、五类分块与Overlap、全部元数据、版本切换墓碑与七项监控；补充游标事务、幂等乱序恢复、ACL屏障、跨索引发布协议、完整面试追问和10道答案自测。",
+      "checks": "逐节自足性、原知识点覆盖、HTTP与Graph一手来源范围、分块算术、JSON与伪代码一致性、标题围栏链接及重复检查；未运行连接器OCR或索引实验，已明确说明。"
     }
   ],
   "content_standard": "self-contained-interview-preparation-v2",
