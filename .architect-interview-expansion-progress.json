@@ -1210,10 +1210,21 @@
       "completed_at": "2026-11-30T00:39:03.672Z",
       "original_blob_sha": "247fe96a2bf18f2f156032d8ca03e66dc7a56cc2",
       "content_blob_sha": "9776eb042117676eb1f1e238e7b9748a21a1825b",
-      "commit_sha": null,
+      "commit_sha": "410b4f00f99b0f774572dd92636ac1843df456f4",
       "sha_note": "Resolve own commit via progress-file history; self commit SHA cannot be embedded.",
       "coverage": "原位覆盖五层评估、样本来源与全部字段、固定回归和挑战集、七类检索与全部生成指标、裁判五项控制、六类线上信号、六组件实验及五项发布门禁；补充公式分母、拒答覆盖、未知裁判、统计与反事实诊断、安全回滚、完整面试追问与10道答案自测。",
       "checks": "逐节自足性、原主题覆盖、指标算术与空分母边界、研究版本范围、JSON夹具与伪代码一致性、标题围栏链接及重复检查；一手Ragas/ALCE论文核验；未执行RAG裁判或线上实验，正文已注明。"
+    },
+    {
+      "path": "03-AI全栈架构/03-Agent与工具调用/01-Function-Calling、Tool-Use与结构化参数校验.md",
+      "status": "completed",
+      "completed_at": "2026-11-30T12:37:41.883Z",
+      "original_blob_sha": "e8e0dd8e1e130e7404023c1d47f5cff45641c5e6",
+      "content_blob_sha": "bd89daa1b896aad36cbf5f6b4ae5484cf165eb12",
+      "commit_sha": null,
+      "sha_note": "Resolve own commit via progress-file history; self commit SHA cannot be embedded.",
+      "coverage": "原位覆盖调用闭环、安全边界、单职责Schema、八类校验、结构结果与注入、五类原失败和审计字段；补版本兼容、TOCTOU、审批绑定、并发幂等与未知结果恢复、预算成本、五组面试追问与十道推理答案。",
+      "checks": "逐节自足性与原主题覆盖、JSON样例和伪代码边界、六围栏配对、标题链接及重复检查；JSON Schema2020-12及MCP2025-06-18一手来源核验；未运行伪代码或调用模型/业务API，正文已注明。"
     }
   ],
   "content_standard": "self-contained-interview-preparation-v2",
