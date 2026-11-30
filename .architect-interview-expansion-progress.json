@@ -1199,10 +1199,21 @@
       "completed_at": "2026-11-29T18:38:25.143Z",
       "original_blob_sha": "b462da710b38bd20c652f160d41d5bab9f889ebf",
       "content_blob_sha": "ec16639d0b1b30d1797257cdf0b707993fd37b3e",
-      "commit_sha": null,
+      "commit_sha": "4f815130c00be3d8197716a6473764431a760306",
       "sha_note": "Resolve own commit via progress-file history; self commit SHA cannot be embedded.",
       "coverage": "原位覆盖独立查询、指代缩写多查询HyDE及分解、五类压缩、全部引用元数据及四维质量、点击高亮权限、证据不足与Lineage；补充保护字段、依赖覆盖、原文映射、分页状态、逐Claim支持校验、完整面试追问和10道答案自测。",
       "checks": "逐节自足性、原主题覆盖、HyDE与引用研究范围、Token预算、JSON偏移示例及伪代码一致性、标题围栏链接重复检查；一手论文核验；未运行模型检索或压缩实验，正文已注明。"
+    },
+    {
+      "path": "03-AI全栈架构/02-RAG系统设计/05-RAG评估：召回率、相关性、忠实度与答案质量.md",
+      "status": "completed",
+      "completed_at": "2026-11-30T00:39:03.672Z",
+      "original_blob_sha": "247fe96a2bf18f2f156032d8ca03e66dc7a56cc2",
+      "content_blob_sha": "9776eb042117676eb1f1e238e7b9748a21a1825b",
+      "commit_sha": null,
+      "sha_note": "Resolve own commit via progress-file history; self commit SHA cannot be embedded.",
+      "coverage": "原位覆盖五层评估、样本来源与全部字段、固定回归和挑战集、七类检索与全部生成指标、裁判五项控制、六类线上信号、六组件实验及五项发布门禁；补充公式分母、拒答覆盖、未知裁判、统计与反事实诊断、安全回滚、完整面试追问与10道答案自测。",
+      "checks": "逐节自足性、原主题覆盖、指标算术与空分母边界、研究版本范围、JSON夹具与伪代码一致性、标题围栏链接及重复检查；一手Ragas/ALCE论文核验；未执行RAG裁判或线上实验，正文已注明。"
     }
   ],
   "content_standard": "self-contained-interview-preparation-v2",
