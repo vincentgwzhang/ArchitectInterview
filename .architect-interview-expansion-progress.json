@@ -1221,10 +1221,21 @@
       "completed_at": "2026-11-30T12:37:41.883Z",
       "original_blob_sha": "e8e0dd8e1e130e7404023c1d47f5cff45641c5e6",
       "content_blob_sha": "bd89daa1b896aad36cbf5f6b4ae5484cf165eb12",
-      "commit_sha": null,
+      "commit_sha": "5c5485fdd619d25116b6ebea6199f1cb6abb50ed",
       "sha_note": "Resolve own commit via progress-file history; self commit SHA cannot be embedded.",
       "coverage": "原位覆盖调用闭环、安全边界、单职责Schema、八类校验、结构结果与注入、五类原失败和审计字段；补版本兼容、TOCTOU、审批绑定、并发幂等与未知结果恢复、预算成本、五组面试追问与十道推理答案。",
       "checks": "逐节自足性与原主题覆盖、JSON样例和伪代码边界、六围栏配对、标题链接及重复检查；JSON Schema2020-12及MCP2025-06-18一手来源核验；未运行伪代码或调用模型/业务API，正文已注明。"
+    },
+    {
+      "path": "03-AI全栈架构/03-Agent与工具调用/02-Workflow、Agent、Planner与状态机的区别.md",
+      "status": "completed",
+      "completed_at": "2026-11-30T18:37:17.186Z",
+      "original_blob_sha": "48d9803785667613803823ab59834d88c8996e6a",
+      "content_blob_sha": "9db9a63e9e5e3ab06828e89754b024c025f2ffa0",
+      "commit_sha": null,
+      "sha_note": "Resolve own commit via progress-file history; self commit SHA cannot be embedded.",
+      "coverage": "原位覆盖Workflow局部模型与门禁、Agent动态策略、PlannerExecutor与Replan、状态事件迁移、四类选择、七项Loop控制、Checkpoint恢复及全部评估指标；补计划依赖版本、CAS取消竞态、Outbox租约栅栏与未知结果对账、混合演进、五组完整面试追问和十道推理答案。",
+      "checks": "全正文逐节自足性、原主题覆盖、状态表与伪代码一致性、四围栏标题链接重复检查；Anthropic工程分类及W3CSCXML1.0一手来源核验；伪代码和故障实验未运行，正文注明。"
     }
   ],
   "content_standard": "self-contained-interview-preparation-v2",
