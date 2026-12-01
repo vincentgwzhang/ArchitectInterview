@@ -1243,10 +1243,21 @@
       "completed_at": "2026-12-01T00:36:55.166Z",
       "original_blob_sha": "30c4216d6adc9a9c5dc625135276765a67e5c9cf",
       "content_blob_sha": "e4d0cd13aab3521b53ffd0c15dbe06bdb16b5cc9",
-      "commit_sha": null,
+      "commit_sha": "d57c3cd2e9cb699251ffa326ac9d9ac25c975269",
       "sha_note": "Resolve own commit via progress-file history; self commit SHA cannot be embedded.",
       "coverage": "原位覆盖五类Memory、会话全部记录与并发重试顺序、五种长会话管理、长期记忆字段与授权推断、时间语义重要性Pin检索、六项隐私及六类Context预算；补摘要失真/来源、候选写入与版本冲突、删除派生链与竞态、预算算例、评测排障、五组面试追问十道推理答案。",
       "checks": "全部正文逐节自足性、原主题覆盖、预算算术、JSON与伪代码一致性、四围栏标题链接重复检查；LostInMiddlev3及LangChain官方概念一手来源核验；未运行模型/索引/并发/删除实验，正文明确。"
+    },
+    {
+      "path": "03-AI全栈架构/03-Agent与工具调用/04-多Agent协作、任务分解与失败恢复.md",
+      "status": "completed",
+      "completed_at": "2026-12-01T06:32:51.461Z",
+      "original_blob_sha": "a4ff05be351db29b14756414053717875f2dc271",
+      "content_blob_sha": "edf800b0a5fdcb88e168c819474fdadfa267a224",
+      "commit_sha": null,
+      "sha_note": "Resolve own commit via progress-file history; self commit SHA cannot be embedded.",
+      "coverage": "原位覆盖适用边界、五类模式、七项TaskContract、DAGArtifact与Fanout、六项合并、七项恢复、最小权限与消息注入、SingleAgent基线全指标；补全图预算关键路径算例、TaskAttemptOperation区分、Outbox租约栅栏迟到结果、取消部分结果与升级、五组面试追问十道推理答案。",
+      "checks": "全部正文逐节自足性、原主题覆盖、预算与关键路径算术、JSON与接收伪代码边界、四围栏标题链接重复检查；Anthropic研究系统案例及AutoGenv2一手来源核验；未运行模型/编排/故障实验，正文明确。"
     }
   ],
   "content_standard": "self-contained-interview-preparation-v2",
