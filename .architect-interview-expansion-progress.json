@@ -1232,10 +1232,21 @@
       "completed_at": "2026-11-30T18:37:17.186Z",
       "original_blob_sha": "48d9803785667613803823ab59834d88c8996e6a",
       "content_blob_sha": "9db9a63e9e5e3ab06828e89754b024c025f2ffa0",
-      "commit_sha": null,
+      "commit_sha": "de9eca81f128ef9fb3e0d067df64bd8d97658f55",
       "sha_note": "Resolve own commit via progress-file history; self commit SHA cannot be embedded.",
       "coverage": "原位覆盖Workflow局部模型与门禁、Agent动态策略、PlannerExecutor与Replan、状态事件迁移、四类选择、七项Loop控制、Checkpoint恢复及全部评估指标；补计划依赖版本、CAS取消竞态、Outbox租约栅栏与未知结果对账、混合演进、五组完整面试追问和十道推理答案。",
       "checks": "全正文逐节自足性、原主题覆盖、状态表与伪代码一致性、四围栏标题链接重复检查；Anthropic工程分类及W3CSCXML1.0一手来源核验；伪代码和故障实验未运行，正文注明。"
+    },
+    {
+      "path": "03-AI全栈架构/03-Agent与工具调用/03-Memory、会话状态、长期记忆与上下文管理.md",
+      "status": "completed",
+      "completed_at": "2026-12-01T00:36:55.166Z",
+      "original_blob_sha": "30c4216d6adc9a9c5dc625135276765a67e5c9cf",
+      "content_blob_sha": "e4d0cd13aab3521b53ffd0c15dbe06bdb16b5cc9",
+      "commit_sha": null,
+      "sha_note": "Resolve own commit via progress-file history; self commit SHA cannot be embedded.",
+      "coverage": "原位覆盖五类Memory、会话全部记录与并发重试顺序、五种长会话管理、长期记忆字段与授权推断、时间语义重要性Pin检索、六项隐私及六类Context预算；补摘要失真/来源、候选写入与版本冲突、删除派生链与竞态、预算算例、评测排障、五组面试追问十道推理答案。",
+      "checks": "全部正文逐节自足性、原主题覆盖、预算算术、JSON与伪代码一致性、四围栏标题链接重复检查；LostInMiddlev3及LangChain官方概念一手来源核验；未运行模型/索引/并发/删除实验，正文明确。"
     }
   ],
   "content_standard": "self-contained-interview-preparation-v2",
