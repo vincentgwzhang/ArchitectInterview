@@ -1,57 +1,274 @@
 # 02. Java/Python AI Gateway、模型适配层与 API 设计
 
-## Gateway 职责
+## 一、AI Gateway 隔离变化，但不接管全部业务
 
-AI Gateway 统一：
+AI网关（AI Gateway）是业务系统访问模型服务的受控入口，将模型供应商协议转换为内部契约，同时执行路由、访问控制、预算和运行治理。它可以是独立服务，也可以先以共享模块落地；不是必须再部署一层HTTP代理才叫网关。
 
-- Provider/Model Routing。
-- Auth、Tenant、Quota、Rate Limit。
-- Prompt/Policy Version。
-- Streaming Protocol。
-- Retry、Timeout、Fallback。
-- Token/Cost/Trace。
-- Safety Filter 与 Data Redaction。
+如果每个业务Service分别接多个Model SDK，鉴权、重试、脱敏和费用统计容易各自实现，供应商升级也会散落到各处。集中入口有利于统一政策与审计，但同时增加网络跳数和公共故障面。网关应无状态扩容，将必要的运行、配额和计费状态外置，并避免把领域业务代码堆成难维护的“大一统AI服务”。
 
-不要让每个业务 Service 直接集成多个 Model SDK，形成重复逻辑和难以治理的数据流。
+本文以**虚构企业订单助手**说明：Java产品API核验用户是否可读订单，Python服务完成检索和模型工作流，AI Gateway选择合规模型并管理推理请求。真正退款仍调用订单/支付业务服务并受其授权约束。以下接口、数字和模型别名均为教学设计，未连接模型或使用任何API额度。
 
-## Java 与 Python
+### 1.1 八类职责怎样串成执行链
 
-- Java：企业 API、Spring Security、Transaction、强类型、现有 Microservice 生态。
-- Python：AI Library、Data Pipeline、Experiment 与 Model Serving 生态。
+| 职责 | 如何运作 | 不能误认为 |
+|---|---|---|
+| Provider/Model Routing | 先按数据与能力过滤，再按质量、延迟、费用选择 | 只选当前最便宜模型 |
+| Auth/Tenant/Quota/Rate Limit | 认证调用者，绑定租户，限频限并发，原子预留预算 | 模型参数自报租户可信 |
+| Prompt/Policy Version | 使用发布的不可变模板与政策快照，记录版本 | 任意业务都能覆盖系统规则 |
+| Streaming Protocol | 把供应商事件解析成内部事件并保留终态 | HTTP Chunk等于Token或业务事件 |
+| Retry/Timeout/Fallback | 按阶段和失败语义恢复，共用截止时间 | 所有5xx都可无限重试 |
+| Token/Cost/Trace | 每次尝试记录用量和关联ID，结算与对账 | 一次用户请求只有一次计费 |
+| Safety Filter | 检查请求与输出，必要时缓冲或拒绝 | 过滤器保证事实永远正确 |
+| Data Redaction | 在出站前最小化/替换敏感字段，控制映射还原 | 脱敏之后自动满足所有合规要求 |
 
-常见组合：Java 负责 Product API 和业务权限，Python 负责 Retrieval/Model Workflow，通过 versioned REST/gRPC/Event Contract 协作。也可按团队能力使用单一语言，避免无意义 Polyglot。
+典型路径是：认证与输入校验 → 业务授权后的数据准备 → 数据分类及能力检查 → 路由与预算准入 → 适配器请求 → 流解析与输出检查 → 终态保存及费用结算。网关可验证“调用者是否能使用退款工具”，但“是否能退这笔订单、还剩多少可退金额”必须由拥有资源的业务服务最终判断。
 
-## Adapter
+## 二、Java 与 Python：按边界拆分，不按语言刻板分工
 
-定义内部统一 Contract，但不要过度抽象到所有 Provider 的最低共同能力：
+Java常见优势是企业API、Spring Security、事务和现有微服务生态；Python常见优势是AI库、数据流水线、实验和模型服务生态。这是团队与库的工程条件，不是语言能力的绝对限制。Java能做检索和模型编排，Python也能提供鉴权API；业务合适且团队熟悉时，单一语言减少部署、排障与契约维护成本。
 
-```text
-generate(request)
-stream(request)
-embed(batch)
-invokeTools(request)
+常见组合是Java拥有Product API及业务权限，Python拥有Retrieval/Model Workflow，通过有版本REST、gRPC或事件契约通信。切分依据应是独立变更频率、资源模型、所有权和故障隔离，而非“涉及AI必须Python”。只有一个简单模型调用时，多拆一层服务可能没有收益。
+
+| 通信方式 | 适合什么 | 需要承担什么 |
+|---|---|---|
+| REST + JSON | 易调试、跨团队API、创建Run与状态查询 | Schema演进、错误契约、流解析和连接管理 |
+| gRPC | 内部强契约、代码生成、流式调用 | 双端工具链、代理兼容、状态码与Deadline配置 |
+| Event Contract | 长任务、异步恢复、解耦生产消费 | 重复/乱序、版本、持久状态和结果关联 |
+
+不要跨Java数据库事务等待Python模型结果。模型调用可能几十秒且不能随数据库回滚；先保存任务意图，释放事务，在外部执行，结果再短事务提交。若写业务数据和发任务消息必须一致，可用事务发件箱（Transactional Outbox）同事务保存，再可靠投递；消息可能重复，消费者按稳定业务ID去重。
+
+身份跨服务传递使用经验证的服务身份和受众/范围受限的用户委托。不能信任任意入站X-Tenant-ID，也不能把浏览器令牌无选择地转发给每个模型供应商。Trace Header用于关联，不能当授权证据。请求上下文在Java线程池、异步回调和Python协程间需正确传播与清理，避免线程复用导致租户串用。
+
+## 三、模型适配层：统一语义，保留差异
+
+### 3.1 接口不是简单改一下JSON字段名
+
+内部可提供四类能力：
+
+| 接口 | 输入与输出核心 | 易丢失的语义 |
+|---|---|---|
+| generate(request) | 消息/内容块、生成约束 → 完整结果 | 拒答、截断、结束原因和用量未知 |
+| stream(request) | 同类请求 → 有序事件 | 工具参数片段、终态、取消及流中错误 |
+| embed(batch) | 文本批次 → 对应向量与模型版本 | 输入顺序、部分失败、维度与归一化 |
+| invokeTools(request) | 工具声明及上下文 → 调用提议/编排结果 | 提议不等于已获准执行 |
+
+最好明确invokeTools到底只生成工具建议，还是还执行编排；若二者混用，调用者会误认为模型返回tool call就已完成动作。本文推荐适配层输出ToolProposal，由独立执行器验权执行，再把ToolResult返给模型。
+
+供应商事件可能把一个工具调用的JSON分成多段，适配器先按callId组装、大小限制和Schema校验，完成后才交执行器；不能边收到半个账户号边付款。文本Delta不能与工具参数Delta混用。结束原因统一为有语义的枚举，例如completed、length_limited、refused、tool_required、failed，保存受控原始码供排障，不把所有结束映射成“成功”。
+
+### 3.2 Capability Matrix决定可路由范围
+
+能力矩阵（Capability Matrix）记录模型版本对Tool、Reasoning、多模态、结构化输出、上下文上限、流式、区域及数据处理策略的支持。每项不仅是true/false，还要记录限制：支持哪些JSON Schema关键字、图片格式、工具并行数量、推理参数与输出预算关系。实际值来自锁定的供应商文档、版本和契约测试，不能从模型名字推断。
+
+不把所有供应商压到最低共同能力。例如用例要求严格Schema，就先排除不满足的模型，或通过经过评估的生成后验证/有限修正方案显式降级；不能悄悄把Schema当普通Prompt发送再宣称相同保证。多模态不能自动丢弃图片后回退文本，推理配置也不能机械映射成相同temperature。
+
+受控扩展可按provider namespace定义允许字段及Schema，只有授权服务能配置，版本化并记录。不要允许用户在extra={}透传baseURL、API Key、任意Header或安全开关，这会绕过网关。新增特性先在少数用例开放，成熟后再提升为公共契约，避免公共DTO变成所有SDK字段的大杂烩。
+
+Embedding需要特别区分“维度相同”和“空间兼容”。更换模型后即使输出同维度，也不能直接与旧索引混检；向量记录包含embedding版本与索引版本，新索引构建和验证后切换。embed(batch)要保持每条输入ID的结果对应，单条失败不能造成后续向量错位。
+
+## 四、API设计：客户端表达意图，服务端决定执行策略
+
+### 4.1 请求字段与可信来源
+
+请求可包含Conversation ID、Request ID、Use Case、Input、Allowed Tools、Response Schema和Deadline，但不是每个字段都允许客户端自由决定。客户端可请求一个工具子集，实际可用工具是它与当前用户权限、业务政策、Run状态允许集合的交集；Use Case必须在服务端注册。Schema可使用服务端批准的schemaRef，避免攻击者提交无限复杂或泄露数据的结构。
+
+虚构外部请求：
+
+```json
+{
+  "requestId": "req_demo_1",
+  "conversationId": "conv_demo_1",
+  "useCase": "order_assistant",
+  "input": [{"type": "text", "text": "查询我的订单发货状态"}],
+  "requestedTools": ["get_order"],
+  "responseSchemaRef": "order_answer_v2",
+  "timeoutMs": 15000
+}
 ```
 
-保留 Provider-specific Capability 的受控扩展。不同 Model 对 Tool、Reasoning、Multimodal 和 Structured Output 支持不同。
+身份与租户从可信认证上下文取得，不写在用户可篡改的body里作为最终真值。conversationId也必须检查所有者。服务端限制timeoutMs最大值，转换为本地截止预算并扣除已经消耗时间；客户端要求很长不代表服务器必须等待。
 
-## API
+具体Model由服务端映射到逻辑别名与发布版本。允许用户选择“更快/更详细”之类产品档位时，也只在已授权、合规和预算允许的集合内选择，不能用任意model字符串访问昂贵或禁用模型。
 
-请求包含 Conversation/Request ID、Use Case、Input、Allowed Tools、Response Schema 和 Deadline。服务端决定具体 Model，Client 不应随意指定昂贵或不合规 Model。
+创建请求可用POST /v1/ai/runs，返回runId与accepted；再GET状态、订阅事件和POST取消。创建入口使用幂等键并绑定租户、用例及规范化请求摘要：相同键相同请求返回原Run，相同键不同参数返回冲突。Request ID用于关联，幂等保证还需唯一约束和持久记录，不能仅记录一个字符串。
 
-Streaming 使用清晰 Event Envelope 与 Version。错误区分 Validation、Policy、Rate Limit、Provider、Timeout 和 Unknown Outcome。
+### 4.2 流式协议与终态
 
-## Reliability
+内部Event Envelope包含协议版本、runId、requestId、messageId、递增seq、eventType和payload。工具事件增加callId，费用事件说明usage是最终还是估计。协议版本和模型版本不同：更换供应商不必迫使客户端改事件解析。
 
-- Per-provider Timeout/Circuit Breaker。
-- 有界 Retry，只对安全错误。
-- Bulkhead 与 Tenant Quota。
-- Fallback 要通过质量评测。
-- Streaming Backpressure 与 Disconnect Cancellation。
+started、content.delta、tool.proposed、tool.result、completed、error、cancelled等事件定义状态迁移；网络EOF不表示completed。适配器解析供应商完整事件后再转换，代理缓冲和UTF-8半包不能泄露成业务事件。若输出安全要求必须看完整句段，可在网关缓冲到审核点再发，明确增加的首内容延迟。
 
-## Security
+断线续传依赖后端事件日志、授权游标及有效期；游标只重放已有事件，不重新生成。若日志过期，提供有版本快照或明确不可恢复。快照与订阅衔接须防漏号，终态后不继续附加新模型输出。
 
-集中执行 PII Redaction、Data Residency、Allowed Model、Tool Permission 和 Audit。Prompt/Response Log 默认不保存敏感全文。
+### 4.3 错误分类决定客户端能做什么
 
-## 总结
+| 错误 | 典型语义 | 恢复方式 |
+|---|---|---|
+| Validation | 输入、Schema、能力不匹配 | 修正请求，原非法动作不执行 |
+| Policy | 数据地域、内容或工具权限不允许 | 停止或提供合规替代，不换模型绕过 |
+| Rate Limit | 短期速率/并发限制 | 按等待信息和总Deadline有界重试 |
+| Quota | 预算或长期额度不足 | 不继续派发；等待获准调整或下一周期 |
+| Provider | 供应商暂时不可用或协议错误 | 根据阶段评估重试/合规回退 |
+| Timeout | 当前等待截止，执行可能仍在途 | 区分推理和业务操作，查询Run状态 |
+| Unknown Outcome | 副作用可能已发生但无确认 | 查询operationId或对账，禁止盲重做 |
 
-AI Gateway 把快速变化的 Model Provider 与业务系统隔离，同时集中治理安全、成本和可靠性。抽象应统一共同策略，但保留能力差异。
+HTTP流开始前可用合理状态码与application/problem+json表达错误。RFC9457的type、title、status、detail、instance帮助形成机器可读错误，额外code、retryable、traceId为应用扩展，不是RFC统一定义的重试政策。不要暴露供应商密钥、堆栈、内部URL和敏感Prompt。
+
+已经发出200流头后不能再改为HTTP500，此时用内部error终态表达。Safety Refusal是可区分的拒答结果，不能当provider unavailable再换一家绕过。对客户端的retryable标志应基于本次阶段，而不是仅依据底层HTTP码。
+
+## 五、路由、配额与成本：准入必须原子
+
+先以硬规则过滤不允许模型：数据驻留、敏感类别、工具/结构/多模态能力、许可证或合同限制。再依据该Use Case的质量门禁、剩余Deadline、负载和成功任务成本排序。质量不达标时，便宜且健康的模型仍不合格；数据地域不允许时，质量更高也不能选。
+
+配额（Quota）是较长周期预算，Rate Limit限制频率，Concurrency Limit限制同时运行数，三者不能互相替代。一个低QPS请求也可能输出很长消耗大量费用；一个短小请求洪峰又可能耗尽连接。按租户、用例和供应商设置隔离与公平队列，避免单个客户占满平台。
+
+调用前原子预留费用/Token预算，多个实例不能都读到同一余额后一起放行。教学算例：租户余额100单位，两请求各预留60，必须最多放行一个；其实际用40则结算40、释放20，余额剩60。只在调用结束后扣费会发生并发透支。预留与实际口径不同应说明，未知用量先保留待对账，不能因断流没有usage就计0。
+
+一次Run可能有多个供应商Attempt，每次都可能收费。记录估算输入、输出限制、缓存用量、推理用量（供应商可提供时）、定价版本和币种。Token不是跨模型通用单位，路由前可保守估算，路由后按该模型口径再次检查。定价变化应有版本，账单对账可纠正估计；不编造统一的“每千Token价格”。
+
+Prompt和Policy用不可变发布版本，请求开始固定所用版本便于追溯；安全紧急撤销可按明确政策阻止在途新动作，不因快照固定就放任禁用工具继续执行。配置更新需验证与小范围发布，异常配置不能瞬间使全平台选错地域或关闭校验。
+
+## 六、可靠性：一次总预算贯穿所有层
+
+### 6.1 Timeout、Deadline与取消
+
+Timeout是单次允许时长，Deadline是最晚等待时点。假设本次总预算15秒，鉴权和排队已耗2秒、检索耗3秒，剩10秒；若留1秒给输出检查，模型最多9秒，不能每层再拿15秒。使用单调时钟管理本机耗时，跨服务传剩余预算并按可信配置转换，避免直接相信有时钟偏差的客户端绝对时间。
+
+分别配置连接、首事件、流空闲和总截止；心跳可证明连接存活，不证明模型有内容进展。gRPC要显式设置Deadline，传播行为依语言实现配置核验，不能假设Java到Python所有链路自动一致。取消RPC后，应用派生的任务仍需检查取消并清理资源。
+
+浏览器断连可取消绑定的即时生成，但持久后台Run可按产品契约继续并供后续查询；两种语义必须明确。取消传播到模型和工具以减少无效消耗，不保证供应商立刻停止计费，更不回滚已完成业务写入。记录cancel requested、acknowledged与最终业务状态。
+
+### 6.2 Retry与Fallback不是同一个决定
+
+Retry（重试）在相同能力上重新尝试，Fallback（回退）切换模型或路径。只对确认可安全恢复的错误使用有界次数、指数退避和抖动；每次都消耗同一Deadline与预算。SDK、网关与业务服务若各重试3次，嵌套可能放大为27次调用，需确定一个主要重试Owner并核验底层默认行为。
+
+收到首个对客户端可见delta前，若无副作用且政策允许，可以有限重试或回退；生成可能已经计费，应计入成本。首个delta之后静默换模型并接着拼文本，会混合不兼容回答、工具调用ID和引用，应结束原attempt，明确失败或新建答案分支。若采用全量缓冲验证后输出，则对用户不可见前可重试，但费用和安全规则仍需满足。
+
+回退必须通过目标用例的离线质量评估，覆盖指令遵循、工具、Schema、语言、敏感数据和拒答边界。不能从“两个模型都支持chat”推导它们等价。不得回退到不允许地域，也不得把政策拒绝当故障绕过。对有工具副作用的Workflow，保存已执行operation，重建推理不能重做业务动作。
+
+### 6.3 熔断、隔离与背压
+
+熔断器（Circuit Breaker）在某供应商持续技术故障时短路新请求，过冷却期有限探测；认证错误、用户输入非法和政策拒绝不应全计为供应商故障。按供应商/区域/能力合理分组，避免一家embedding失败使所有生成请求也被全局断开。
+
+舱壁（Bulkhead）为供应商或租户分配独立连接/并发资源，阻止慢服务耗尽所有线程。限队列长度和等待时间，过载直接返回可解释错误或受控降级。请求超时后必须释放本地槽位，但若远端仍在运行，还要记录在途状态，不能用释放槽位假装消耗已经停止。
+
+Streaming Backpressure（流式背压）需要有界缓冲和下游写入控制。客户端慢时可合并连续文本delta但保留序号语义，不能丢工具或终态事件；满缓冲可断开订阅并允许恢复，或停止生成。网络读取受控不一定传到供应商推理速度，需明确上游行为而不是假设自动节流计费。
+
+## 七、安全与数据治理：集中政策也要纵深验证
+
+PII Redaction（个人信息脱敏）在出站前处理文本、文件元数据、图片OCR结果、检索片段和工具输出，不能只替换用户输入框里的身份证号。占位映射可用受控短期表保存，供授权业务阶段还原；映射不应交给供应商，否则失去脱敏意义。脱敏可能损害语义与匹配质量，需要用真实任务的脱敏样本评估，不宣称“正则过滤保证不泄露”。
+
+Data Residency（数据驻留）不仅看主请求区域，还包括供应商日志、支持流程、缓存、遥测和备份等约定范围。路由政策依据已经核实的部署与合同配置，不能根据域名或模型名称推断。此处是工程治理问题，不代替法律合规审查。
+
+Allowed Model、Tool Permission、数据分类与网络出口允许列表由服务器执行。禁止任意baseURL和外部资源抓取，防止服务端请求伪造（SSRF）与秘密外传。模型建议工具调用仍需资源服务授权；Gateway只做粗粒度许可不足以防止“合法工具查询别人的订单”。
+
+Prompt与Response Log默认不存敏感全文，记录模板版本、长度、摘要引用、策略决定、供应商attempt和错误类别。必要调试可限时、脱敏、获准采样并严格控制查看与删除；不能因为“排障需要”永久复制全部会话到日志。请求ID或traceId不可携带个人身份明文。
+
+安全检查可能要求先缓冲再发内容，增加延迟但降低已经流出后无法收回的风险。安全过滤不等于事实校验，模型输出JSON合法也不代表数值、引用和工具选择正确；业务验证、授权与人工审批仍是独立层。
+
+## 八、一个可推演的网关准入流程
+
+以下为教学伪代码，未运行；事务配额、能力注册、重试策略和供应商适配需要各自实现，不能直接复制为生产网关。
+
+```python
+async def generate(req, trusted_context):
+    principal = auth.verify(trusted_context)
+    contract = use_cases.validate_and_load(req, principal)
+    deadline = deadlines.clamp_and_start(req.timeout_ms, contract.max_ms)
+    prepared = data_policy.minimize_and_redact(req.input, principal, contract)
+    candidates = router.filter_hard_constraints(
+        principal, contract.capabilities, prepared.classification
+    )
+    route = router.choose_evaluated_route(candidates, deadline.remaining())
+    reservation = quota.reserve_once(
+        principal.tenant, req.idempotency_key, route.max_cost
+    )
+    try:
+        # 有界策略：阶段、剩余时间、费用、是否已产生副作用共同决定
+        result = await attempts.execute_with_policy(
+            route, prepared, contract, deadline, reservation
+        )
+        output = validate_and_filter(result, contract)
+        runs.persist_terminal_once(req.run_id, output)
+        return output
+    finally:
+        # 用量未知保留待核实，不把整笔预算直接退款
+        quota.settle_reported_or_mark_pending(reservation)
+```
+
+reserve_once还需绑定请求摘要，避免同键换输入；已有Run应返回其状态，不重新执行模型。异常路径也要保存明确失败或UNKNOWN终态与attempt日志，不能只在成功路径落盘。配额结算失败应可靠重试并对账，不应覆盖已经生成的业务结果。上例展示边界，不包含完整异常状态机。
+
+流式版本还需明确何时“对客户端可见”，以此限制自动重试；只返回一个AsyncGenerator而没有运行状态、背压与取消规则，不足以说明系统可靠。
+
+## 九、验证、可观测性与演进
+
+适配器契约测试不调用真实收费模型也可先用录制脱敏夹具和模拟服务器覆盖：工具JSON碎片、拒答、截断、多模态限制、未知usage、供应商错误及流中断。Java/Python双端验证相同字段的空值、整数、时间、枚举、默认值和序列顺序；不要依赖两种语言反序列化“差不多”。
+
+故障测试验证：并发预算不会透支；SDK与网关不叠加重试；首delta后不静默换模型；断线取消传递；慢消费者缓冲有界；重复创建只生成一个Run；embedding部分失败不导致索引错位；日志与回退不越过租户/地域约束。回退质量用同一脱敏任务集比较，不能只测网络可用。
+
+指标分为准入拒绝、排队、Provider Attempt、首可见Token、完整任务成功、Schema错误、拒答、回退率、取消后消耗和每个成功任务成本。对Run和Attempt分别追踪，否则一次成功回退会掩盖原供应商大量失败。不要平均各实例P95后当全局P95，应聚合可合并直方图或原始分布。
+
+中央网关可能成为公共故障面：多实例跨故障域、配置校验与回滚、供应商资源隔离、共享配额存储容量和故障策略都需演练。配额存储故障时，高费用任务通常拒绝新派发；允许的降级必须有严格本地上限和明确政策，不能无限fail-open。先从共享适配库演进独立网关，或直接用现有平台，取决于团队治理规模和运维能力。
+
+版本演进同时记录外部API、内部事件、Prompt、Policy、Adapter、SDK、模型快照与定价。新供应商先影子验证安全且授权的数据，再小范围切流；影子调用也会产生费用与数据流，不能把它当无成本无风险。回滚适配器不撤销已执行工具，业务operation和在途Run要按固定契约继续或显式迁移。
+
+本章未编译运行Java/Python工程、未运行网关或压测、未调用供应商及业务API；代码、预算与时限为静态教学推演，不能视为测试通过报告。实际接入须锁定SDK和部署版本并完成以上验证。
+
+## 十、面试完整回答与追问
+
+### 10.1 “为什么需要AI Gateway？”
+
+可回答：“它把供应商快速变化与业务隔离，集中管理能力路由、租户预算、提示政策、流协议、可靠性和审计。业务服务不应重复接多个SDK。但网关不是所有领域逻辑的拥有者，订单归属和退款规则仍由业务服务判定；小系统可先共享库，避免过早增加部署层。”
+
+追问“统一网关是不是单点？”：可能，所以无状态扩容、故障域冗余、配额状态治理与供应商隔离都要设计，不能仅部署一个大代理。
+
+### 10.2 “统一接口会不会丢掉模型特性？”
+
+可回答：“公共接口统一语义与策略，用能力矩阵描述结构化输出、工具、多模态和推理限制；路由先过滤能力。供应商新特性用受控、版本化扩展，不开放任意参数透传。不能悄悄把严格Schema降成提示后说等价。”
+
+追问“embedding同维度能直接切换吗？”：不能，语义空间未必兼容，要固定模型/索引版本并重建评测后切换。
+
+### 10.3 “Java与Python怎样分工？”
+
+可回答：“按领域所有权、库生态和团队能力分，常见Java提供企业API与业务权限，Python做检索和实验，但并非强制双语言。跨边界采用版本契约、可信身份、剩余Deadline和可追踪ID，避免长事务等模型。”
+
+追问“谁保证订单与任务消息一致？”：业务事务中保存意图和Outbox，再可靠投递并去重；普通远端调用不能参与本地回滚。
+
+### 10.4 “供应商失败可以直接Fallback吗？”
+
+可回答：“先看失败类型、当前阶段和政策。输入/权限/拒答不通过换模型绕过；技术故障可在同一预算内有限恢复。首个可见delta后不静默拼接另一模型，改为明确失败或新分支。回退模型须满足能力、地域和质量门禁，工具副作用按operation核实。”
+
+追问“Timeout表示未执行吗？”：不表示，模型可能收费、工具可能已成功；保存attempt和operation，查询与对账而非盲目再做。
+
+### 10.5 “多实例怎么限制租户费用？”
+
+可回答：“限QPS不够，还要并发上限与长期配额。派发前原子预留最大预算，attempt都消耗同一总账，结束按真实usage结算，未知用量待对账。幂等创建防止网络重试启动两次，监控成功任务总费用而非只看单次价格。”
+
+追问“配额库挂了是否全部放行？”：不能默认放行。按风险拒绝或使用严格受限、明确授权的降级，恢复后对账，避免失去财务边界。
+
+## 十一、扫雷自测与答案
+
+1. **客户端传model=最贵模型就应执行吗？** 不应。客户端表达产品需求，服务端在授权、地域、质量和预算集合内决定路由。
+2. **模型支持JSON就等于支持任意JSON Schema吗？** 不等于。关键字子集与保证不同，需要能力矩阵及验证，不能悄悄降级。
+3. **Java查过权限，Python可任意读订单吗？** 不可。跨服务身份与范围需可信，资源服务还要最终对象级授权，不能信任自报租户。
+4. **每层15秒超时会保证整个请求15秒完成吗？** 不会。层层重置会叠加，应传播剩余预算并为返回处理留余量。
+5. **限QPS能防止费用透支吗？** 不能。长输出和重试也耗费，需原子费用/Token预留、并发与配额共同约束。
+6. **断流没有usage能直接全额释放预留吗？** 不应。供应商可能已收费，应保留待核实并对账，避免漏记消耗。
+7. **首段文本已输出后换模型继续拼接可以吗？** 不应静默进行。语义、引用与工具状态可能冲突，应终止原attempt或显式创建新分支。
+8. **gRPC有retry就不用业务幂等吗？** 仍需要。传输恢复不保证业务副作用只一次，要核对底层重试与应用操作记录。
+9. **PII过滤通过是否证明整个数据链路合规？** 不能。还涉及驻留、日志、备份、权限、用途和合同范围，脱敏也有漏检与语义代价。
+10. **网关回滚能撤销已退款吗？** 不能。代码回滚影响后续执行，既有业务结果按operation核实并走独立补偿流程。
+
+## 十二、速记与一手来源
+
+- 网关统一策略与协议，业务服务守资源规则；语言选择服从团队与领域边界。
+- 能力先过滤、质量再门禁、最后比延迟成本；统一接口不抹平供应商差异。
+- 配额预留原子化、费用按Attempt结算；未知usage待对账。
+- 同一Deadline贯穿链路，Retry有Owner，Fallback不能跨政策和可见输出边界。
+- 流有终态、背压和取消；日志默认脱敏，SDK版本与政策快照可追溯。
+
+核验日期：2026-12-02。字段、接口、模型别名、预算与伪代码均为教学设计，不代表特定模型供应商当前规格。
+
+1. [gRPC官方Deadlines](https://grpc.io/docs/guides/deadlines/)：核验显式Deadline、剩余预算传播及服务端应用停止派生工作的责任；语言默认行为需对照实际库版本配置。
+2. [gRPC官方Retry](https://grpc.io/docs/guides/retry/)：核验透明重试与配置策略的区别、退避与重试边界；不将其传输保证扩展为模型费用或业务幂等保证。
+3. [RFC9457，Problem Details for HTTP APIs，2023-07](https://www.rfc-editor.org/rfc/rfc9457.html)：非流HTTP错误体的标准成员与扩展机制；本文code/retryable及流内错误事件属于应用契约。

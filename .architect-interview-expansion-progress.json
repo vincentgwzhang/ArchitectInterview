@@ -1276,10 +1276,21 @@
       "completed_at": "2026-12-01T18:39:35.393Z",
       "original_blob_sha": "cdaad839664e2d2ba9d76bbd676f721e10046a77",
       "content_blob_sha": "75e292dd0f47e16cef715cdc597ca3262ef8805b",
-      "commit_sha": null,
+      "commit_sha": "531bb90ca6cd812e9208abf336bf8ca9f8240cb3",
       "sha_note": "Resolve own commit via progress-file history; self commit SHA cannot be embedded.",
       "coverage": "原位覆盖Message字段与状态、SSEFetch及全部事件、批量UI与滚动、Abort传播和部分结果、Retry父请求/游标/副作用、Markdown清洗外链代码引用、五类错误与键盘读屏；补Run身份终态竞态、NDJSON流解码例、序号快照恢复、StrictMode清理、生产背压观测、五组面试追问十道推理答案。",
       "checks": "全部正文逐节自足性与原主题覆盖、ID/重试语义边界、解析代码与报文静态核对、六围栏标题链接重复检查；WHATWGSSE/MDNAbort与ARIA/React官方一手来源核验；未编译运行代码或执行浏览器代理读屏故障实验，正文明确。"
+    },
+    {
+      "path": "03-AI全栈架构/04-AI应用全栈实现/02-Java-Python-AI-Gateway、模型适配层与API设计.md",
+      "status": "completed",
+      "completed_at": "2026-12-02T00:31:43.431Z",
+      "original_blob_sha": "7e6b3c5aa04dbb7d74a49c1793bcef3c499f4fec",
+      "content_blob_sha": "d9b08ad610fe385487ee8110243d1bb269057f8a",
+      "commit_sha": null,
+      "sha_note": "Resolve own commit via progress-file history; self commit SHA cannot be embedded.",
+      "coverage": "原位覆盖八类网关治理、JavaPython生态/组合与单语言边界、四适配接口及特性扩展、全部请求字段和错误、五类可靠性及全部安全治理；补能力矩阵与Embedding版本、RESTgRPCEvent事务身份、配额原子预留、可见输出回退边界、准入伪代码和评测运维、五组面试追问十道推理答案。",
+      "checks": "全部正文逐节自足性与原主题覆盖、Deadline和预算算例、接口/错误/伪代码静态一致性、四围栏标题链接重复检查；gRPCDeadlineRetry及RFC9457一手来源核验；未编译运行工程/压测/调用模型或业务API，正文明确。"
     }
   ],
   "content_standard": "self-contained-interview-preparation-v2",
