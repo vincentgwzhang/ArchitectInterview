@@ -1287,10 +1287,21 @@
       "completed_at": "2026-12-02T00:31:43.431Z",
       "original_blob_sha": "7e6b3c5aa04dbb7d74a49c1793bcef3c499f4fec",
       "content_blob_sha": "d9b08ad610fe385487ee8110243d1bb269057f8a",
-      "commit_sha": null,
+      "commit_sha": "36fb6f1ebd9b7382627411d18cebb71d0a9239ae",
       "sha_note": "Resolve own commit via progress-file history; self commit SHA cannot be embedded.",
       "coverage": "原位覆盖八类网关治理、JavaPython生态/组合与单语言边界、四适配接口及特性扩展、全部请求字段和错误、五类可靠性及全部安全治理；补能力矩阵与Embedding版本、RESTgRPCEvent事务身份、配额原子预留、可见输出回退边界、准入伪代码和评测运维、五组面试追问十道推理答案。",
       "checks": "全部正文逐节自足性与原主题覆盖、Deadline和预算算例、接口/错误/伪代码静态一致性、四围栏标题链接重复检查；gRPCDeadlineRetry及RFC9457一手来源核验；未编译运行工程/压测/调用模型或业务API，正文明确。"
+    },
+    {
+      "path": "03-AI全栈架构/04-AI应用全栈实现/03-SSE、WebSocket、异步任务与长耗时工作流.md",
+      "status": "completed",
+      "completed_at": "2026-12-02T06:35:34.990Z",
+      "original_blob_sha": "27ee7d019903e1beb75f27f27fe640fb18e84182",
+      "content_blob_sha": "316c87c7308e158b2564e34eff22ecd8c0f5e3f2",
+      "commit_sha": null,
+      "sha_note": "Resolve own commit via progress-file history; self commit SHA cannot be embedded.",
+      "coverage": "覆盖原文SSE单向事件与代理配置、WebSocket双向连接与扩容、202异步Job及全部状态、检查点与产物、持久工作流重试/计时器/审批/补偿/恢复/版本、幂等与协作取消、租户并发与背压、四类选型；补充Outbox、租约栅栏、未知结果核实、游标重放与快照竞态、容量推导、安全运维、完整面试追问和自测答案。",
+      "checks": "全部正文逐节自足性与原主题覆盖、状态/伪代码和容量算术、六围栏标题链接重复检查；WHATWG SSE/RFC6455/RFC9110一手来源核验；未运行服务/引擎/压测/故障实验，正文明确。"
     }
   ],
   "content_standard": "self-contained-interview-preparation-v2",
