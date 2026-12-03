@@ -1331,10 +1331,21 @@
       "completed_at": "2026-12-03T00:32:01.480Z",
       "original_blob_sha": "2f8d5775d4e5fbf3e9223f663153a99a769bd62b",
       "content_blob_sha": "c389c22d52211e594a2283b6185accf8ec0bd030",
-      "commit_sha": null,
+      "commit_sha": "732eba7e088f905d1eb7fc8f52c53729b3432dca",
       "sha_note": "Resolve own commit via progress-file history; self commit SHA cannot be embedded.",
       "coverage": "原位覆盖直接间接注入、全部七层防御、Runtime可信身份、PreviewCommit参数Hash、八类泄露路径、攻击Corpus与ASR、Incident全部操作；补来源传播/隐藏多模态、授权与业务约束、TOCTOU并发许可幂等未知结果、出口与流式泄露、架构取舍、隔离测试断言、五组面试追问及十道推理答案。",
       "checks": "全部正文逐节自足性与原主题覆盖、伪代码授权边界静态核对、ASR算术、两围栏标题链接重复检查；OWASP LLM01:2025与官方CheatSheet一手来源核验；未运行模型攻击/工具/压测/故障实验，正文明确。"
+    },
+    {
+      "path": "03-AI全栈架构/05-AI安全与治理/02-PII脱敏、内容过滤、租户隔离与访问控制.md",
+      "status": "completed",
+      "completed_at": "2026-12-03T06:39:14.990Z",
+      "original_blob_sha": "ae2706daed1f0bf77605eb9ceaaa5ef6c400d677",
+      "content_blob_sha": "26d1d08b78feb26b440b6c415f055bbdf3be9c48",
+      "commit_sha": null,
+      "sha_note": "Resolve own commit via progress-file history; self commit SHA cannot be embedded.",
+      "coverage": "原位覆盖六类数据与处理决策、DetectClassifyRedactTokenizeProcessRehydrate、RegexNER规则DLP、五类过滤动作与多层策略、全部租户隔离层、RAGChunkACL及工具委托、Provider全部评估维度和六类测试；纠正Masking等同匿名化，补恢复目标限制/连接复用/撤权删除竞态/容量质量权衡、五组面试追问及十道推理答案。",
+      "checks": "全部正文逐节自足性与原主题覆盖、伪代码数据流静态核对、PrecisionRecall算术、两围栏标题链接重复检查；OWASP多租户及Presidio官方识别器一手文档核验；未运行SDK/模型/数据库/存储/故障实验，正文明确。"
     }
   ],
   "content_standard": "self-contained-interview-preparation-v2",
