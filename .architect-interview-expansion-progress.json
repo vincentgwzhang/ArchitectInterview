@@ -1320,10 +1320,21 @@
       "completed_at": "2026-12-02T18:37:20.577Z",
       "original_blob_sha": "bf582108fbef5af463585c181e1c1e30bc2c31d0",
       "content_blob_sha": "30ce463050423fea99233d43f6e3232212d4f13d",
-      "commit_sha": null,
+      "commit_sha": "b50483ee1b544f7865a267f182e30ee7e5455cea",
       "sha_note": "Resolve own commit via progress-file history; self commit SHA cannot be embedded.",
       "coverage": "原位覆盖事件全部关联与版本/费用/引用/策略/反馈字段、四类记录、全部显隐反馈、六阶段Span及脱敏摘要、全部Dashboard维度指标、高基数访问、七类数据治理和删除传播、改进闭环；补去重乱序与遥测故障、反馈分母偏差、采样与关键路径、容量算例、删除代次血缘竞态、五组面试追问及十道推理答案。",
       "checks": "全部正文逐节自足性与原主题覆盖、事件JSON与伪代码静态一致性、容量/反馈/关键路径算术、四围栏标题链接重复检查；OpenTelemetry官方Trace与敏感数据文档核验；未运行SDK/采集/查询/模型/故障实验，正文明确。"
+    },
+    {
+      "path": "03-AI全栈架构/05-AI安全与治理/01-Prompt-Injection、越权工具调用与数据泄露.md",
+      "status": "completed",
+      "completed_at": "2026-12-03T00:32:01.480Z",
+      "original_blob_sha": "2f8d5775d4e5fbf3e9223f663153a99a769bd62b",
+      "content_blob_sha": "c389c22d52211e594a2283b6185accf8ec0bd030",
+      "commit_sha": null,
+      "sha_note": "Resolve own commit via progress-file history; self commit SHA cannot be embedded.",
+      "coverage": "原位覆盖直接间接注入、全部七层防御、Runtime可信身份、PreviewCommit参数Hash、八类泄露路径、攻击Corpus与ASR、Incident全部操作；补来源传播/隐藏多模态、授权与业务约束、TOCTOU并发许可幂等未知结果、出口与流式泄露、架构取舍、隔离测试断言、五组面试追问及十道推理答案。",
+      "checks": "全部正文逐节自足性与原主题覆盖、伪代码授权边界静态核对、ASR算术、两围栏标题链接重复检查；OWASP LLM01:2025与官方CheatSheet一手来源核验；未运行模型攻击/工具/压测/故障实验，正文明确。"
     }
   ],
   "content_standard": "self-contained-interview-preparation-v2",
