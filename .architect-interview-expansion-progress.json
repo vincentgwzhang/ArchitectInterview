@@ -1353,10 +1353,21 @@
       "completed_at": "2026-12-03T12:36:24.899Z",
       "original_blob_sha": "1e6ab6fe331974544ec9b11e4650c52cb84ddff5",
       "content_blob_sha": "5da973267eaffc2242a0d37fe7968b59b7ca14e4",
-      "commit_sha": null,
+      "commit_sha": "9528b5e6c9cb90105a8864a3dd664838f2a65209",
       "sha_note": "Resolve own commit via progress-file history; self commit SHA cannot be embedded.",
       "coverage": "原位覆盖五类幻觉、五项Grounding、四级引用验证、七层Guardrail、全部输出校验与四类失败处理、六类评估指标；补忠实与正确边界/原子Claim证据快照/冲突时效/NLI中立/Schema2020-12format/有限修复及竞态/流式交付/拒答算例、五组面试追问及十道推理答案。",
       "checks": "全部正文逐节自足性与原主题覆盖、JSON与伪代码静态核对、金额及拒答算术、四围栏标题链接重复检查；JSONSchema2020-12与ALCEv2一手来源核验；未运行模型/验证库/裁判/攻击/流式实验，正文明确。"
+    },
+    {
+      "path": "03-AI全栈架构/05-AI安全与治理/04-模型评测、红队测试、偏见与合规审查.md",
+      "status": "completed",
+      "completed_at": "2026-12-03T18:34:49.036Z",
+      "original_blob_sha": "6fc0181120fdb88d9b9867898fced61ede711cb1",
+      "content_blob_sha": "7f6cb6bf9e558417c68f0e46f9cb01a65cfa9358",
+      "commit_sha": null,
+      "sha_note": "Resolve own commit via progress-file history; self commit SHA cannot be embedded.",
+      "coverage": "原位覆盖五维风险、八类评测与全部Dataset覆盖、八类红队攻击和六项记录、群体错误/分配/体验与敏感标签边界、八类合规证据、六类发布门禁；补独立验证污染/统计边界/红队分层ASR/公平混淆矩阵与指标取舍/Bundle批准并发与在途KillSwitch、五组面试追问及十道推理答案。",
+      "checks": "全部正文逐节自足性与原主题覆盖、公平算例和ASR算术、伪代码门禁静态核对、两围栏标题链接重复检查；NIST框架版本与Fairlearn官方指标来源核验；未运行模型/红队/公平库/发布/故障实验，正文明确。"
     }
   ],
   "content_standard": "self-contained-interview-preparation-v2",
