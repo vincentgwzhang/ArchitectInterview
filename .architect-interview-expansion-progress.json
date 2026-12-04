@@ -1397,10 +1397,21 @@
       "completed_at": "2026-12-04T12:33:34.932Z",
       "original_blob_sha": "e5846b895f8803d5ee8c107e040252fe7a28955b",
       "content_blob_sha": "da5a11ac4d9b1976ab99804a6b69519117450a2d",
-      "commit_sha": null,
+      "commit_sha": "2a872a3f8c6a799593416a141a9506f0810d5589",
       "sha_note": "Resolve own commit via progress-file history; self commit SHA cannot be embedded.",
       "coverage": "原位覆盖离线全部指标与人工规则模型校准、在线八类信号与采样隐私漂移、AB稳定分桶主指标护栏样本停止、Shadow、Interleaving/Pairwise、发布长尾与反馈偏差投毒血缘；补聚类干扰SRM/ITT/功效算例、完整面试追问及自测推理。",
       "checks": "全部正文逐节自足性及原主题覆盖、标题链接重复和算例核对；微软研究一手来源核验；未实际运行实验或模型评判，正文注明。"
+    },
+    {
+      "path": "03-AI全栈架构/06-LLMOps与生产化/03-Token、延迟、错误率、质量与成本监控.md",
+      "status": "completed",
+      "completed_at": "2026-12-04T18:34:22.206Z",
+      "original_blob_sha": "1d56b6ffd240aa85bc710f2ebf81376e00933475",
+      "content_blob_sha": "6bdc7b1fc20f73d52cd4541247b782d78332261c",
+      "commit_sha": null,
+      "sha_note": "Resolve own commit via progress-file history; self commit SHA cannot be embedded.",
+      "coverage": "原位覆盖五层全部指标、GatewayQueueRetrievalPrefillDecodeToolPostprocess延迟、Token分布与三级预算、八类错误、五种质量证据与版本、六类告警OwnerRunbook及Dashboard维度高基数；补关键路径分位数、Usage未知与账本对账、并发预留、SLO燃烧率、遥测自监控、五组面试追问十题推理答案。",
+      "checks": "全部正文12节自足性与原主题覆盖、计时费用燃烧率算术、JSON与失败语义一致性、两围栏标题链接重复检查；Prometheus与OpenTelemetry官方文档核验；未实际运行采集/模型/账单，正文明确。"
     }
   ],
   "content_standard": "self-contained-interview-preparation-v2",
