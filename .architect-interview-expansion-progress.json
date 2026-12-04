@@ -1364,10 +1364,21 @@
       "completed_at": "2026-12-03T18:34:49.036Z",
       "original_blob_sha": "6fc0181120fdb88d9b9867898fced61ede711cb1",
       "content_blob_sha": "7f6cb6bf9e558417c68f0e46f9cb01a65cfa9358",
-      "commit_sha": null,
+      "commit_sha": "9594d98affd86e7b447847c9ee238e046d258245",
       "sha_note": "Resolve own commit via progress-file history; self commit SHA cannot be embedded.",
       "coverage": "原位覆盖五维风险、八类评测与全部Dataset覆盖、八类红队攻击和六项记录、群体错误/分配/体验与敏感标签边界、八类合规证据、六类发布门禁；补独立验证污染/统计边界/红队分层ASR/公平混淆矩阵与指标取舍/Bundle批准并发与在途KillSwitch、五组面试追问及十道推理答案。",
       "checks": "全部正文逐节自足性与原主题覆盖、公平算例和ASR算术、伪代码门禁静态核对、两围栏标题链接重复检查；NIST框架版本与Fairlearn官方指标来源核验；未运行模型/红队/公平库/发布/故障实验，正文明确。"
+    },
+    {
+      "path": "03-AI全栈架构/05-AI安全与治理/05-审计日志、模型卡、数据血缘与责任边界.md",
+      "status": "completed",
+      "completed_at": "2026-12-04T00:35:23.657Z",
+      "original_blob_sha": "782e8fab13fe295333c363c2e76430652f92dd56",
+      "content_blob_sha": "c54f43405c3b48e2483e232731f7b7b4fc9605dd",
+      "commit_sha": null,
+      "sha_note": "Resolve own commit via progress-file history; self commit SHA cannot be embedded.",
+      "coverage": "原位覆盖审计全部身份版本来源工具授权审批结果时间字段及分层保留、ModelCard全部八项及闭源证据、SystemCard全部系统组件、全链血缘与五项元数据、六类角色RACI、六种变更及五项记录；补Outbox幂等未知恢复/摘要链边界/Vault容量/卡片模板/PROV多对多血缘与训练删除限制/版本批准竞态、五组面试追问及十道推理答案。",
+      "checks": "全部正文逐节自足性与原主题覆盖、JSON和发布伪代码静态核对、容量算术、六围栏标题链接重复检查；ModelCardsv2、W3CPROVDM及OWASPLogging一手来源核验；未运行模型/审计/血缘/数据库/发布/故障实验，正文明确。"
     }
   ],
   "content_standard": "self-contained-interview-preparation-v2",
