@@ -1441,10 +1441,21 @@
       "completed_at": "2026-12-05T12:32:19.058Z",
       "original_blob_sha": "424784fff2d6b5c7fc9a876d7509c241a61a1db8",
       "content_blob_sha": "92a70e74278fbc0e608cd2600abf858dc5037888",
-      "commit_sha": null,
+      "commit_sha": "4716ad762549b55226c6689511286a3967b1941d",
       "sha_note": "Resolve own commit via progress-file history; self commit SHA cannot be embedded.",
       "coverage": "原位覆盖全部需求、高层摄取查询架构、增量Checksum版本Tombstone及全部元数据、六步查询、ACL注入PIIProviderAudit引用授权、安全降级与限流熔断取消备用、八类评测及分阶段演进；补容量/一致性/删除代次/当前权限交付边界/证据冲突与流式校验、完整面试开场五组追问十题推理答案。",
       "checks": "全部13节自足性与原主题覆盖、向量容量并发上下文算术、Mermaid与伪代码静态一致性、四围栏标题链接重复检查；Elastic及OWASP官方一手来源核验；未实际运行检索模型权限并发或删除实验，正文明确。"
+    },
+    {
+      "path": "03-AI全栈架构/07-AI架构面试题/02-设计一个可调用内部系统的智能Agent.md",
+      "status": "completed",
+      "completed_at": "2026-12-05T18:32:16.322Z",
+      "original_blob_sha": "b2961b40fbd1e970e4ca3a42ec7a909495c25deb",
+      "content_blob_sha": "f0d793c4c8f0198ab2130c619873df3e8e6459b3",
+      "commit_sha": null,
+      "sha_note": "Resolve own commit via progress-file history; self commit SHA cannot be embedded.",
+      "coverage": "原位覆盖有限Domain读写不可逆身份审批成本、全架构、小工具与禁止任意执行、RuntimeSchema资源授权、PreviewHashExpiry双人批准、全部持久状态与MaxStepTokenTimeLoopCancelResume、注入结果不可信最小权限租户脱敏AuditKillSwitch、超时幂等查询人工补偿、七类评测；补委托/审批消费与恢复/OutboxCAS租约栅栏/未知状态竞态/完整面试及十题答案。",
+      "checks": "全部13节自足性与原主题覆盖、状态表JSON伪代码一致性和预算算术、六围栏标题链接重复检查；OWASP交易授权及RFC8693一手来源核验；未实际运行身份平台或内部API，正文明确。"
     }
   ],
   "content_standard": "self-contained-interview-preparation-v2",
