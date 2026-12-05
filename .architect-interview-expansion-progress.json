@@ -1408,10 +1408,21 @@
       "completed_at": "2026-12-04T18:34:22.206Z",
       "original_blob_sha": "1d56b6ffd240aa85bc710f2ebf81376e00933475",
       "content_blob_sha": "6bdc7b1fc20f73d52cd4541247b782d78332261c",
-      "commit_sha": null,
+      "commit_sha": "c63b9da647cf40e099b5e56259925f30b82f3159",
       "sha_note": "Resolve own commit via progress-file history; self commit SHA cannot be embedded.",
       "coverage": "原位覆盖五层全部指标、GatewayQueueRetrievalPrefillDecodeToolPostprocess延迟、Token分布与三级预算、八类错误、五种质量证据与版本、六类告警OwnerRunbook及Dashboard维度高基数；补关键路径分位数、Usage未知与账本对账、并发预留、SLO燃烧率、遥测自监控、五组面试追问十题推理答案。",
       "checks": "全部正文12节自足性与原主题覆盖、计时费用燃烧率算术、JSON与失败语义一致性、两围栏标题链接重复检查；Prometheus与OpenTelemetry官方文档核验；未实际运行采集/模型/账单，正文明确。"
+    },
+    {
+      "path": "03-AI全栈架构/06-LLMOps与生产化/04-限流、降级、回退模型、语义缓存与故障隔离.md",
+      "status": "completed",
+      "completed_at": "2026-12-05T00:33:11.121Z",
+      "original_blob_sha": "e97650ab5644d441ea8ca54174fe8809585d88fb",
+      "content_blob_sha": "6834e33d9468087d2d482fee5d05acd327b05025",
+      "commit_sha": null,
+      "sha_note": "Resolve own commit via progress-file history; self commit SHA cannot be embedded.",
+      "coverage": "原位覆盖五维限流及五类身份、RetryAfter分级、六种LoadShedding、五项Fallback验证、SemanticCache全部过滤TTL引用、Bulkhead队列并发预算及Provider熔断、退避抖动Deadline流式副作用、降级UX与六类Chaos；补分布式算法预留/租约/缓存撤权竞态/半开恢复/统一执行伪代码，五组面试追问与十题推理答案。",
+      "checks": "全部12节逐节自足性与原主题覆盖、计时容量和27次重试算术、伪代码生命周期与副作用边界、两围栏标题链接重复检查；RFC6585和AWS一手来源核验；未实际运行代码或故障实验，正文明确。"
     }
   ],
   "content_standard": "self-contained-interview-preparation-v2",
