@@ -1419,10 +1419,21 @@
       "completed_at": "2026-12-05T00:33:11.121Z",
       "original_blob_sha": "e97650ab5644d441ea8ca54174fe8809585d88fb",
       "content_blob_sha": "6834e33d9468087d2d482fee5d05acd327b05025",
-      "commit_sha": null,
+      "commit_sha": "988ab26fbe2e6c80cc8b6a9c9eff6fc8c03e687f",
       "sha_note": "Resolve own commit via progress-file history; self commit SHA cannot be embedded.",
       "coverage": "原位覆盖五维限流及五类身份、RetryAfter分级、六种LoadShedding、五项Fallback验证、SemanticCache全部过滤TTL引用、Bulkhead队列并发预算及Provider熔断、退避抖动Deadline流式副作用、降级UX与六类Chaos；补分布式算法预留/租约/缓存撤权竞态/半开恢复/统一执行伪代码，五组面试追问与十题推理答案。",
       "checks": "全部12节逐节自足性与原主题覆盖、计时容量和27次重试算术、伪代码生命周期与副作用边界、两围栏标题链接重复检查；RFC6585和AWS一手来源核验；未实际运行代码或故障实验，正文明确。"
+    },
+    {
+      "path": "03-AI全栈架构/06-LLMOps与生产化/05-自托管模型、托管API与混合模型策略.md",
+      "status": "completed",
+      "completed_at": "2026-12-05T06:30:40.409Z",
+      "original_blob_sha": "ac7bbcd114a17e46bf7f24e509945b2412913da7",
+      "content_blob_sha": "97a11d3c0040d730d29143cbf1e68f346668011f",
+      "commit_sha": null,
+      "sha_note": "Resolve own commit via progress-file history; self commit SHA cannot be embedded.",
+      "coverage": "原位覆盖托管全部收益风险、自托管控制与运维代价、九维选型、八项Serving、五类混合策略、双侧完整TCO及增长盈亏、EvalContractExportAdapter退出；补权重KV容量推导/并行批处理量化/冷启动灰度安全/数据先过滤/真实负载压测与迁移演练、五组面试追问十题推理答案。",
+      "checks": "全部13节自足性与原主题覆盖、权重KV与盈亏算术、JSON路由边界和失败语义、两围栏标题链接重复检查；vLLM与Transformers官方来源核验并标注latest/main边界；未运行模型GPU压测或迁移，正文明确。"
     }
   ],
   "content_standard": "self-contained-interview-preparation-v2",
