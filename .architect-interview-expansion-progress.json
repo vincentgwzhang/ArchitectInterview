@@ -1463,10 +1463,21 @@
       "completed_at": "2026-12-06T00:47:23.473Z",
       "original_blob_sha": "8aac38a6bba15c32cadb0335a0248845e9bc8e48",
       "content_blob_sha": "f63339e32976f01327d74897bf0b06964f779bdd",
-      "commit_sha": null,
+      "commit_sha": "36df607116619a318b068be4d34a26a571b111de",
       "sha_note": "Resolve own commit via progress-file history; self commit SHA cannot be embedded.",
       "coverage": "原位覆盖场景目标、Baseline、全部质量延迟成本杠杆、规则分类器路由与升级、Pareto、安全权限及持续治理；补质量覆盖分母/关键路径P95/级联盈亏与错误接受/缓存授权版本竞态/TCO容量及并发预算未知费用，五组完整面试追问及十道自测推理答案。",
       "checks": "全部正文逐节自足性及原主题覆盖、金额成功率盈亏算例、标题链接重复和Markdown检查；FrugalGPTv1与Prometheus官方来源核验；未实际运行模型路由缓存压测或在线实验，正文明确。"
+    },
+    {
+      "path": "03-AI全栈架构/07-AI架构面试题/04-如何防止模型访问或泄露未授权数据.md",
+      "status": "completed",
+      "completed_at": "2026-12-06T06:31:55.476Z",
+      "original_blob_sha": "1537c6118c4f74c142de9ce39d3e709a0be977c1",
+      "content_blob_sha": "4323cae2f43720a0257c39325fe502d50747d15f",
+      "commit_sha": null,
+      "sha_note": "Resolve own commit via progress-file history; self commit SHA cannot be embedded.",
+      "coverage": "原位覆盖Identity、全检索ACL、Tool用户委托与资源授权、租户缓存、最小化脱敏ProviderRegionDLP引用日志、注入、全生命周期删除和审计CanaryHoneytokenRedTeamRunbook；补撤权TOCTOU租约、出口与批准边界、墓碑防复活、五组面试追问十题完整答案。",
+      "checks": "全部正文逐节自足性与原主题覆盖、权限与失败并发语义、Markdown标题链接及重复静态核对；OWASP授权一手核验；未实际运行系统或安全实验，正文明确。"
     }
   ],
   "content_standard": "self-contained-interview-preparation-v2",
