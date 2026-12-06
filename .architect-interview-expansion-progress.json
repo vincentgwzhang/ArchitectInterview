@@ -1452,10 +1452,21 @@
       "completed_at": "2026-12-05T18:32:16.322Z",
       "original_blob_sha": "b2961b40fbd1e970e4ca3a42ec7a909495c25deb",
       "content_blob_sha": "f0d793c4c8f0198ab2130c619873df3e8e6459b3",
-      "commit_sha": null,
+      "commit_sha": "e54f473e920cbc6d586474e2902a349dfe627b38",
       "sha_note": "Resolve own commit via progress-file history; self commit SHA cannot be embedded.",
       "coverage": "原位覆盖有限Domain读写不可逆身份审批成本、全架构、小工具与禁止任意执行、RuntimeSchema资源授权、PreviewHashExpiry双人批准、全部持久状态与MaxStepTokenTimeLoopCancelResume、注入结果不可信最小权限租户脱敏AuditKillSwitch、超时幂等查询人工补偿、七类评测；补委托/审批消费与恢复/OutboxCAS租约栅栏/未知状态竞态/完整面试及十题答案。",
       "checks": "全部13节自足性与原主题覆盖、状态表JSON伪代码一致性和预算算术、六围栏标题链接重复检查；OWASP交易授权及RFC8693一手来源核验；未实际运行身份平台或内部API，正文明确。"
+    },
+    {
+      "path": "03-AI全栈架构/07-AI架构面试题/03-如何在准确率、延迟与成本之间进行权衡.md",
+      "status": "completed",
+      "completed_at": "2026-12-06T00:47:23.473Z",
+      "original_blob_sha": "8aac38a6bba15c32cadb0335a0248845e9bc8e48",
+      "content_blob_sha": "f63339e32976f01327d74897bf0b06964f779bdd",
+      "commit_sha": null,
+      "sha_note": "Resolve own commit via progress-file history; self commit SHA cannot be embedded.",
+      "coverage": "原位覆盖场景目标、Baseline、全部质量延迟成本杠杆、规则分类器路由与升级、Pareto、安全权限及持续治理；补质量覆盖分母/关键路径P95/级联盈亏与错误接受/缓存授权版本竞态/TCO容量及并发预算未知费用，五组完整面试追问及十道自测推理答案。",
+      "checks": "全部正文逐节自足性及原主题覆盖、金额成功率盈亏算例、标题链接重复和Markdown检查；FrugalGPTv1与Prometheus官方来源核验；未实际运行模型路由缓存压测或在线实验，正文明确。"
     }
   ],
   "content_standard": "self-contained-interview-preparation-v2",
