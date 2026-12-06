@@ -1474,10 +1474,21 @@
       "completed_at": "2026-12-06T06:31:55.476Z",
       "original_blob_sha": "1537c6118c4f74c142de9ce39d3e709a0be977c1",
       "content_blob_sha": "4323cae2f43720a0257c39325fe502d50747d15f",
-      "commit_sha": null,
+      "commit_sha": "e5d9fc5d80ba77af0243200173f3b5fb3cc6bd63",
       "sha_note": "Resolve own commit via progress-file history; self commit SHA cannot be embedded.",
       "coverage": "原位覆盖Identity、全检索ACL、Tool用户委托与资源授权、租户缓存、最小化脱敏ProviderRegionDLP引用日志、注入、全生命周期删除和审计CanaryHoneytokenRedTeamRunbook；补撤权TOCTOU租约、出口与批准边界、墓碑防复活、五组面试追问十题完整答案。",
       "checks": "全部正文逐节自足性与原主题覆盖、权限与失败并发语义、Markdown标题链接及重复静态核对；OWASP授权一手核验；未实际运行系统或安全实验，正文明确。"
+    },
+    {
+      "path": "03-AI全栈架构/07-AI架构面试题/05-如何评估并持续改进一个生成式AI产品.md",
+      "status": "completed",
+      "completed_at": "2026-12-06T12:34:00.362Z",
+      "original_blob_sha": "e7e5e807a8f97cf52983914b8d6f9b0159c174e4",
+      "content_blob_sha": "afeb8b5773a64fdee20440e3b5f8f8b52de53603",
+      "commit_sha": null,
+      "sha_note": "Resolve own commit via progress-file history; self commit SHA cannot be embedded.",
+      "coverage": "原位覆盖用户Outcome、全部ProductQualitySafetySystem指标、四类数据及四维分层回归、完整改进循环与八类失败、专家量表盲评校准及LLMJudge、稳定会话AB和治理六项及申诉；补分母/延迟结果/裁判混淆矩阵/数据污染/SRM聚类区间/副作用回滚/五组面试追问十题答案。",
+      "checks": "全部正文逐节自足性与原主题覆盖、成本及区间算术、实验与失败语义、Markdown标题链接及重复静态核对；NIST版本与微软SRM一手核验；未实际运行模型裁判红队或在线实验，正文明确。"
     }
   ],
   "content_standard": "self-contained-interview-preparation-v2",
