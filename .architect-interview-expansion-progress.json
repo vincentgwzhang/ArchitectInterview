@@ -1496,10 +1496,21 @@
       "completed_at": "2026-12-06T18:33:04.045Z",
       "original_blob_sha": "fe8a3c10739c035acac2187957ccd2320c999950",
       "content_blob_sha": "43ff2ea84482f6c5d54cd724088330e437d78435",
-      "commit_sha": null,
+      "commit_sha": "300a90ceded0be09f8c090d481d1d5d029c32fa4",
       "sha_note": "Resolve own commit via progress-file history; self commit SHA cannot be embedded.",
       "coverage": "原位覆盖三种形态、模块化优势、五类微服务驱动、全部成本、分布式单体四征兆及四类决策问题；补模块API/数据写入/CI边界、事务事件语义、未知结果幂等SagaOutbox、量化场景、迁移对账回退与五组面试追问十题答案。",
       "checks": "全部正文逐节自足性与原主题覆盖、可用性乘积算术、事务并发与迁移失败语义、Markdown标题链接及重复静态核对；SpringModulith2.2.0与AWSOutbox一手核验；未实际运行工具服务迁移压测或故障实验，正文明确。"
+    },
+    {
+      "path": "05-微服务架构/01-服务拆分与领域建模/02-DDD、统一语言、限界上下文与聚合.md",
+      "status": "completed",
+      "completed_at": "2026-12-07T00:35:44.748Z",
+      "original_blob_sha": "f5e86968b277df5192914e9ade5e70c15cfeaa85",
+      "content_blob_sha": "fa963ecec2cdfe333468d6fe1bb24ae2b15bc140",
+      "commit_sha": null,
+      "sha_note": "Resolve own commit via progress-file history; self commit SHA cannot be embedded.",
+      "coverage": "原位覆盖统一语言及SalesSupport差异、Context与服务非一对一、五类ContextMap及防腐层、EntityValueObject、AggregateRoot不变量与大小、跨聚合EventProcessManager、DomainEvent非CRUD和EventStorming；补身份值相等/并发版本条件/全局约束/重复乱序补偿/五组面试追问十题答案。",
+      "checks": "全部正文逐节自足性及原主题覆盖、库存并发算例、术语及失败事务语义、Markdown标题链接及重复静态核对；微软战略与战术DDD一手核验并标页面版本日期；未实际运行代码数据库消息或工作坊实验，正文明确。"
     }
   ],
   "content_standard": "self-contained-interview-preparation-v2",
