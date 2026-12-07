@@ -1507,10 +1507,21 @@
       "completed_at": "2026-12-07T00:35:44.748Z",
       "original_blob_sha": "f5e86968b277df5192914e9ade5e70c15cfeaa85",
       "content_blob_sha": "fa963ecec2cdfe333468d6fe1bb24ae2b15bc140",
-      "commit_sha": null,
+      "commit_sha": "751d0254ea55d9a1e5b21ca7478ae16475d3e480",
       "sha_note": "Resolve own commit via progress-file history; self commit SHA cannot be embedded.",
       "coverage": "原位覆盖统一语言及SalesSupport差异、Context与服务非一对一、五类ContextMap及防腐层、EntityValueObject、AggregateRoot不变量与大小、跨聚合EventProcessManager、DomainEvent非CRUD和EventStorming；补身份值相等/并发版本条件/全局约束/重复乱序补偿/五组面试追问十题答案。",
       "checks": "全部正文逐节自足性及原主题覆盖、库存并发算例、术语及失败事务语义、Markdown标题链接及重复静态核对；微软战略与战术DDD一手核验并标页面版本日期；未实际运行代码数据库消息或工作坊实验，正文明确。"
+    },
+    {
+      "path": "05-微服务架构/01-服务拆分与领域建模/03-按业务能力拆分服务与识别服务边界.md",
+      "status": "completed",
+      "completed_at": "2026-12-07T06:39:08.974Z",
+      "original_blob_sha": "5b98225c5a70f096432f4b1f41d81f841dd6ee65",
+      "content_blob_sha": "c7863908678c63cdfd35639f96e253d8716723aa",
+      "commit_sha": null,
+      "sha_note": "Resolve own commit via progress-file history; self commit SHA cannot be embedded.",
+      "coverage": "原位覆盖六类边界信号、EventCommandActorPolicyHotspot和能力组织代码数据库验证、不按技术层、过大过小及OrderItem、五项BoundaryTest、模块化与ChangeCoupling及允许合并；补边界卡/方向耦合分母/延迟预算/契约数据权威/并发事务失败/迁移回退、五组面试追问十题答案。",
+      "checks": "全部正文逐节自足性与原主题覆盖、60%30%和320ms预算核对、失败迁移语义、Markdown标题链接及重复静态核对；微软领域分析与边界一手核验；未实际运行代码Trace迁移压测或发布实验，正文明确。"
     }
   ],
   "content_standard": "self-contained-interview-preparation-v2",
