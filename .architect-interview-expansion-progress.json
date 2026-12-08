@@ -1573,10 +1573,21 @@
       "completed_at": "2026-12-08T12:34:17.650Z",
       "original_blob_sha": "6f85665e42a759b7e0527fd023f489f0a124617c",
       "content_blob_sha": "6dc248da5dbe8292492c2db238df6420404509cc",
-      "commit_sha": null,
+      "commit_sha": "eab66a77665b96864208e7daa20f0f2d43d2cd1b",
       "sha_note": "Resolve own commit via progress-file history; self commit SHA cannot be embedded.",
       "coverage": "原位覆盖Kafka日志/Topic/Partition/Key/组并行/顺序、RabbitMQ路由队列、选型含托管替代、Retention/ISR/事务进度/Schema、Ack/Prefetch/TTL/Quorum/毒消息/连接通道及全部运营指标；补全重放外部副作用、连续提交水位、再均衡旧线程、四组面试追问十二题答案。",
       "checks": "全部正文自足性及原主题覆盖、86.4/259.2GB算术、版本与失败并发语义、Markdown标题链接及重复静态核对；Kafka4.1及RabbitMQ官方文档核验；未实际运行代码Broker压测故障实验，正文明确。"
+    },
+    {
+      "path": "05-微服务架构/02-服务通信/04-消息顺序、重复消费、丢失处理与死信队列.md",
+      "status": "completed",
+      "completed_at": "2026-12-08T18:36:48.097Z",
+      "original_blob_sha": "0f1381106e2fc98a79d0211d8917b95f957621fa",
+      "content_blob_sha": "b8346d03ab19d20e5ae1eb21398932537226b2ed",
+      "commit_sha": null,
+      "sha_note": "Resolve own commit via progress-file history; self commit SHA cannot be embedded.",
+      "coverage": "原位覆盖三种投递语义、聚合分区顺序版本、五类去重方式与提交窗口、Ack重试/Outbox/复制/消费确认/对账防丢链、DLQ全部证据字段和告警Owner分诊SLA重放工具；补全原子SQL示例、外部付款未知结果、缺口与连续水位、重放安全流程、四组面试追问十二题答案。",
+      "checks": "全部正文逐节自足性与原主题覆盖、120次/秒算术、SQL逻辑及失败并发边界、Markdown围栏标题链接重复静态核对；Kafka4.1/RabbitMQ官方文档核验；未实际运行SQL消费者Broker压测或故障实验，正文明确。"
     }
   ],
   "content_standard": "self-contained-interview-preparation-v2",
