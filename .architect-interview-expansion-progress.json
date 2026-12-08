@@ -1562,10 +1562,21 @@
       "completed_at": "2026-12-08T06:32:20.216Z",
       "original_blob_sha": "14caadde5edeca8b67428d15fa078d666079b372",
       "content_blob_sha": "b934c21e0fb382a538790fcc534c17860779d796",
-      "commit_sha": null,
+      "commit_sha": "4111699064c35e1ce7d9ba3fb34df39da9c76d8b",
       "sha_note": "Resolve own commit via progress-file history; self commit SHA cannot be embedded.",
       "coverage": "原位覆盖Gateway全部入口策略与中央单体风险、BFF表现/领域边界、客户端/服务端发现及Kubernetes、注册健康DNS缓存、四类均衡算法长连接会话局部性、优雅摘流、多区扩容回退、可信身份Scope授权；补全四组面试追问及十题答案。",
       "checks": "全部正文逐节自足性及原主题覆盖、限流300/s与故障容量200/240和30秒预算算术、失败并发语义、标题链接重复静态核对；Kubernetes官方核验；未实际运行代码集群压测故障实验，正文明确。"
+    },
+    {
+      "path": "05-微服务架构/02-服务通信/03-Kafka-RabbitMQ、Topic、Partition与Consumer-Group.md",
+      "status": "completed",
+      "completed_at": "2026-12-08T12:34:17.650Z",
+      "original_blob_sha": "6f85665e42a759b7e0527fd023f489f0a124617c",
+      "content_blob_sha": "6dc248da5dbe8292492c2db238df6420404509cc",
+      "commit_sha": null,
+      "sha_note": "Resolve own commit via progress-file history; self commit SHA cannot be embedded.",
+      "coverage": "原位覆盖Kafka日志/Topic/Partition/Key/组并行/顺序、RabbitMQ路由队列、选型含托管替代、Retention/ISR/事务进度/Schema、Ack/Prefetch/TTL/Quorum/毒消息/连接通道及全部运营指标；补全重放外部副作用、连续提交水位、再均衡旧线程、四组面试追问十二题答案。",
+      "checks": "全部正文自足性及原主题覆盖、86.4/259.2GB算术、版本与失败并发语义、Markdown标题链接及重复静态核对；Kafka4.1及RabbitMQ官方文档核验；未实际运行代码Broker压测故障实验，正文明确。"
     }
   ],
   "content_standard": "self-contained-interview-preparation-v2",
