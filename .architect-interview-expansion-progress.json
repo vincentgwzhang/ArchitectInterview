@@ -1551,10 +1551,21 @@
       "completed_at": "2026-12-08T00:33:12.509Z",
       "original_blob_sha": "43bd32a435303e1e2004f93a801e44ee2f5d34ed",
       "content_blob_sha": "6eb47d509aa8f28047a0e8b9688701a4584818b6",
-      "commit_sha": null,
+      "commit_sha": "dfffe8749521e595da4911fc4071f9c916de8c35",
       "sha_note": "Resolve own commit via progress-file history; self commit SHA cannot be embedded.",
       "coverage": "原位覆盖同步时间耦合与级联故障、REST/gRPC边界、Timeout/Deadline/Retry、异步领域事件削峰扇出与最终一致性、六项选择问题、混合方案及四类反模式；补齐未知结果幂等查询、Outbox与确认窗口、乱序死信重放、安全排障、五组完整面试追问及十题自测答案。",
       "checks": "全部正文逐节自足性、原主题覆盖、450ms预算及6000条积压/60秒消化算术、失败与并发语义、Markdown标题链接及重复内容静态核对；RFC9110与gRPC官方一手资料核验；未实际运行HTTP/gRPC/Broker、代码、压测或故障实验，正文明确。"
+    },
+    {
+      "path": "05-微服务架构/02-服务通信/02-API-Gateway、BFF、服务发现与负载均衡.md",
+      "status": "completed",
+      "completed_at": "2026-12-08T06:32:20.216Z",
+      "original_blob_sha": "14caadde5edeca8b67428d15fa078d666079b372",
+      "content_blob_sha": "b934c21e0fb382a538790fcc534c17860779d796",
+      "commit_sha": null,
+      "sha_note": "Resolve own commit via progress-file history; self commit SHA cannot be embedded.",
+      "coverage": "原位覆盖Gateway全部入口策略与中央单体风险、BFF表现/领域边界、客户端/服务端发现及Kubernetes、注册健康DNS缓存、四类均衡算法长连接会话局部性、优雅摘流、多区扩容回退、可信身份Scope授权；补全四组面试追问及十题答案。",
+      "checks": "全部正文逐节自足性及原主题覆盖、限流300/s与故障容量200/240和30秒预算算术、失败并发语义、标题链接重复静态核对；Kubernetes官方核验；未实际运行代码集群压测故障实验，正文明确。"
     }
   ],
   "content_standard": "self-contained-interview-preparation-v2",
