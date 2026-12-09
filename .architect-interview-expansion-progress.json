@@ -1584,10 +1584,21 @@
       "completed_at": "2026-12-08T18:36:48.097Z",
       "original_blob_sha": "0f1381106e2fc98a79d0211d8917b95f957621fa",
       "content_blob_sha": "b8346d03ab19d20e5ae1eb21398932537226b2ed",
-      "commit_sha": null,
+      "commit_sha": "dcbe0db1f23668b651c3b52e80f0125ac1385c72",
       "sha_note": "Resolve own commit via progress-file history; self commit SHA cannot be embedded.",
       "coverage": "原位覆盖三种投递语义、聚合分区顺序版本、五类去重方式与提交窗口、Ack重试/Outbox/复制/消费确认/对账防丢链、DLQ全部证据字段和告警Owner分诊SLA重放工具；补全原子SQL示例、外部付款未知结果、缺口与连续水位、重放安全流程、四组面试追问十二题答案。",
       "checks": "全部正文逐节自足性与原主题覆盖、120次/秒算术、SQL逻辑及失败并发边界、Markdown围栏标题链接重复静态核对；Kafka4.1/RabbitMQ官方文档核验；未实际运行SQL消费者Broker压测或故障实验，正文明确。"
+    },
+    {
+      "path": "05-微服务架构/02-服务通信/05-Schema-Registry、事件版本与兼容性管理.md",
+      "status": "completed",
+      "completed_at": "2026-12-09T00:39:27.310Z",
+      "original_blob_sha": "21efc5aeda2a6a2e1325778f5e378eb06eb95140",
+      "content_blob_sha": "f49c1bd32354d96d95178773c29d22b1fa4bc84d",
+      "commit_sha": null,
+      "sha_note": "Resolve own commit via progress-file history; self commit SHA cannot be embedded.",
+      "coverage": "原位覆盖Event信封与Domain/Integration边界、Registry三格式与解析、三种兼容方向和传递历史检查、Optional/default/字段编号枚举、同类型演进与语义新版本双发、消费者字段Lag契约测试样本变更退役、Upcasting历史版本；补全注册范围与缓存故障、语义缺失值、回滚与双发幂等、四组面试追问十二题答案。",
+      "checks": "全部正文逐节自足性及原主题覆盖、兼容方向和发布回滚一致性、示例字段及Markdown围栏标题链接重复静态核对；Confluent/Protobuf/Avro1.12官方文档核验；未实际运行Registry解析protoc消费者重放实验，正文明确。"
     }
   ],
   "content_standard": "self-contained-interview-preparation-v2",
