@@ -1617,10 +1617,21 @@
       "completed_at": "2026-12-09T12:39:27.870Z",
       "original_blob_sha": "13698e590a1c2827a08017371e11a69706535ccb",
       "content_blob_sha": "aaf8a4c0aa9da5f53c13be64455b6ecdd4e09353",
-      "commit_sha": null,
+      "commit_sha": "9d3227f6253fc3a736e757a1cdfaf2a33323c96e",
       "sha_note": "Resolve own commit via progress-file history; self commit SHA cannot be embedded.",
       "coverage": "原位覆盖Saga本地事务序列和原订单流程、编排/协同利弊及选型、补偿语义权限时限失败、持久状态/幂等/超时重试/关联ID/流程版本/人工/对账全部要求、预留语义锁状态隔离；补全持久转换表、取消迟到成功、外部未知结果、Pivot与并发恢复、五组面试追问十二题答案。",
       "checks": "全部正文逐节自足性及原主题覆盖、12秒预算算术、状态迟到与补偿一致性、Markdown标题表格链接重复静态核对；AWS与Microsoft一手资料核验；未实际运行引擎代码支付或故障实验，正文明确。"
+    },
+    {
+      "path": "05-微服务架构/03-分布式数据一致性/03-Transactional-Outbox、CDC与可靠事件发布.md",
+      "status": "completed",
+      "completed_at": "2026-12-09T18:30:38.354Z",
+      "original_blob_sha": "2c096dbd7d39f559740b37922bd39040693e9f65",
+      "content_blob_sha": "3bedace5840bd9c4e0b8da2d86d4edbd23c9e5b8",
+      "commit_sha": null,
+      "sha_note": "Resolve own commit via progress-file history; self commit SHA cannot be embedded.",
+      "coverage": "原位覆盖双写窗口、本地事务SQL、Polling/CDC取舍、至少一次与消费幂等、稳定集成事件与表结构泄漏、全部运营指标和安全清理分区；补全认领租约并发、CDC快照日志槽恢复、确认故障矩阵、ID/提交/完成顺序、毒记录责任转移、清理水位与故障切换、五组面试追问十二题答案。",
+      "checks": "全部正文逐节自足性及原主题覆盖、1.44GB算术、SQL逻辑与发布恢复边界、Markdown围栏标题表格链接重复静态核对；AWS/PostgreSQL18一手核验；未实际运行SQL发布器CDC/Broker压测故障实验，正文明确。"
     }
   ],
   "content_standard": "self-contained-interview-preparation-v2",
