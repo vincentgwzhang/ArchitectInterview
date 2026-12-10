@@ -1650,10 +1650,21 @@
       "completed_at": "2026-12-10T12:39:38.005Z",
       "original_blob_sha": "2c24fbcee2d23f14756376d533ae8f285858fedc",
       "content_blob_sha": "c2dda3f76431c80c7b182e0c03fb62514c153a02",
-      "commit_sha": null,
+      "commit_sha": "e5ea9fbd0a05297c8ec27a6a3b36703e7a59da09",
       "sha_note": "Resolve own commit via progress-file history; self commit SHA cannot be embedded.",
       "coverage": "原位覆盖Client键ScopeHashStateResponseExpiry/并发Unique与同键异载荷拒绝、Consumer同事务去重、业务唯一键Upsert状态版本、Retention与ReplayNamespace、CountSumHash及SourceProjection卡住MissingEvent余额库存Invariant和自动人工对账；补长任务代次与外部未知结果、比较水位和修复竞态、四组面试追问十二题答案。",
       "checks": "全部正文逐节自足性与原主题覆盖、6048万条及12.096GB算术、SQL及伪代码并发事务失败语义、Markdown四围栏标题表格链接重复静态核对；PostgreSQL18与Stripe官方一手资料核验；未实际运行SQL数据库供应商或故障实验，正文明确。"
+    },
+    {
+      "path": "05-微服务架构/04-弹性与稳定性/01-Timeout、Retry、Circuit-Breaker与Bulkhead.md",
+      "status": "completed",
+      "completed_at": "2026-12-10T18:34:31.800Z",
+      "original_blob_sha": "a6021667dd652602dc654e93ab8165da322b1c87",
+      "content_blob_sha": "4394cffc358690a41f9cd7ce67eae378f04d583f",
+      "commit_sha": null,
+      "sha_note": "Resolve own commit via progress-file history; self commit SHA cannot be embedded.",
+      "coverage": "原位覆盖连接响应Timeout与Deadline、TransientIdempotent退避JitterMaxAttempts多层预算、三态熔断错误慢调用与操作粒度、DependencyTenantWorkload多资源Bulkhead、组合顺序与库语义、StaleDefaultFeature降级；补完整等待路径取消真实占用/半开恢复/容量算术/支付未知状态/故障验收及五组面试追问十二题答案。",
+      "checks": "全部正文逐节自足性及原主题覆盖、480ms/27与64次/20与200在途算术、伪代码和许可生命周期静态一致性、Markdown两围栏标题表格链接重复核对；AWS与Resilience4j官方一手资料核验并标注在线版本边界；未实际运行代码客户端库压测或故障实验，正文明确。"
     }
   ],
   "content_standard": "self-contained-interview-preparation-v2",
