@@ -1628,10 +1628,21 @@
       "completed_at": "2026-12-09T18:30:38.354Z",
       "original_blob_sha": "2c096dbd7d39f559740b37922bd39040693e9f65",
       "content_blob_sha": "3bedace5840bd9c4e0b8da2d86d4edbd23c9e5b8",
-      "commit_sha": null,
+      "commit_sha": "b0faba0c1e12f7dded657fe039b004d34e689ee3",
       "sha_note": "Resolve own commit via progress-file history; self commit SHA cannot be embedded.",
       "coverage": "原位覆盖双写窗口、本地事务SQL、Polling/CDC取舍、至少一次与消费幂等、稳定集成事件与表结构泄漏、全部运营指标和安全清理分区；补全认领租约并发、CDC快照日志槽恢复、确认故障矩阵、ID/提交/完成顺序、毒记录责任转移、清理水位与故障切换、五组面试追问十二题答案。",
       "checks": "全部正文逐节自足性及原主题覆盖、1.44GB算术、SQL逻辑与发布恢复边界、Markdown围栏标题表格链接重复静态核对；AWS/PostgreSQL18一手核验；未实际运行SQL发布器CDC/Broker压测故障实验，正文明确。"
+    },
+    {
+      "path": "05-微服务架构/03-分布式数据一致性/04-CQRS、Event-Sourcing与读写模型分离.md",
+      "status": "completed",
+      "completed_at": "2026-12-10T00:40:13.021Z",
+      "original_blob_sha": "6f48cb40321624e0fdf9bae925d72253a408410f",
+      "content_blob_sha": "6d9129725f75050dacc342712faa3a9fd28bb56a",
+      "commit_sha": null,
+      "sha_note": "Resolve own commit via progress-file history; self commit SHA cannot be embedded.",
+      "coverage": "原位覆盖CQRS同库异库模型/适用边界、ES账户Fold历史查询及成本、Projection幂等重建Lag读己之写、Snapshot流版本、Upcaster兼容Reader新类型与历史Replay、二者区别；补预期版本原子追加/命令去重未知结果/连续检查点缺口/隔离代次切换副作用/隐私灾备迁移、五组面试追问十二题完整答案。",
+      "checks": "全部正文逐节自足性及原主题覆盖、账户余额和259.2GB算术、伪代码并发事务与恢复一致性、Markdown两围栏标题表格链接重复静态核对；Microsoft官方CQRS与ES一手资料核验；未实际运行代码数据库事件存储或故障实验，正文明确。"
     }
   ],
   "content_standard": "self-contained-interview-preparation-v2",
