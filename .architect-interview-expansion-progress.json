@@ -1672,10 +1672,21 @@
       "completed_at": "2026-12-11T00:33:38.899Z",
       "original_blob_sha": "aa6afbb06b9a011c2c155c213fd9b03ab30be7fd",
       "content_blob_sha": "840a32700ee15b7709348c6ac2f02a87cc6a8112",
-      "commit_sha": null,
+      "commit_sha": "e69b268bb8a44af297823c0fede64e4a323cbdc5",
       "sha_note": "Resolve own commit via progress-file history; self commit SHA cannot be embedded.",
       "coverage": "原位覆盖TokenBucketLeakyBucketSlidingWindow与公平配额维度/429RetryAfter安全、全部LoadShedding实例及Admission、BoundedQueueReactiveDemandSemaphoreLagScalingProducerQuota、MessageAge、业务优先级防饥饿、集中本地与open/closed；补原子扣减TTL租约多区/明确扩容非背压/容量恢复与五组面试追问十二题答案。",
       "checks": "全部正文逐节自足性及原主题覆盖、100+20t与30秒20秒积压算术、伪代码并发时钟与配额恢复静态核对、Markdown两围栏标题表格链接重复检查；ReactiveStreams1.0.4/RFC6585/Redis官方资料核验并标版本范围；未实际运行限流器消息系统或压测，正文明确。"
+    },
+    {
+      "path": "05-微服务架构/04-弹性与稳定性/03-健康检查、优雅启动、优雅关闭与滚动发布.md",
+      "status": "completed",
+      "completed_at": "2026-12-11T06:34:56.665Z",
+      "original_blob_sha": "6b961c2942576beff41dbb3039d8b2ae39c514a0",
+      "content_blob_sha": "70af1772d8bb12fce06cdd107a163fbf65df9e00",
+      "commit_sha": null,
+      "sha_note": "Resolve own commit via progress-file history; self commit SHA cannot be embedded.",
+      "coverage": "原位覆盖StartupLivenessReadiness及共享依赖风险、配置连接CacheJIT预热Consumer初始化、六步关闭与强杀幂等、Rolling参数容量及APIEventSchema兼容、PDB自愿中断边界；补preStop共用预算/异步摘流长连接/连续Offset所有权/Job检查点/信号转发/扩展收缩与五组面试追问十二题答案。",
+      "checks": "全部正文逐节自足性及原主题覆盖、60秒阶段预算和400/350/300容量算术、伪代码状态与关闭资源顺序、Markdown两围栏标题表格链接重复静态核对；Kubernetes官方四类资料核验并标注普通路径及实际小版本边界；未实际运行配置集群消息或故障实验，正文明确。"
     }
   ],
   "content_standard": "self-contained-interview-preparation-v2",
