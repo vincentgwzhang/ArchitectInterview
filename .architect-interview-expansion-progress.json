@@ -1705,10 +1705,21 @@
       "completed_at": "2026-12-11T18:34:02.733Z",
       "original_blob_sha": "871bae058203c980e2c9008e74e676f8914e3004",
       "content_blob_sha": "949dd15a4e7729c6710c42e1203b336b32bdad95",
-      "commit_sha": null,
+      "commit_sha": "01b749f056924ecac0eb0f9d13eebfee55d20c5b",
       "sha_note": "Resolve own commit via progress-file history; self commit SHA cannot be embedded.",
       "coverage": "原位覆盖MultiAZ网络成本仲裁剩余容量相关配置、五类Region策略及RTO/RPO/Latency/Residency/Cost、ActiveActive路由SessionOwnershipConflictClockAsyncSplitBrain、分数据复制、检测决策切流隔离验证回切、跨AccountRegion加密不可篡改恢复备份、依赖IAMSecretCICD人类演练及服务分级；补Epoch与一致恢复切点/预算算例/五组面试追问十二题答案。",
       "checks": "全部正文逐节自足性及原主题覆盖、600/500容量及10分钟关键路径算术、主备切换回切复制确认与未知结果静态一致性、Markdown两围栏标题表格链接重复检查；AWS白皮书及PostgreSQL18官方核验；未实际部署多区域系统或执行灾备实验，正文明确。"
+    },
+    {
+      "path": "05-微服务架构/05-服务治理与可观测性/01-集中日志、结构化日志与关联ID.md",
+      "status": "completed",
+      "completed_at": "2026-12-12T00:38:19.230Z",
+      "original_blob_sha": "8f932ecab5e4e356395ad9e028e80fe79f926132",
+      "content_blob_sha": "4e9c8f58e9096897d2e3e3c9476773ce7ef0634c",
+      "commit_sha": null,
+      "sha_note": "Resolve own commit via progress-file history; self commit SHA cannot be embedded.",
+      "coverage": "原位覆盖稳定JSON全部字段、TraceRequestBusinessEventCausation与HTTPgRPCKafka传播/外部信任、四级日志和异常边界、TokenPasswordPIIPayment排除与Redaction访问RetentionAudit、采集BufferIndexArchive故障成本SamplingLevel冷热；补时间类型索引/MDC线程复用异步恢复/投递丢失重复与审计边界/五组面试追问十二题答案。",
+      "checks": "全部正文逐节自足性与原主题覆盖、864GB及25.92TB容量算术、JSON与MDC伪代码静态一致性、Markdown四围栏标题表格链接重复核对；OTel/W3C2021Recommendation/OWASP官方核验并标版本范围；未实际运行日志框架采集平台或故障测试，正文明确。"
     }
   ],
   "content_standard": "self-contained-interview-preparation-v2",
