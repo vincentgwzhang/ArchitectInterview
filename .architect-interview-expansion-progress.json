@@ -1727,10 +1727,21 @@
       "completed_at": "2026-12-12T06:35:43.804Z",
       "original_blob_sha": "66eeec2f69deb0299832b5b67ed11329c7ccbbf1",
       "content_blob_sha": "6f7aefa32b5a1f1c31eb2fc9769b20fe3959cfed",
-      "commit_sha": null,
+      "commit_sha": "1506f69459fd5224c9eaf8d1fefc0baafe66e25f",
       "sha_note": "Resolve own commit via progress-file history; self commit SHA cannot be embedded.",
       "coverage": "原位覆盖 RED/USE、Histogram/SLO与标签基数、Span关键路径、W3C传播与异步Link/Causation、采样、OTel API/SDK/自动插桩/Collector/Exporter、语义与Resource属性、安全成本、用户影响告警与Owner/Severity/Runbook/Dashboard、Exemplar及Trace-Metric-Log关联；补全四组面试回答追问及八题自测答案。",
       "checks": "逐节自足性与原主题覆盖静态验收；核对一手来源和版本范围、桶累计语义、分位数聚合、错误预算算式、采样及失败边界；Markdown围栏成对、来源链接完整；PromQL为自定义指标契约示例未实际运行，无生产配置或性能实测宣称。"
+    },
+    {
+      "path": "05-微服务架构/05-服务治理与可观测性/03-Service-Mesh、Sidecar与零信任通信.md",
+      "status": "completed",
+      "completed_at": "2026-12-12T12:35:42.736Z",
+      "original_blob_sha": "cbbb700bd28bf726991e84337fcb4ea1ebd5782f",
+      "content_blob_sha": "8b5a44e940818b1cf2be4ba2a414f06501b9f4e2",
+      "commit_sha": null,
+      "sha_note": "Resolve own commit via progress-file history; self commit SHA cannot be embedded.",
+      "coverage": "覆盖数据/控制平面、Sidecar/Ambient、身份/mTLS、流量分流、遥测、超时重试、成本、零信任与网络/用户授权、启动停机Job捕获探针轮换及采用条件；补充完整面试追问与八题推理自测。",
+      "checks": "逐节自足性与原主题覆盖静态检查；一手核验Istio与Kubernetes版本边界；核对重试乘法、证书与事务失败语义、标题链接和重复；未运行集群、配置或性能实验。"
     }
   ],
   "content_standard": "self-contained-interview-preparation-v2",
