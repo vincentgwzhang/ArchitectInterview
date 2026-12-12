@@ -1716,10 +1716,21 @@
       "completed_at": "2026-12-12T00:38:19.230Z",
       "original_blob_sha": "8f932ecab5e4e356395ad9e028e80fe79f926132",
       "content_blob_sha": "4e9c8f58e9096897d2e3e3c9476773ce7ef0634c",
-      "commit_sha": null,
+      "commit_sha": "c1795d13e634524a9dc36288b2aa3dc26b11214c",
       "sha_note": "Resolve own commit via progress-file history; self commit SHA cannot be embedded.",
       "coverage": "原位覆盖稳定JSON全部字段、TraceRequestBusinessEventCausation与HTTPgRPCKafka传播/外部信任、四级日志和异常边界、TokenPasswordPIIPayment排除与Redaction访问RetentionAudit、采集BufferIndexArchive故障成本SamplingLevel冷热；补时间类型索引/MDC线程复用异步恢复/投递丢失重复与审计边界/五组面试追问十二题答案。",
       "checks": "全部正文逐节自足性与原主题覆盖、864GB及25.92TB容量算术、JSON与MDC伪代码静态一致性、Markdown四围栏标题表格链接重复核对；OTel/W3C2021Recommendation/OWASP官方核验并标版本范围；未实际运行日志框架采集平台或故障测试，正文明确。"
+    },
+    {
+      "path": "05-微服务架构/05-服务治理与可观测性/02-Metrics、Tracing、OpenTelemetry与告警设计.md",
+      "status": "completed",
+      "completed_at": "2026-12-12T06:35:43.804Z",
+      "original_blob_sha": "66eeec2f69deb0299832b5b67ed11329c7ccbbf1",
+      "content_blob_sha": "6f7aefa32b5a1f1c31eb2fc9769b20fe3959cfed",
+      "commit_sha": null,
+      "sha_note": "Resolve own commit via progress-file history; self commit SHA cannot be embedded.",
+      "coverage": "原位覆盖 RED/USE、Histogram/SLO与标签基数、Span关键路径、W3C传播与异步Link/Causation、采样、OTel API/SDK/自动插桩/Collector/Exporter、语义与Resource属性、安全成本、用户影响告警与Owner/Severity/Runbook/Dashboard、Exemplar及Trace-Metric-Log关联；补全四组面试回答追问及八题自测答案。",
+      "checks": "逐节自足性与原主题覆盖静态验收；核对一手来源和版本范围、桶累计语义、分位数聚合、错误预算算式、采样及失败边界；Markdown围栏成对、来源链接完整；PromQL为自定义指标契约示例未实际运行，无生产配置或性能实测宣称。"
     }
   ],
   "content_standard": "self-contained-interview-preparation-v2",
