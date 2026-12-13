@@ -1771,10 +1771,21 @@
       "completed_at": "2026-12-13T06:34:31.922Z",
       "original_blob_sha": "406959d7f088e4d44b8877473ed234fa10ab2fd3",
       "content_blob_sha": "177c0984232c99ac316a743ecdad86c79bdd3d79",
-      "commit_sha": null,
+      "commit_sha": "4af763848842d40452ea14997f0b4b0e3bcc796b",
       "sha_note": "Resolve own commit via progress-file history; self commit SHA cannot be embedded.",
       "coverage": "原位覆盖产品领域未验证、小团队无独立发布、普通规模、CI/CD可观测值班平台不足、强事务低延迟与经验不足信号；细化全生命周期成本和分布式单体、模块化单体/API数据归属自动规则、团队扩展独立Scale/Isolation合规技术边界稳定自助平台触发；补渐进迁移、完整面试追问、虚构ADR模板示例及十题自测。",
       "checks": "逐节自足性、原主题覆盖与反例检查；一手核验Fowler观点范围与Spring Modulith 2.2.0文档；核对事务/补偿/Outbox/回滚和延迟预算边界、Markdown标题链接及重复；未运行工具API、测试或压测，案例明确虚构。"
+    },
+    {
+      "path": "05-微服务架构/06-微服务架构面试题/02-如何把大型单体逐步拆分为微服务.md",
+      "status": "completed",
+      "completed_at": "2026-12-13T12:33:22.020Z",
+      "original_blob_sha": "3720ea4c4d7a18bea4e89fc56451fd91a259e992",
+      "content_blob_sha": "e523ac014bab6e4d111ec2de87ea037adcac80e0",
+      "commit_sha": null,
+      "sha_note": "Resolve own commit via progress-file history; self commit SHA cannot be embedded.",
+      "coverage": "原位覆盖五种评估地图、Event Storming与能力切片、单体模块化/API数据Owner测试CI/CD追踪SLO网关、Strangler七步、API/Event/CDC及影子双读/Canary/对账/删除、权威源与双写退出、低耦合试点与核心收益、开关回滚契约兼容容量及副作用；补写入状态机/Fencing、快照增量删除恢复、完整问答和十题自测。",
+      "checks": "逐节自足性与原主题覆盖静态验收；一手核验Fowler/AWS Outbox/Debezium 3.7文档；检查单主切换、事务去重、快照增量、补偿和回滚语义边界、标题链接与重复；明确无实际迁移、代码、压测或生产操作，教学案例虚构。"
     }
   ],
   "content_standard": "self-contained-interview-preparation-v2",
