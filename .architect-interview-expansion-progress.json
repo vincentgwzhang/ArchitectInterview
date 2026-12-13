@@ -1760,10 +1760,21 @@
       "completed_at": "2026-12-13T00:33:56.735Z",
       "original_blob_sha": "615a4b3318ccc64d94139c0c5fd31e2dfcd170fe",
       "content_blob_sha": "750232cfe228201124481eab23b8cb03a1939661",
-      "commit_sha": null,
+      "commit_sha": "51343d7460b2d6e5485d7ae690e8a9ecea621e2f",
       "sha_note": "Resolve own commit via progress-file history; self commit SHA cannot be embedded.",
       "coverage": "原位覆盖四个Golden Signals、用户旅程到服务依赖分层、尾延迟和错误分类、SLI目标预算剩余燃烧率事件叠加分段、多窗口Page/Ticket、指挥沟通操作记录/先缓解后根因、Impact时间线因素有效与幸运Action、无责与责任、同类事故Near Miss到SLO手册故障演练标准路线图闭环；补完整问答追问、模板与十题自测。",
       "checks": "逐节自足性及原主题覆盖静态验收；一手核验SRE资料；核对错误预算1000/600/400/40%、燃烧率及队列净消化算式、观察点/因果/恢复语义边界、标题链接和重复；未运行生产查询或事故演练，教学案例明确虚构。"
+    },
+    {
+      "path": "05-微服务架构/06-微服务架构面试题/01-什么时候不应该使用微服务.md",
+      "status": "completed",
+      "completed_at": "2026-12-13T06:34:31.922Z",
+      "original_blob_sha": "406959d7f088e4d44b8877473ed234fa10ab2fd3",
+      "content_blob_sha": "177c0984232c99ac316a743ecdad86c79bdd3d79",
+      "commit_sha": null,
+      "sha_note": "Resolve own commit via progress-file history; self commit SHA cannot be embedded.",
+      "coverage": "原位覆盖产品领域未验证、小团队无独立发布、普通规模、CI/CD可观测值班平台不足、强事务低延迟与经验不足信号；细化全生命周期成本和分布式单体、模块化单体/API数据归属自动规则、团队扩展独立Scale/Isolation合规技术边界稳定自助平台触发；补渐进迁移、完整面试追问、虚构ADR模板示例及十题自测。",
+      "checks": "逐节自足性、原主题覆盖与反例检查；一手核验Fowler观点范围与Spring Modulith 2.2.0文档；核对事务/补偿/Outbox/回滚和延迟预算边界、Markdown标题链接及重复；未运行工具API、测试或压测，案例明确虚构。"
     }
   ],
   "content_standard": "self-contained-interview-preparation-v2",
