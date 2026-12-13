@@ -1749,10 +1749,21 @@
       "completed_at": "2026-12-12T18:36:07.926Z",
       "original_blob_sha": "f557ff5080c76cc11a883980be8b778623065b86",
       "content_blob_sha": "98ba5c35dacb3b8a8c14c1dd5ee406a065fe8690",
-      "commit_sha": null,
+      "commit_sha": "747cd08017266f03fbea16e162243c89236e1366",
       "sha_note": "Resolve own commit via progress-file history; self commit SHA cannot be embedded.",
       "coverage": "原位覆盖目录全部元数据与自动同步、命名错误分页、OpenAPI/AsyncAPI注册、兼容安全弃用和消费者可见性、模板Lint网关护栏、静态运行依赖图/关键路径单点环高Fan-in及Topic、Tier-1值班SLO容量DR、Ownership交接与全生命周期资源退出；补充完整面试追问、自测答案和示意声明。",
       "checks": "逐节自足性与原主题覆盖静态检查；核对一手来源、规范适用版本、兼容方向及目录声明/运行事实边界、标题链接围栏和重复；YAML为组织自定义示意未运行，未宣称实际集成测试。"
+    },
+    {
+      "path": "05-微服务架构/05-服务治理与可观测性/05-Golden-Signals、SLO-Dashboard与故障复盘.md",
+      "status": "completed",
+      "completed_at": "2026-12-13T00:33:56.735Z",
+      "original_blob_sha": "615a4b3318ccc64d94139c0c5fd31e2dfcd170fe",
+      "content_blob_sha": "750232cfe228201124481eab23b8cb03a1939661",
+      "commit_sha": null,
+      "sha_note": "Resolve own commit via progress-file history; self commit SHA cannot be embedded.",
+      "coverage": "原位覆盖四个Golden Signals、用户旅程到服务依赖分层、尾延迟和错误分类、SLI目标预算剩余燃烧率事件叠加分段、多窗口Page/Ticket、指挥沟通操作记录/先缓解后根因、Impact时间线因素有效与幸运Action、无责与责任、同类事故Near Miss到SLO手册故障演练标准路线图闭环；补完整问答追问、模板与十题自测。",
+      "checks": "逐节自足性及原主题覆盖静态验收；一手核验SRE资料；核对错误预算1000/600/400/40%、燃烧率及队列净消化算式、观察点/因果/恢复语义边界、标题链接和重复；未运行生产查询或事故演练，教学案例明确虚构。"
     }
   ],
   "content_standard": "self-contained-interview-preparation-v2",
