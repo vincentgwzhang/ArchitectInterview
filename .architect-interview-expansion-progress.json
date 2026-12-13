@@ -1782,10 +1782,21 @@
       "completed_at": "2026-12-13T12:33:22.020Z",
       "original_blob_sha": "3720ea4c4d7a18bea4e89fc56451fd91a259e992",
       "content_blob_sha": "e523ac014bab6e4d111ec2de87ea037adcac80e0",
-      "commit_sha": null,
+      "commit_sha": "b13d48851d55d030322a47f11184c6f7f57f6fb6",
       "sha_note": "Resolve own commit via progress-file history; self commit SHA cannot be embedded.",
       "coverage": "原位覆盖五种评估地图、Event Storming与能力切片、单体模块化/API数据Owner测试CI/CD追踪SLO网关、Strangler七步、API/Event/CDC及影子双读/Canary/对账/删除、权威源与双写退出、低耦合试点与核心收益、开关回滚契约兼容容量及副作用；补写入状态机/Fencing、快照增量删除恢复、完整问答和十题自测。",
       "checks": "逐节自足性与原主题覆盖静态验收；一手核验Fowler/AWS Outbox/Debezium 3.7文档；检查单主切换、事务去重、快照增量、补偿和回滚语义边界、标题链接与重复；明确无实际迁移、代码、压测或生产操作，教学案例虚构。"
+    },
+    {
+      "path": "05-微服务架构/06-微服务架构面试题/03-如何处理跨服务事务和数据一致性.md",
+      "status": "completed",
+      "completed_at": "2026-12-13T18:31:23.331Z",
+      "original_blob_sha": "649091198a2c5f996d1f925cc7fe45a6a995af98",
+      "content_blob_sha": "db35f525fbd4c0ee8d2f4cae5afdfb0963f006d7",
+      "commit_sha": null,
+      "sha_note": "Resolve own commit via progress-file history; self commit SHA cannot be embedded.",
+      "coverage": "原位覆盖Invariant/陈旧与边界重评、本地ACID、Outbox、Saga编排协同、幂等版本对账、订单库存支付PENDING流程、2PC可用锁及运营代价、重复乱序超时未知补偿失败缺事件、用户收敛期限与沟通；纠正授权撤销与已扣款退款混同，补Inbox原子性、并发隔离、外部副作用、完整追问及十题自测。",
+      "checks": "逐节自足性及原主题覆盖静态验收；一手核验AWS模式、PostgreSQL18、Stripe状态取消实例及适用版本；核对状态机、事务去重、增量乱序、2PC边界、Markdown围栏标题链接和重复；伪代码/故障推演未运行，不宣称支付API或数据库实验。"
     }
   ],
   "content_standard": "self-contained-interview-preparation-v2",
