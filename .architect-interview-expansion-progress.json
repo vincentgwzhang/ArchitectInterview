@@ -1793,10 +1793,21 @@
       "completed_at": "2026-12-13T18:31:23.331Z",
       "original_blob_sha": "649091198a2c5f996d1f925cc7fe45a6a995af98",
       "content_blob_sha": "db35f525fbd4c0ee8d2f4cae5afdfb0963f006d7",
-      "commit_sha": null,
+      "commit_sha": "c0875a0ad62759a5b772b4eaef56edf6f6e175ae",
       "sha_note": "Resolve own commit via progress-file history; self commit SHA cannot be embedded.",
       "coverage": "原位覆盖Invariant/陈旧与边界重评、本地ACID、Outbox、Saga编排协同、幂等版本对账、订单库存支付PENDING流程、2PC可用锁及运营代价、重复乱序超时未知补偿失败缺事件、用户收敛期限与沟通；纠正授权撤销与已扣款退款混同，补Inbox原子性、并发隔离、外部副作用、完整追问及十题自测。",
       "checks": "逐节自足性及原主题覆盖静态验收；一手核验AWS模式、PostgreSQL18、Stripe状态取消实例及适用版本；核对状态机、事务去重、增量乱序、2PC边界、Markdown围栏标题链接和重复；伪代码/故障推演未运行，不宣称支付API或数据库实验。"
+    },
+    {
+      "path": "05-微服务架构/06-微服务架构面试题/04-如何设计可承受下游故障的服务调用链.md",
+      "status": "completed",
+      "completed_at": "2026-12-14T00:37:08.047Z",
+      "original_blob_sha": "e65bfcc75ac4ff0c67f30e51955a8ad90fe9b716",
+      "content_blob_sha": "48bffa0cdeb02f0bfeed6981ac8819acb5f035c5",
+      "commit_sha": null,
+      "sha_note": "Resolve own commit via progress-file history; self commit SHA cannot be embedded.",
+      "coverage": "原位覆盖减少Critical Path及事件异步、Deadline/Timeout、幂等瞬态重试与Jitter、Circuit Breaker、Bulkhead/Concurrency Limit、Rate Limit/Load Shedding、Cache/Stale Fallback、800ms预算传播、独立Pool与优先级、Partial Response/Degraded/Retryable/PENDING及支付未知查询、Slow/Timeout/5xx/Reset/区域故障测试、依赖观测与Trace；补可靠Outbox、实际在途生命周期、阶段计时及取消边界、服务级重试预算、半开恢复流量、缓存击穿、完整面试追问与七题推理自测。",
+      "checks": "执行AGENTS逐节自足性及原主题覆盖静态验收；一手核验gRPC deadline、Resilience4j熔断窗口与并发边界、AWS退避抖动、Google SRE过载原则，注明适用范围；核对800ms预算、三层重试27次、响应业务状态、生命周期清理、Markdown围栏标题链接及重复内容；伪代码与虚构协议未运行，未宣称实际故障实验。"
     }
   ],
   "content_standard": "self-contained-interview-preparation-v2",
