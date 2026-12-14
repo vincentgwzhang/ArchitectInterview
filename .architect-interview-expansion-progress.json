@@ -1826,10 +1826,21 @@
       "completed_at": "2026-12-14T12:34:34.530Z",
       "original_blob_sha": "d805fbc5c3ae113a968a6b06321b5ef90f42b4bd",
       "content_blob_sha": "8239e589c7b8c6c689f969d113eea5427ca39c85",
-      "commit_sha": null,
+      "commit_sha": "8695e6d05cfe15791f4f9c35e523f7660acd2225",
       "sha_note": "Resolve own commit via progress-file history; self commit SHA cannot be embedded.",
       "coverage": "原位覆盖Git Flow与TBD、快速CI审查、小短分支每日同步、PR Owner/SLA、不可变Artifact与Tag/Commit发布、四类Flag及生命周期组合测试、Monorepo路径与依赖影响、On-premise/SaaS及短期release取舍、全部六项指标；纠正Git Flow非所有分支长期，补Git引用机制、Merge/Rebase/Squash/Cherry-pick、合并竞态与队列、发布和数据回退、混合版本、完整面试追问及八题推理自测。",
       "checks": "执行AGENTS逐节自足性验收；一手核验Git Flow原文及回顾、Git revert官方手册、GitHub合并队列机制；静态核对原知识点、命令范围、回补回退及开关语义、Markdown围栏标题链接和重复；教学命令未运行，未宣称实际发布实验。"
+    },
+    {
+      "path": "06-CICD与DevOps/01-持续集成/02-Build、Lint、Test、Scan与质量门禁.md",
+      "status": "completed",
+      "completed_at": "2026-12-14T18:38:06.955Z",
+      "original_blob_sha": "15ddfbbe5ec2f4767e1867c37d6e9ea535e6ebdd",
+      "content_blob_sha": "036e3ba7b82926ecb71eb76ff468ff82d64f0f8d",
+      "commit_sha": null,
+      "sha_note": "Resolve own commit via progress-file history; self commit SHA cannot be embedded.",
+      "coverage": "原位覆盖快慢Pipeline及并行取消、Compiler/Dependency锁定、干净构建与Build Once不可变Artifact、Commit/Dependency/SBOM/Provenance、全部风险门禁与Coverage/Performance/Bundle/Warning、Flaky Retry证据及限期Quarantine/Flake Rate、SAST/SCA/Secret/Container/IaC去重可达可利用与SLA/Fail-open、可复现开发体验与Cache/affected-only；补零测试与未知状态、任务绑定、供应链权限、缓存污染及干净验证、完整面试追问与八题推理自测。",
+      "checks": "执行AGENTS逐节自足性静态验收；一手核验Maven生命周期、Gradle缓存和SonarQube门禁并注明适用范围；核对原知识点覆盖、阶段依赖、构建身份、扫描及重试语义、Markdown围栏标题链接和重复；教学命令与场景未运行，不宣称项目验证或性能实验。"
     }
   ],
   "content_standard": "self-contained-interview-preparation-v2",
