@@ -1815,10 +1815,21 @@
       "completed_at": "2026-12-14T06:31:35.080Z",
       "original_blob_sha": "c2e5c6429c8de7d6f01baf853b321f48dcd0563d",
       "content_blob_sha": "0b85811c887ed70a1bb7a0c8c82decb1f26366d7",
-      "commit_sha": null,
+      "commit_sha": "d43e75caf45efb026f8324b1ac2db64c55ed5cff",
       "sha_note": "Resolve own commit via progress-file history; self commit SHA cannot be embedded.",
       "coverage": "原位覆盖Platform as Product、Golden Path全链路、团队自治、Catalog全部元数据及关键依赖准入、OpenAPI/AsyncAPI/Registry兼容检查和消费者契约、废弃日落与静态运行依赖、独立版本和自动库升级、OTel语义及RED/黄金信号/采样/SLO燃烧率、Policy as Code安全资源探针镜像API与限期例外、Lead Time/变更失败/MTTR/SLO/漏洞年龄/采用/例外/单位成本；补实际版本漂移、混合版本金额迁移、遥测成本隐私、完整面试追问及八题推理自测。",
       "checks": "执行AGENTS逐节自足性静态验收；核对原知识点全部覆盖、版本边界、金额迁移与回滚语义、燃烧率计算、YAML自定义标注、Markdown围栏标题链接及重复内容；核验Backstage、OpenTelemetry、Google SRE一手来源；YAML及推演未实际运行。"
+    },
+    {
+      "path": "06-CICD与DevOps/01-持续集成/01-Git-Flow、Trunk-based-Development与分支策略.md",
+      "status": "completed",
+      "completed_at": "2026-12-14T12:34:34.530Z",
+      "original_blob_sha": "d805fbc5c3ae113a968a6b06321b5ef90f42b4bd",
+      "content_blob_sha": "8239e589c7b8c6c689f969d113eea5427ca39c85",
+      "commit_sha": null,
+      "sha_note": "Resolve own commit via progress-file history; self commit SHA cannot be embedded.",
+      "coverage": "原位覆盖Git Flow与TBD、快速CI审查、小短分支每日同步、PR Owner/SLA、不可变Artifact与Tag/Commit发布、四类Flag及生命周期组合测试、Monorepo路径与依赖影响、On-premise/SaaS及短期release取舍、全部六项指标；纠正Git Flow非所有分支长期，补Git引用机制、Merge/Rebase/Squash/Cherry-pick、合并竞态与队列、发布和数据回退、混合版本、完整面试追问及八题推理自测。",
+      "checks": "执行AGENTS逐节自足性验收；一手核验Git Flow原文及回顾、Git revert官方手册、GitHub合并队列机制；静态核对原知识点、命令范围、回补回退及开关语义、Markdown围栏标题链接和重复；教学命令未运行，未宣称实际发布实验。"
     }
   ],
   "content_standard": "self-contained-interview-preparation-v2",
