@@ -1870,10 +1870,21 @@
       "completed_at": "2026-12-15T12:32:43.487Z",
       "original_blob_sha": "31e8ef8be1604cce5f859646875b9cff6555afbb",
       "content_blob_sha": "9ab38f19dfc31136962d72b9e1f107a3951e58f9",
-      "commit_sha": null,
+      "commit_sha": "3c3ed9db2e564fe1f96b4a909bc17b5e67182d16",
       "sha_note": "Resolve own commit via progress-file history; self commit SHA cannot be embedded.",
       "coverage": "原位覆盖Pipeline版本控制Review/Test及可见调用Golden Path、DAG独立任务与动态OS/Version矩阵、全部四类缓存及键/干净重建/投毒、Affected-only/Sharding/Remote Cache/Runner Image/FailFast/资源/Flaky慢测试、Critical Path、Queue/Duration/Hit/Failure/Flake/Cost/DeveloperWait及P95、模板固定版本自动升级PR；补结果完整性、取消副作用与并发发布、信任隔离及成本推演、完整追问与八题推理自测。",
       "checks": "执行AGENTS逐节自足性静态验收；一手核验GitHub矩阵和并发、Gradle任务缓存并明确平台边界；核对原知识点覆盖、22/18/16分钟关键路径计算、缓存分类及信任、分片报告完整、取消幂等恢复、Markdown围栏标题链接和重复；伪代码与耗时案例未运行，未宣称实际配置或性能实验。"
+    },
+    {
+      "path": "06-CICD与DevOps/02-持续交付与部署/01-Continuous-Delivery与Continuous-Deployment的区别.md",
+      "status": "completed",
+      "completed_at": "2026-12-15T18:35:30.211Z",
+      "original_blob_sha": "3445d5f52e0f41f6d2cd9d5a7f256ca49928d59f",
+      "content_blob_sha": "2c05fe52d0fe91223755129e21984a0e247461dd",
+      "commit_sha": null,
+      "sha_note": "Resolve own commit via progress-file history; self commit SHA cannot be embedded.",
+      "coverage": "原位覆盖Delivery/Deployment与CI、共同测试制品环境恢复、Deployment/Release及Flag、完整Pipeline同制品晋级、人工风险合规审批Change/Evidence/Risk/Artifact/Rollback及SLA、TBD/TestScan/渐进/SLO指标/RollbackKillSwitch/BuildToRun条件、DORA历史四指标；补候选状态并发幂等、批准身份和过期、灰度样本未知、数据兼容与恢复、风险演进、完整面试追问及八题推理自测。",
+      "checks": "执行AGENTS逐节自足性静态验收；一手核验Continuous Delivery原始概念、Fowler区别及Google SRE金丝雀，注明来源日期及范围；核对原知识点覆盖、概念及条件语义、批准制品绑定、并发恢复、指标历史口径、Markdown围栏标题链接和重复；伪代码未运行，不宣称实际发布或演练。"
     }
   ],
   "content_standard": "self-contained-interview-preparation-v2",
