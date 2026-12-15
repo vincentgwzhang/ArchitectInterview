@@ -1859,10 +1859,21 @@
       "completed_at": "2026-12-15T06:33:53.769Z",
       "original_blob_sha": "b860cfcf016e375dbd2e1d208f4751a9279d4c4a",
       "content_blob_sha": "231601a368f3ed188edd67d2bfb641ffcaf92c37",
-      "commit_sha": null,
+      "commit_sha": "5bf130100b2b7f8546e5f0bbf4c06e1123bcc2cf",
       "sha_note": "Resolve own commit via progress-file history; self commit SHA cannot be embedded.",
       "coverage": "原位覆盖全部制品类型、Build Once同Digest晋级、SemVer/Commit/BuildID/Tag与不可变摘要、仓库存储访问Retention/Promotion/漏洞元数据审计及策略隔离、依赖工具链基础镜像/时区Locale/时间戳顺序/密闭构建/元数据SBOM、来源证明签名与部署政策、运行回退审计LTS保留及Snapshot清理；纠正功能等价不等于严格可重复，补多平台对象、发布竞态与恢复、独立重建比较、身份信任边界、完整追问及八题推理自测。",
       "checks": "执行AGENTS逐节自足性静态验收；一手核验SemVer2.0.0、Reproducible Builds定义、SLSA v1.1来源证明并明确退役及版本边界；核对原知识点覆盖、标识和信任语义、晋级并发失败、重现比较、保留恢复、Markdown围栏标题链接及重复；命令与事故推演未运行，不宣称实际重建或恢复实验。"
+    },
+    {
+      "path": "06-CICD与DevOps/01-持续集成/05-Pipeline-as-Code、并行执行、缓存与反馈速度.md",
+      "status": "completed",
+      "completed_at": "2026-12-15T12:32:43.487Z",
+      "original_blob_sha": "31e8ef8be1604cce5f859646875b9cff6555afbb",
+      "content_blob_sha": "9ab38f19dfc31136962d72b9e1f107a3951e58f9",
+      "commit_sha": null,
+      "sha_note": "Resolve own commit via progress-file history; self commit SHA cannot be embedded.",
+      "coverage": "原位覆盖Pipeline版本控制Review/Test及可见调用Golden Path、DAG独立任务与动态OS/Version矩阵、全部四类缓存及键/干净重建/投毒、Affected-only/Sharding/Remote Cache/Runner Image/FailFast/资源/Flaky慢测试、Critical Path、Queue/Duration/Hit/Failure/Flake/Cost/DeveloperWait及P95、模板固定版本自动升级PR；补结果完整性、取消副作用与并发发布、信任隔离及成本推演、完整追问与八题推理自测。",
+      "checks": "执行AGENTS逐节自足性静态验收；一手核验GitHub矩阵和并发、Gradle任务缓存并明确平台边界；核对原知识点覆盖、22/18/16分钟关键路径计算、缓存分类及信任、分片报告完整、取消幂等恢复、Markdown围栏标题链接和重复；伪代码与耗时案例未运行，未宣称实际配置或性能实验。"
     }
   ],
   "content_standard": "self-contained-interview-preparation-v2",
