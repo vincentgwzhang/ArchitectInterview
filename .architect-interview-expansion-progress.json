@@ -1892,10 +1892,21 @@
       "completed_at": "2026-12-16T00:33:55.830Z",
       "original_blob_sha": "32f1a3650588e3401f2f634d442b00ce1ad750b2",
       "content_blob_sha": "eb5f6baa681fd3f7a1002263d34537e1accb54cc",
-      "commit_sha": null,
+      "commit_sha": "e56b366d06a748f45a9426966be28dc2cbaae622",
       "sha_note": "Resolve own commit via progress-file history; self commit SHA cannot be embedded.",
       "coverage": "原位覆盖Rolling批次成本及API/Event/Schema兼容与回退时间、BlueGreen完整环境Router切流成本共享DB、Canary Error/Latency/SLO/Business及百分比Tenant/Region/Cohort会话分组、Flag内部/A-B/KillSwitch及Owner/Type/Expiry清理权限、四策略选型与组合、Window/Baseline/Guardrail最小样本回退；补就绪排空长连接消费者、实例比例不等流量、未知状态与恢复竞态、数据副作用影子流量、完整追问及八题推理自测。",
       "checks": "执行AGENTS逐节自足性静态验收；一手核验Kubernetes Deployment及Google SRE金丝雀，注明平台版本边界；核对原知识点覆盖、流量与副本、容量就绪、混合版本数据回退、Flag权限与样本语义、Markdown围栏标题链接和重复；伪代码未运行，不宣称集群操作或生产演练。"
+    },
+    {
+      "path": "06-CICD与DevOps/02-持续交付与部署/03-数据库迁移、Expand-and-Contract与向后兼容.md",
+      "status": "completed",
+      "completed_at": "2026-12-16T06:35:40.302Z",
+      "original_blob_sha": "f3851d069388bdc6e0e42a46f848d4659d01b50c",
+      "content_blob_sha": "3a6c709639d6844adc15e410fca856beedf7f3ab",
+      "commit_sha": null,
+      "sha_note": "Resolve own commit via progress-file history; self commit SHA cannot be embedded.",
+      "coverage": "原位覆盖Rolling中Rename/Drop风险、六阶段Expand兼容代码Backfill切读停旧写Contract独立可恢复、OnlineDDL/ConcurrentIndex/Batch/Checkpoint及Lock/ReplicationLag/IO/Log、同库事务双写跨系统OutboxCDC和Reconciliation退出、Flyway/Liquibase已执行脚本与空库历史升级、Down丢数据及前滚代码兼容；补读写矩阵事实来源、旧写者、NULL与版本竞态、检查点原子及高水位补洞、DDL预算失败状态、完整追问及八题推理自测。",
+      "checks": "执行AGENTS逐节自足性静态验收；一手核验PostgreSQL18 ALTER TABLE及CREATE INDEX，明确锁/并发索引事务及同名对象边界；核对原知识点覆盖、兼容矩阵、SQL前提、回填竞态及检查点、迁移恢复与Markdown围栏标题链接和重复；教学SQL未运行，不宣称数据库实验或生产迁移。"
     }
   ],
   "content_standard": "self-contained-interview-preparation-v2",
