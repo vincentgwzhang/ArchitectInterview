@@ -1903,10 +1903,21 @@
       "completed_at": "2026-12-16T06:35:40.302Z",
       "original_blob_sha": "f3851d069388bdc6e0e42a46f848d4659d01b50c",
       "content_blob_sha": "3a6c709639d6844adc15e410fca856beedf7f3ab",
-      "commit_sha": null,
+      "commit_sha": "b3e2a60acf1916528cb91b0587f1f0c4e022fb3e",
       "sha_note": "Resolve own commit via progress-file history; self commit SHA cannot be embedded.",
       "coverage": "原位覆盖Rolling中Rename/Drop风险、六阶段Expand兼容代码Backfill切读停旧写Contract独立可恢复、OnlineDDL/ConcurrentIndex/Batch/Checkpoint及Lock/ReplicationLag/IO/Log、同库事务双写跨系统OutboxCDC和Reconciliation退出、Flyway/Liquibase已执行脚本与空库历史升级、Down丢数据及前滚代码兼容；补读写矩阵事实来源、旧写者、NULL与版本竞态、检查点原子及高水位补洞、DDL预算失败状态、完整追问及八题推理自测。",
       "checks": "执行AGENTS逐节自足性静态验收；一手核验PostgreSQL18 ALTER TABLE及CREATE INDEX，明确锁/并发索引事务及同名对象边界；核对原知识点覆盖、兼容矩阵、SQL前提、回填竞态及检查点、迁移恢复与Markdown围栏标题链接和重复；教学SQL未运行，不宣称数据库实验或生产迁移。"
+    },
+    {
+      "path": "06-CICD与DevOps/02-持续交付与部署/04-自动回滚、发布验证与渐进式交付.md",
+      "status": "completed",
+      "completed_at": "2026-12-16T12:31:40Z",
+      "original_blob_sha": "8b91dee1e74a31179ed12c8666388029796d2fb6",
+      "content_blob_sha": "43d554a964739c987ac203207e0dcde17e427532",
+      "commit_sha": null,
+      "sha_note": "Resolve own commit via progress-file history; self commit SHA cannot be embedded.",
+      "coverage": "原位覆盖渐进流量阶梯和Tenant/Cohort、Technical/SLO/Business/Security/Dependency验证、Baseline样本窗口、自动回滚及Schema/数据/外部副作用边界、Smoke/Synthetic隔离幂等清理、False Positive多指标异常检测Override审计；补三态判定、燃烧率与分组稀释、控制面幂等并发与未知结果、恢复失败、完整面试追问及八题推理自测。",
+      "checks": "执行AGENTS全部正文逐节自足性及原主题覆盖验收；核验Google SRE一手来源与范围；核对燃烧率和流量算式、判定和恢复边界、Markdown围栏标题链接及重复内容；伪代码未运行，未宣称实际发布或故障演练。"
     }
   ],
   "content_standard": "self-contained-interview-preparation-v2",
