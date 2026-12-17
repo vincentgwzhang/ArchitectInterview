@@ -1958,10 +1958,21 @@
       "completed_at": "2026-12-17T12:38:29Z",
       "original_blob_sha": "b0497bd6bc9f67d122e102392e54e0c5a4642e82",
       "content_blob_sha": "ea577cefd242b2c3c49f6cac175578531f8387f3",
-      "commit_sha": null,
+      "commit_sha": "f6c29216f7197b022188135a991cab3337554d1c",
       "sha_note": "Resolve own commit via progress-file history; self commit SHA cannot be embedded.",
       "coverage": "原位覆盖Request调度/Limit CPUThrottle内存OOM与Rightsizing、QoS三类Eviction、HPA CPU/Memory/Custom指标API RPS延迟消费者LagAge及MinMaxBehaviorWarmup下游容量、PDB主动中断节点维护及Crash边界、Spread/AntiAffinity跨NodeAZ/NodeAffinity硬件/TaintToleration/PriorityClass和Pending；纠正Request即独占保证，补分母联动缺指标控制链路、资源账本净消化与故障容量算式、HPA PDB YAML、完整面试追问及十题推理自测。",
       "checks": "执行AGENTS全部正文逐节自足性及原主题覆盖静态验收；一手核验Kubernetes v1.38资源/QoS/HPA/PDB/调度/Spread/污点，标明传统容器级范围和实现边界；核对资源单位、HPA6副本、队列300秒、AZ剩400RPS和连接预算、YAML选择器/API/行为、Markdown围栏标题链接及重复；清单未运行，不宣称实际集群伸缩压测驱逐或故障实验。"
+    },
+    {
+      "path": "06-CICD与DevOps/03-容器与Kubernetes/04-Helm、Kustomize、Operator与集群配置管理.md",
+      "status": "completed",
+      "completed_at": "2026-12-17T18:34:39Z",
+      "original_blob_sha": "4dac2f8ade1eb40e1821b613b3409e78e8c84db8",
+      "content_blob_sha": "e240591f66cabb0e642b122fd364afda1e249915",
+      "commit_sha": null,
+      "sha_note": "Resolve own commit via progress-file history; self commit SHA cannot be embedded.",
+      "coverage": "原位覆盖Helm Chart模板PackageDependencyValuesRelease及渲染验证、KustomizeBaseOverlay原生YAML环境差异、OperatorCRController持续Reconcile/备份切换升级成本、三者选型组合生成链、版本SchemaRenderPolicy最小差异Secret与GitOps期望状态；补Helm3/4边界与CRDHook回退、Patch顺序引用示例、Operator幂等未知结果StatusFinalizer恢复、字段所有权与Prune审查、完整面试追问及十题推理自测。",
+      "checks": "执行AGENTS全部正文逐节自足性与原主题覆盖静态验收；一手核验Helm3 Charts和默认Helm4迁移警示、Kubernetes v1.38 Kustomize/Operator/Finalizers；核对模板片段和Patch前提、外部动作幂等与删除语义、GitOps源与渲染结果边界、Markdown围栏标题链接及重复内容；清单命令及控制循环未运行，未宣称实际渲染部署或故障实验。"
     }
   ],
   "content_standard": "self-contained-interview-preparation-v2",
