@@ -1947,10 +1947,21 @@
       "completed_at": "2026-12-17T06:30:28Z",
       "original_blob_sha": "d8a9613a4f80ce64c2d48fd7258a1db02ee512fa",
       "content_blob_sha": "66069ade25cfdeebb5640eadeb1c631045389b18",
-      "commit_sha": null,
+      "commit_sha": "23562c9f459e05b023110ca810245daac7d1303e",
       "sha_note": "Resolve own commit via progress-file history; self commit SHA cannot be embedded.",
       "coverage": "原位覆盖Pod调度网络与卷共享/Sidecar/短暂性、Deployment ReplicaSet无状态滚动策略探针资源SecurityContext终止与StatefulSet运营边界、Service稳定VIP/DNS三类型Selector端点、IngressController TLS Gateway API认证限流、ConfigMap/Secret加密RBAC外部管理Reload、app/version/owner/environment标签选择归属与高基数；补调谐异步、发布超时不自动回滚、EndpointSlice端口及排障、版本化配置贯通YAML、完整面试追问及十题推理自测。",
       "checks": "执行AGENTS全部正文逐节自足性与原主题覆盖静态验收；一手核验Kubernetes v1.38 Pods/Deployment/Service/Ingress/ConfigMap/Secrets，注明实现版本边界；核对YAML选择器端口配置引用探针与权限、发布恢复与更新语义、Markdown围栏标题链接及重复内容；YAML及命令未运行，不宣称实际集群部署或故障实验。"
+    },
+    {
+      "path": "06-CICD与DevOps/03-容器与Kubernetes/03-Requests、Limits、HPA、PDB与调度策略.md",
+      "status": "completed",
+      "completed_at": "2026-12-17T12:38:29Z",
+      "original_blob_sha": "b0497bd6bc9f67d122e102392e54e0c5a4642e82",
+      "content_blob_sha": "ea577cefd242b2c3c49f6cac175578531f8387f3",
+      "commit_sha": null,
+      "sha_note": "Resolve own commit via progress-file history; self commit SHA cannot be embedded.",
+      "coverage": "原位覆盖Request调度/Limit CPUThrottle内存OOM与Rightsizing、QoS三类Eviction、HPA CPU/Memory/Custom指标API RPS延迟消费者LagAge及MinMaxBehaviorWarmup下游容量、PDB主动中断节点维护及Crash边界、Spread/AntiAffinity跨NodeAZ/NodeAffinity硬件/TaintToleration/PriorityClass和Pending；纠正Request即独占保证，补分母联动缺指标控制链路、资源账本净消化与故障容量算式、HPA PDB YAML、完整面试追问及十题推理自测。",
+      "checks": "执行AGENTS全部正文逐节自足性及原主题覆盖静态验收；一手核验Kubernetes v1.38资源/QoS/HPA/PDB/调度/Spread/污点，标明传统容器级范围和实现边界；核对资源单位、HPA6副本、队列300秒、AZ剩400RPS和连接预算、YAML选择器/API/行为、Markdown围栏标题链接及重复；清单未运行，不宣称实际集群伸缩压测驱逐或故障实验。"
     }
   ],
   "content_standard": "self-contained-interview-preparation-v2",

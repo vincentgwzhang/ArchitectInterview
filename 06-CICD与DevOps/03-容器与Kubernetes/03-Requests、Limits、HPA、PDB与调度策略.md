@@ -1,34 +1,213 @@
 # 03. Requests、Limits、HPA、PDB 与调度策略
 
-## Requests 与 Limits
+> 目标：把资源预算、弹性、维护与故障域作为一个容量系统设计，而不是分别背YAML字段。以2026-12-17核验的Kubernetes v1.38文档为范围，主体采用传统容器级资源声明与稳定API。Pod级资源、原地调整等能力需另查目标版本与开关。以下场景为虚构教学，清单与计算未用于真实集群实验。
 
-Request 用于调度和 Guaranteed Capacity；Limit 限制最大使用。CPU 超 Limit 会 Throttle，Memory 超 Limit 通常 OOMKill。
+## 一、先确定需要保护的业务能力
 
-通过生产 Metric/Load Test Rightsize。Request 过高浪费与阻塞调度，过低造成 Node Overcommit 与不稳定。
+资源配置从用户目标出发：服务在什么流量下满足延迟与成功率，允许损失一个节点还是一个可用区，扩容多久能生效，维护能否中断，以及下游最多接受多少连接。仅有CPU平均值，无法推出合理副本与可靠性预算。
 
-## QoS
+Requests负责调度资源账本，Limits约束运行时使用，HPA改变副本目标，PDB限制部分主动驱逐，调度约束控制副本落点。这些机制互相影响：HPA多建Pod但没有合适节点，容量不会增加；PDB禁止驱逐但旧节点必须下线，维护会阻塞；副本均匀分布但剩余区无容量，也不能在故障后及时恢复。
 
-Guaranteed、Burstable、BestEffort 影响资源压力下 Eviction。关键 Service 应有合理 Request/Limit，不使用 BestEffort。
+应先通过负载测试建立单副本安全处理能力，并留出启动、发布Surge和故障接管余量。优化目标是单位成本下可验证的业务能力，不是把节点利用率推到100%。关键业务与可重试批任务通常采用不同资源、优先级和隔离政策。
 
-## HPA
+## 二、Requests与Limits：调度账本不等于独占性能
 
-基于 CPU、Memory 或 Custom Metric 调整 Replica。对 API 可用 RPS/Latency，Queue Consumer 可用 Lag/Age。设置 Min/Max、Behavior、Warmup，并确保下游能承受扩容。
+资源Request是调度器评估Pod能否放入节点的重要输入。传统容器级声明下，普通应用容器请求需要汇总，初始化容器、原生Sidecar及Pod开销可能改变有效请求计算，不能一律只把主容器数值当整个Pod预算。调度依据节点可分配量（Allocatable）与已分配请求，而不是看到当前CPU空闲就一定允许调度。
 
-Memory 常不随流量快速下降，不一定是理想 Scaling Signal。
+“Request就是Guaranteed Capacity”过于绝对。它用于预留和竞争分配的机制，不保证固定吞吐、尾延迟或独占物理核；CPU独占还涉及特定CPU管理策略等额外条件。节点系统进程、I/O、网络和下游都会影响实际能力。Request也不等于使用上限，允许时容器可以使用超过Request的资源。
 
-## PDB
+CPU使用单位是核，1000m表示1个CPU，250m表示0.25。CPU Limit通常通过配额等机制限制，超过可用预算会被节流（Throttling），不需要因此杀进程。短时突发、并行线程和配额周期会影响延迟，平均CPU不高也可能存在明显节流，需结合节流时间、线程与请求延迟分析。
 
-限制 Voluntary Disruption 同时不可用数量，保护 Node Drain/Upgrade。它不防 Node Crash，也不能替代多个 Replica 与跨 AZ 调度。
+内存可用Mi、Gi等二进制单位；1Gi=1024Mi。内存Limit通常由内核内存控制机制在压力或分配过程中执行，不能简单理解为每超过一个字节就同步返回异常。可能出现容器OOM终止；节点整体压力也可能导致驱逐，二者应分别查退出原因与节点事件。Java的Xmx只限制堆，还要为线程栈、直接内存、元空间和本地库等留预算。
 
-## 调度
+Request过高会使节点账本提前满、Pod Pending并增加成本；过低则让大量Pod挤入节点，实际用量高时产生资源竞争或内存压力。Limit过低可能节流或OOM，过高也不能凭空创造物理资源。是否设置CPU Limit应依据多租户隔离、尾延迟和组织政策权衡，不存在所有服务都适用的唯一比例。
 
-- Topology Spread/Anti-affinity 跨 Node/AZ。
-- Node Affinity 选择硬件。
-- Taint/Toleration 隔离 Workload。
-- PriorityClass 处理资源紧张。
+若只填Limit，集群可能按规则补Request；LimitRange等准入机制也可注入默认或拒绝声明。排查时看API中实际生效的资源值，而不只看Git里的片段。ResourceQuota控制命名空间资源配额，保护共享预算，但不保证节点立即能提供相应可调度空间。
 
-规则过强可能让 Pod Pending，必须平衡可用性与可调度性。
+虚构例子：节点Allocatable为8CPU和16Gi，已有请求6CPU和12Gi，新的Pod请求1CPU和5Gi。虽然CPU账本能容纳，内存只剩4Gi，所以仍放不下。节点即时内存使用只有8Gi也不能据此忽略Request账本。
 
-## 总结
+## 三、QoS与压力驱逐：优先级不是免死金牌
 
-资源和调度策略共同决定容量、成本与故障域。HPA 不是无限扩容，必须与 Request、启动速度和依赖容量联合设计。
+服务质量类别（Quality of Service，QoS）由资源声明导出，不是可任意写入的业务等级。对本章传统容器级CPU/内存声明，Guaranteed要求Pod内各容器均声明这两类Request与Limit，且各自相等；BestEffort是不声明这些请求与限制；其余通常是Burstable。初始化或辅助容器也要纳入审查，最终以Pod实际QoS状态为准。
+
+Guaranteed减少资源声明不确定性，但不代表不可能OOM、故障或被驱逐。容器超过自己的内存Limit仍可能终止，节点故障与系统压力也不会因业务“重要”而消失。Burstable允许Request与Limit之间的弹性，适合有受控峰值的服务；BestEffort对资源压力更脆弱，不适合承诺关键SLO的服务。
+
+节点压力驱逐（Eviction）会考虑资源使用相对请求、Pod优先级及相关资源压力等因素，不能机械背成“永远按三类固定顺序删除”。磁盘和临时存储压力也不能仅靠CPU/内存QoS解释。应观察实际使用、节点条件和驱逐事件，保留日志与重建能力。
+
+资源合理化（Rightsizing）应结合生产分位数、启动峰值、批处理和压测，而不是直接取七天平均。内存低谷不代表峰值安全，CPU峰值不必全部永久预留；分开设置稳态请求、受控峰值与冗余，并小范围调整观察。降低Request会同时改变HPA利用率分母，因此不是单纯节省成本的孤立动作。
+
+## 四、HPA：一个有延迟且有前提的控制环
+
+水平Pod自动伸缩器（Horizontal Pod Autoscaler，HPA）读取指标、计算副本建议并更新目标工作负载的scale接口，目标控制器再创建或减少Pod。HPA不直接创建节点，也不替应用解决热点、锁竞争和数据分区。
+
+简化计算为：期望副本=向上取整（当前副本×当前指标/目标指标）。真实控制还受容差、数据缺失、就绪、稳定窗口、速率与上下限约束。若4个副本CPU利用率平均90%，目标60%，简化建议是ceil(4×90/60)=6。这里Resource CPU Utilization的百分比是相对相关Request，而非相对Limit或整个节点。
+
+假设每副本实际用CPU 300m，Request=500m，则利用率60%；把Request降到250m，同样使用量变成120%。目标仍60%时，副本建议会明显变化，所以Request与HPA目标要联合校准。缺少相关资源Request会使利用率无法按预期定义；多容器Pod中辅助容器也可能扭曲聚合，可在受支持版本考虑按目标容器指标伸缩。
+
+CPU/Memory资源指标需要可用资源指标链路，常见由Metrics Server提供；自定义或外部业务指标需相应适配器与API。指标超时、缺失不应被解释为业务负载为零。多指标时控制器综合各自建议并采取保守决策，存在获取错误时不能假设一定照常缩容；具体条件应查看HPA状态与目标版本行为。
+
+API服务可用每Pod RPS或并发量作为信号，但请求成本不均时固定RPS阈值会失真。延迟能反映用户体验，却可能因共享数据库故障上升，盲目增副本会增加下游压力，应配合容量与依赖保护。Memory也能伸缩，但JVM堆、缓存和本地池可能不会随流量及时下降，扩副本后又容易误判长期需要容量；内存泄漏更应修复，而非无限扩容。
+
+队列消费者可用Lag（尚未处理的积压）与最老消息Age衡量压力。需要区分消息大小、分区数和下游吞吐：Kafka同一消费者组的有效并行度受分区等约束，增加超出可分配工作量的实例可能只浪费资源。若输入率100条/秒、单副本可持续处理30条/秒，4个有效副本总速率120，净消化只有20条/秒；6000条存量理论需300秒才能清完，还未计入失败重试和启动。只说“扩到4个就立即解决积压”是不完整的。
+
+设置minReplicas维持基线与故障冗余，maxReplicas限制成本和下游压力；behavior控制增长速率与缩容稳定窗口，减少振荡。Warmup指启动、JIT、缓存与连接预热到实际安全接流的过程，Readiness必须匹配；扩容生效时间包含采样、控制、调度、拉取、启动和预热。突发快于这一链路时，需要基线余量、预扩容、排队、限流或降级。
+
+节点自动伸缩与HPA是两个环：HPA产生待调度Pod，节点扩容机制在其支持和策略范围内补节点。硬件配额、库存、网络、卷与亲和性仍可能阻塞；必须测量端到端扩容时长，而不是只观察desiredReplicas变化。还要避免GitOps持续写固定replicas与HPA竞争，以及其他伸缩器同时改同一目标。
+
+## 五、PDB：维护预算的边界
+
+Pod中断预算（PodDisruptionBudget，PDB）限制通过驱逐API发起的部分主动中断（Voluntary Disruption），例如受控节点排空或升级。它不会阻止节点突然崩溃、机房故障，也不阻止所有直接删除或工作负载控制器自己的伸缩。因此它不能替代多副本、跨故障域和应用恢复。
+
+minAvailable声明至少应保留的健康数量或比例，maxUnavailable声明允许不可用的数量或比例，一个PDB只能选择其中一个。对于3个健康副本、minAvailable=2，理想状态下允许一个驱逐；若已有一个副本不健康，则预算可能不再允许主动驱逐。控制器要观察替代Pod恢复后才允许下一步，不能一次批准就假定整个维护一直安全。
+
+单副本minAvailable=1会阻止受保护驱逐，却不会自动生成第二副本；维护者可能被卡住。要么在维护前扩容并验证，要么接受计划停机，或重新设计服务冗余，不能将“drain失败”直接归为Kubernetes故障。不健康Pod的驱逐政策也应明确评估，防止维护长期被不可能恢复的实例阻塞。
+
+PDB不是Deployment滚动更新的maxUnavailable替代品，两个配置分别管理不同动作。应用是否真的可用仍取决于Readiness、剩余容量和业务状态。2个Pod都Ready但吞吐不足以承载全量，维护仍可能伤害SLO；数据库多数派还要按自身共识协议计算，不应把Pod健康数直接当作写入可用证明。
+
+百分比会取整，小副本时容易偏离直觉，应先算整数结果。policy/v1中空Selector {}匹配命名空间内所有Pod，不是“什么都不选”，必须明确Label范围并避免重叠预算。维护前查看实际匹配对象、健康数、允许驱逐数和替代Pod调度条件，禁止为了让升级完成而无记录绕过预算。
+
+## 六、调度策略：先过滤可行节点，再谈偏好
+
+调度器先排除不满足硬条件的节点，再对可行候选评分。资源账本、节点状态、卷拓扑和声明约束共同决定可行集合。节点多不代表某个Pod有可行节点：总空闲资源分散在多个节点时，也无法拼成一个大Pod需要的单节点资源。
+
+Node Affinity按节点Label选择硬件、架构或节点池。required是硬条件，preferred是偏好；IgnoredDuringExecution表示相关规则不会仅因运行后标签变化就自动搬迁现有Pod。硬件隔离需信任标签与准入，不能让不受信工作负载自行伪造政策标签来取得特殊节点。
+
+Pod Anti-affinity要求或偏好让匹配的Pod分散，例如按kubernetes.io/hostname避免同应用落在同节点。它适合隔离相关故障，但硬性一节点一副本可能在节点不足时阻止扩容或Surge。需要同时评估副本上限、节点数与发布额外容量。
+
+拓扑分散（Topology Spread）按zone或hostname等拓扑域控制匹配副本数量偏斜。maxSkew定义允许偏差，DoNotSchedule为硬约束，ScheduleAnyway为软偏好。多个约束组合可能互相收紧，符合条件的域、节点标签和可用容量必须实际检查。规则主要影响后续调度，不会自动把所有既有不均匀Pod重新平衡；缺失zone标签也会导致预期失效。
+
+Taint是节点对不适合工作负载设置的排斥条件，Toleration是Pod对相应条件的容忍。NoSchedule影响新的调度，PreferNoSchedule是较软排斥，NoExecute还可影响已经运行的Pod；容忍不是“吸引”，只表示不因该污点被排除。要让专用工作负载只去专用节点，一般还需Affinity；要保护专用节点免受普通工作负载进入，则需污点及权限政策。仅给某Pod加Toleration不能保证专用隔离。
+
+PriorityClass为调度优先级与可能的抢占提供依据。高优先级可能通过驱逐较低优先级Pod释放资源，但不能创造匹配硬约束的节点，也不能保证立即运行。抢占并非严格受PDB绝对保护，应把它视为另一种风险；应限制谁可使用高优先级，避免所有服务都标最高而失去区分。
+
+## 七、跨AZ设计：副本分散后还要算剩余能力
+
+可用区（Availability Zone，AZ）是故障域之一。虚构服务3区各2副本，每副本安全100 RPS，稳态总600 RPS；若业务峰值450 RPS，失去一区后只剩400 RPS，虽然还剩4个Pod，也无法保持原SLO。应预留故障余量、提供降级或能在目标时间补齐容量，不能仅凭“三个AZ都有Pod”宣称满足故障目标。
+
+硬性跨区分散可减少集中风险，但某区容量不可用时可能阻塞新Pod；软性规则提升可调度性，却可能让副本集中并削弱抗灾能力。选择取决于业务是否允许暂时降低故障域冗余，必须有告警、限期和恢复计划。跨区调用与存储还可能增加网络费用、延迟和卷约束，不能只比较计算资源单价。
+
+存储卷的zone绑定、GPU或架构限制可能与分散规则冲突。维护前要模拟移除一个节点或一个区后是否仍存在可行放置方案，并计入DaemonSet、系统预留、Surge和终止中工作负载。必要时保留热余量而非期待事故时才获得云端库存。
+
+## 八、教学配置及采用前提
+
+下例前提：同命名空间已存在apps/v1 Deployment orders，Pod标签app=orders，相关容器均有合理CPU Request；资源指标链路正常。HPA不包含真实业务容量证据，不能直接据此定生产阈值。YAML未在集群运行。
+
+```yaml
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: orders
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: orders
+  minReplicas: 3
+  maxReplicas: 10
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 60
+  behavior:
+    scaleUp:
+      stabilizationWindowSeconds: 0
+      policies:
+        - type: Pods
+          value: 2
+          periodSeconds: 60
+    scaleDown:
+      stabilizationWindowSeconds: 300
+      policies:
+        - type: Pods
+          value: 1
+          periodSeconds: 60
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: orders
+spec:
+  minAvailable: 2
+  selector:
+    matchLabels:
+      app: orders
+```
+
+HPA表达最低3、最高10和变化速率政策，不保证每分钟一定新增两个就绪副本；控制计算、指标与可调度条件仍是前提。PDB表达维护时保留2个健康匹配副本，不负责阻止HPA缩容，也不证明2个足以承担峰值。minReplicas与minAvailable应结合故障和维护业务能力一起确定。
+
+容器资源片段可写为requests cpu 500m、memory 512Mi，limits cpu 1、memory 1Gi；这属于Burstable，不是Guaranteed。其CPU HPA 60%目标对应相关请求基准上的使用率，不能误读成0.6个物理核。若实际请求变更，要同步复核目标、最大副本和数据库连接预算。
+
+例如每副本连接池上限20，HPA上限10时理论应用连接上限200，还未计入Surge、终止中Pod和其他服务。假设数据库允许总200，就不能把maxReplicas=10当安全上限，应留出共享预算并通过全局并发或连接治理限制。
+
+## 九、排障与验证：分清建议、调度与可服务容量
+
+Pod Pending时先读调度事件，核对实际Request、节点Allocatable与已分配量，再查Affinity、Spread、污点容忍、节点与卷标签、命名空间配额。盲目降低Request可能只让问题从调度失败变成运行时压力；应该先确定是声明不合理还是确实缺容量。
+
+HPA未扩容时查目标引用、指标可得性与时间、实际Request、HPA Conditions、上下限和behavior；desired增加但Ready不增时转查调度、镜像拉取、启动和探针。负载低但不缩容时，检查指标残留、稳定窗口、其他指标与持续基线需求，不能仅凭CPU低删除控制器。
+
+服务延迟升高时区分CPU节流、内存压力、下游等待、锁与队列。CPU不高不代表资源无关；OOMKilled也不直接等同Java堆泄漏。Node drain阻塞先查PDB匹配和预算、已有不健康副本与替代容量，再协调维护策略，而不是直接删PDB掩盖问题。
+
+验证计划要覆盖稳态负载、突发、长时内存趋势、指标中断、冷启动、扩缩容和一个故障域丢失，以及受控维护。记录成功率、尾延迟、积压年龄、就绪容量、节流/OOM、扩容耗时与成本。缩容验证在途请求和消息提交，确保幂等、排空与恢复；单纯看到Pod数变少不表示安全节省了费用。
+
+## 十、面试完整回答与追问
+
+### 问：怎样设置Request与Limit？
+
+答：我先用生产指标和负载测试确定稳态、启动与峰值，再按单副本SLO和共享节点预算设置请求，给内存及本地开销留余量，按隔离和延迟需求评估CPU上限。Request是调度与竞争分配输入，不是独占吞吐保证；我还会检查准入默认和最终QoS。调整后观察节流、OOM、调度和业务结果，并复核HPA分母。
+
+追问：直接把Request设很小让更多Pod调度可以吗？答：会隐藏真实容量需求，增加运行时争抢，并改变CPU利用率型HPA行为，应基于证据调整而不是绕过账本。
+
+### 问：HPA为何扩了还是慢？
+
+答：先看扩的是建议副本还是实际Ready容量，检查指标到预热的链路。若已经Ready但仍慢，判断瓶颈是否在数据库、热点、锁或分区限制，扩Pod可能只增加竞争。应配合下游容量、限流、背压与基线余量，不能把HPA当无限吞吐开关。
+
+追问：用延迟伸缩一定更好吗？答：不一定，延迟可能由共享依赖故障造成，增加实例会放大调用；需要确认指标与可扩容量之间的因果关系。
+
+### 问：PDB能否保证节点维护不影响业务？
+
+答：它约束受保护的主动驱逐，不涵盖所有删除、故障和控制器缩容。预算还依赖Readiness和剩余业务容量，3副本minAvailable=2只有在两个副本足够承载且替代可调度时才有实际保护价值。维护前要检查允许驱逐和故障余量，不能只看对象存在。
+
+追问：单副本minAvailable=1卡住怎么办？答：先扩容或安排可接受停机并按流程调整，不应假设PDB能凭空提供冗余，也不能无记录绕过保护。
+
+### 问：怎样设计跨区调度？
+
+答：先定义失去一区后的业务容量，再用拓扑标签、分散或反亲和约束减少集中风险，同时核验卷、硬件、节点容量和发布Surge。硬约束可靠性强但可能Pending，软约束可提高落地能力却降低故障域保证，需要按目标明确选择并告警恢复。
+
+追问：Toleration能保证只去专用节点吗？答：不能，它只消除对应污点排斥，还需Affinity等条件限制落点，配套污点和权限治理阻止不该进入的工作负载。
+
+## 十一、扫雷自测与答案
+
+1. **Request=1CPU是否承诺独占物理核？**不是。普通Request是调度与竞争分配输入，独占CPU需额外策略且仍不保证全链路性能。
+2. **CPU超Limit一定重启吗？**通常是节流，不是内存式终止；应用可能因延迟间接失败，需要看真实退出原因。
+3. **Guaranteed Pod会不会OOM？**会。自身Limit、节点故障与其他资源压力并不会因QoS类别消失。
+4. **4副本90%利用率，目标60%，简化建议多少？**6，向上取整4×90/60；实际还受控制条件、上下限和速率限制。
+5. **只降CPU Request会影响HPA吗？**会。同样用量除以更小Request会产生更高利用率，可能增加建议副本。
+6. **队列6000条，输入100/秒，4副本各30/秒，多久清完？**理想净速度20/秒，需要300秒；还要考虑启动、失败与负载分布。
+7. **PDB能阻止HPA缩容或节点崩溃吗？**不能把它当这两类动作的保护，需最低副本、故障分布与应用恢复共同设计。
+8. **Toleration是否等于必须调度到对应节点？**不是。它是允许而非吸引或绑定，落点还取决于其他约束和评分。
+9. **3区各2副本，每副本100RPS能否在失一区后承载450RPS？**剩余理论400RPS，不足；必须增加余量或明确降级，不可只看副本仍存活。
+10. **Pending应该立即降低所有Request吗？**不应。先看事件和约束，可能是卷、污点、硬件或拓扑问题，降低请求可能无效并破坏容量预算。
+
+## 十二、速记与一手来源
+
+- Request管调度与竞争基准，Limit管使用约束；两者都不是业务SLO证书。
+- QoS影响压力处理但不免除OOM与故障，关键服务避免无资源预算。
+- HPA读指标改目标副本，节点、预热与下游决定实际增量能力。
+- 利用率分母是Request；资源优化要同时重算伸缩。
+- PDB管部分主动驱逐，最低副本、滚动更新和抗灾另有职责。
+- Affinity选落点，Anti-affinity与Spread分散，Toleration只是容忍排斥。
+- 硬规则可能Pending，软规则可能降低冗余；按故障后容量选择。
+- 测量扩缩容全过程、资源压力和用户结果，不能只看Pod数量。
+
+官方资料于2026-12-17核验，页面标示v1.38。具体操作系统、cgroup、调度器参数、指标适配器及功能开关可能改变细节，YAML未运行：
+
+- [资源管理](https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/)
+- [Pod QoS](https://kubernetes.io/docs/concepts/workloads/pods/pod-qos/)
+- [Horizontal Pod Autoscaling](https://kubernetes.io/docs/concepts/workloads/autoscaling/horizontal-pod-autoscale/)
+- [配置PDB](https://kubernetes.io/docs/tasks/run-application/configure-pdb/)
+- [分配Pod到节点](https://kubernetes.io/docs/concepts/scheduling-eviction/assign-pod-node/)
+- [拓扑分散约束](https://kubernetes.io/docs/concepts/scheduling-eviction/topology-spread-constraints/)
+- [污点与容忍](https://kubernetes.io/docs/concepts/scheduling-eviction/taint-and-toleration/)
