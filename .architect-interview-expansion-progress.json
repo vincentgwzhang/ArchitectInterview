@@ -1936,10 +1936,21 @@
       "completed_at": "2026-12-17T00:32:17Z",
       "original_blob_sha": "c35adf72453a9992d3e55b5a78f9e5dd4c1f64b3",
       "content_blob_sha": "96c108d88e5cf9f1ac24bcf342bd55fb42ec0325",
-      "commit_sha": null,
+      "commit_sha": "7d9226b0289793009f53724af9c5746408dbb6f1",
       "sha_note": "Resolve own commit via progress-file history; self commit SHA cannot be embedded.",
       "coverage": "原位覆盖多阶段Compiler/Dependency与Runtime复制、Layer依赖源码缓存和dockerignore、BaseDigest依赖工具固定与Tag/Digest/配置外部化、Nonroot最小无Shell包管理器ReadOnly/Secret/Scan/SBOM签名与定期补丁、Java容器HeapHeadroom/ExecSignal/优雅关闭；补文件层删除历史、BuildKit挂载和测试阶段依赖、平台JNI兼容、可重复性与补丁区别、供应链信任、完整面试追问及十题推理自测。",
       "checks": "执行AGENTS全部正文逐节自足性及原主题覆盖静态验收；一手核验Docker多阶段/缓存/Secrets/指令及JDK21参数边界；核对Dockerfile假设与路径用户权限、1024MiB预算、缓存与测试语义、Markdown围栏标题链接和重复；Dockerfile及命令未运行，未宣称实际构建扫描压测或停机实验。"
+    },
+    {
+      "path": "06-CICD与DevOps/03-容器与Kubernetes/02-Pod、Deployment、Service、Ingress与ConfigMap.md",
+      "status": "completed",
+      "completed_at": "2026-12-17T06:30:28Z",
+      "original_blob_sha": "d8a9613a4f80ce64c2d48fd7258a1db02ee512fa",
+      "content_blob_sha": "66069ade25cfdeebb5640eadeb1c631045389b18",
+      "commit_sha": null,
+      "sha_note": "Resolve own commit via progress-file history; self commit SHA cannot be embedded.",
+      "coverage": "原位覆盖Pod调度网络与卷共享/Sidecar/短暂性、Deployment ReplicaSet无状态滚动策略探针资源SecurityContext终止与StatefulSet运营边界、Service稳定VIP/DNS三类型Selector端点、IngressController TLS Gateway API认证限流、ConfigMap/Secret加密RBAC外部管理Reload、app/version/owner/environment标签选择归属与高基数；补调谐异步、发布超时不自动回滚、EndpointSlice端口及排障、版本化配置贯通YAML、完整面试追问及十题推理自测。",
+      "checks": "执行AGENTS全部正文逐节自足性与原主题覆盖静态验收；一手核验Kubernetes v1.38 Pods/Deployment/Service/Ingress/ConfigMap/Secrets，注明实现版本边界；核对YAML选择器端口配置引用探针与权限、发布恢复与更新语义、Markdown围栏标题链接及重复内容；YAML及命令未运行，不宣称实际集群部署或故障实验。"
     }
   ],
   "content_standard": "self-contained-interview-preparation-v2",
