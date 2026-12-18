@@ -1969,10 +1969,21 @@
       "completed_at": "2026-12-17T18:34:39Z",
       "original_blob_sha": "4dac2f8ade1eb40e1821b613b3409e78e8c84db8",
       "content_blob_sha": "e240591f66cabb0e642b122fd364afda1e249915",
-      "commit_sha": null,
+      "commit_sha": "745df5682d9494539c8f02cbd622331d62c88c49",
       "sha_note": "Resolve own commit via progress-file history; self commit SHA cannot be embedded.",
       "coverage": "原位覆盖Helm Chart模板PackageDependencyValuesRelease及渲染验证、KustomizeBaseOverlay原生YAML环境差异、OperatorCRController持续Reconcile/备份切换升级成本、三者选型组合生成链、版本SchemaRenderPolicy最小差异Secret与GitOps期望状态；补Helm3/4边界与CRDHook回退、Patch顺序引用示例、Operator幂等未知结果StatusFinalizer恢复、字段所有权与Prune审查、完整面试追问及十题推理自测。",
       "checks": "执行AGENTS全部正文逐节自足性与原主题覆盖静态验收；一手核验Helm3 Charts和默认Helm4迁移警示、Kubernetes v1.38 Kustomize/Operator/Finalizers；核对模板片段和Patch前提、外部动作幂等与删除语义、GitOps源与渲染结果边界、Markdown围栏标题链接及重复内容；清单命令及控制循环未运行，未宣称实际渲染部署或故障实验。"
+    },
+    {
+      "path": "06-CICD与DevOps/03-容器与Kubernetes/05-Kubernetes网络、安全、存储与故障排查.md",
+      "status": "completed",
+      "completed_at": "2026-12-18T00:36:49Z",
+      "original_blob_sha": "f7e480fded39eedc1189f985fcb163edd8f38905",
+      "content_blob_sha": "d341e9abcebab2e280c9ee90dca744aa0a7ae0aa",
+      "commit_sha": null,
+      "sha_note": "Resolve own commit via progress-file history; self commit SHA cannot be embedded.",
+      "coverage": "原位覆盖PodIP/Service/CNI/DefaultDeny显式放行与DNS端点Policy端口Ready入口依赖排障、NamespaceRBAC/WorkloadIdentity/PSS/NonrootCapabilitiesReadOnlySeccomp/Admission签名Secret/API节点、PV PVC StorageClass模式ZoneSnapshotBackupReclaim及StatefulSet边界、describe事件currentprevious日志资源节点条件和全部常见故障、升级CNI CSI证书QuotaAuditDR运营Owner；补双向策略叠加、现代EndpointSlice、RWO非单Pod与Fencing未知结果、恢复目标和三场景推演、完整追问及十题推理自测。",
+      "checks": "执行AGENTS全部正文逐节自足性与原主题覆盖静态验收；一手核验Kubernetes v1.38 NetworkPolicy/PV/StorageClass/RBAC/PSS/DebugServices；核对策略选择和阻断范围、存储模式回收恢复及卷接管语义、只读命令与命名空间、Markdown围栏标题链接和重复；清单命令未运行，未宣称实际集群排障或恢复演练。"
     }
   ],
   "content_standard": "self-contained-interview-preparation-v2",

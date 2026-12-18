@@ -1,40 +1,205 @@
 # 05. Kubernetes 网络、安全、存储与故障排查
 
-## 网络
+> 目标：能解释请求和数据经过哪些边界，区分平台症状与根因，并提出可验证的恢复方案。以2026-12-18核验的Kubernetes v1.38文档为范围；Linux、CNI/CSI、云与控制器实现影响具体行为。所有场景为虚构教学，清单与命令未在真实集群运行。
 
-Pod 获得 IP，Service 提供稳定发现，CNI 实现网络。NetworkPolicy 默认允许与否取决于集群，建议 Default Deny 后显式放行必要路径。
+## 一、先建立故障边界，而不是先重启
 
-排查顺序：DNS → Service/Endpoint → NetworkPolicy → Pod Port/Readiness → Ingress/LB → 外部依赖。
+Kubernetes协调资源期望状态，不会自动解决业务一致性、权限设计、备份和外部依赖故障。一个“接口超时”可能来自DNS、网络策略、没有就绪后端、应用线程池耗尽或存储延迟，重启只能改变部分状态，也可能破坏现场或重复业务副作用。
 
-## 安全
+排障先确认时间、集群Context、命名空间、应用版本、影响用户、最近变更与故障范围。比较同节点/跨节点、单实例/全服务、内部/外部、读/写、旧版/新版差异；这些是定位线索，不是因果证明。先保留事件、日志、状态和关键指标，再选择最小影响的验证与止损。
 
-- Namespace/RBAC 最小权限。
-- Workload Identity，避免静态 Cloud Key。
-- Pod Security Standard。
-- Non-root、Drop Capability、Read-only FS、Seccomp。
-- Admission Policy、签名镜像、Secret Manager。
-- 控制 API Server 和 Node Access。
+恢复目标是用户旅程与数据正确，而非Pod全部变绿。写请求超时属于结果未知，重试前应按业务幂等键或交易状态查询；容器重启不撤销已提交数据库事务，也不取消已发送消息。必要时暂停扩流、限制流量或关闭有问题功能，保留明确恢复负责人和后续根因调查。
 
-## 存储
+## 二、网络：从名字到实际后端
 
-PV/PVC/StorageClass 解耦请求与实现。理解 Access Mode、Zone Binding、Snapshot、Backup 和 Reclaim Policy。StatefulSet 稳定身份不等于数据自动备份。
+Pod通常具有自己的IP，同Pod容器共享网络与端口空间，通过localhost通信；不同Pod不能把localhost当成对方地址。Pod重建可能获得新IP，应用应通过稳定发现机制，而非把Pod IP写死。CNI（Container Network Interface）相关插件参与建立容器网络，具体实现可采用路由、封装或其他数据面；不能把某一种插件的包路径当Kubernetes统一保证。
 
-## 排查
+Service按声明提供稳定发现，带Selector的Service对应动态后端，EndpointSlice记录后端地址与状态。虚拟IP转发可能由服务代理或替代数据面实现，入口控制器也可能直接选Pod地址；逻辑Service关系不代表每个请求都物理经过同一代理。DNS通常由集群DNS组件提供，集群域可配置，不保证固定为cluster.local。
 
-```text
-kubectl describe -> Event
-logs/current+previous -> application
-get endpoints -> routing
-resource/metric -> saturation
-node/pod condition -> scheduling/runtime
+一次访问应分别验证名字能否解析、解析到什么、连接能否建立、TLS是否通过、HTTP和业务是否正确。DNS成功只证明拿到了某个地址；TCP连接成功也不能证明HTTP路由、认证或数据库正常。浏览器偶发成功可能来自连接复用或缓存，不应当成所有后端都正常的证据。
+
+网络策略（NetworkPolicy）是选择Pod并声明允许入站/出站流量的API。标准模型中，Pod若未被相应方向的策略隔离，该方向通常不受NetworkPolicy限制；集群还可能有插件全局规则、云防火墙和其他安全层。因此原章“默认允许与否取决于集群”需分清标准策略语义与额外政策。仅创建对象而网络插件不支持执行，不会得到预期保护。
+
+标准NetworkPolicy的允许规则是叠加的，不是按顺序执行的防火墙拒绝列表。若源出站与目标入站都被隔离，两侧都需允许；某条允许所有流量的策略可能扩大已有权限。Selector、Namespace标签和端口组合应审查实际匹配，不能只看文件名叫default-deny就认为全部路径被锁住。
+
+建议先盘点依赖，在受控范围启用默认拒绝（Default Deny），再显式放行DNS、入口、应用到数据库、遥测和必要外部服务。以下清单仅表达demo命名空间全体Pod的默认入站和出站隔离，要求支持策略执行的插件；它会阻断包括DNS在内的必要访问，不能单独当生产完整策略使用：
+
+```yaml
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny
+  namespace: demo
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+    - Egress
 ```
 
-常见：ImagePull、CrashLoop、OOMKilled、Pending、Probe Failure、DNS、Volume Attach。
+新增允许规则前明确实际DNS路径、协议和端口，包括可能的UDP/TCP与节点本地DNS；不要盲目复制其他集群IP。标准策略不是HTTP认证或通用域名防火墙，不能依赖它检查用户Token和任意FQDN；TLS、应用授权和适用的出口网关仍有各自职责。
 
-## 运营
+入口排障检查DNS、外部LB、Ingress/Gateway控制器、Host/Path和TLS，再逐步缩小到Service、EndpointSlice与Pod。也可从Pod向外验证以缩短路径，两种顺序按现象选择，不是所有故障都必须先查DNS。连接拒绝、超时、证书失败和HTTP 403指向不同层，但中间设备可能改变表现，需结合日志和受控探测确认。
 
-集群/Node Upgrade、CNI/CSI 版本、Certificate、Quota、Audit 和 DR 都需 Owner。不要把 Kubernetes 当成自动消除运维。
+## 三、安全：身份、授权和进程限制分层设计
 
-## 总结
+Namespace提供资源组织和部分作用域，不是天然完整租户隔离。RBAC（Role-Based Access Control）限制主体对Kubernetes API资源的操作；Role通常定义命名空间权限，ClusterRole可定义集群或可复用规则，Binding将主体与规则关联。应按服务、环境和职责授予最少操作，避免通配资源和cluster-admin成为默认。
 
-Kubernetes 故障跨应用、调度、网络、安全和存储。结构化排查与最小权限平台能力比记命令更重要。
+能创建高权限Pod、挂载Secret、修改绑定或执行进入容器的主体，可能间接取得比表面读写权限更大的能力。授予“能部署”前要考虑它能选择哪些ServiceAccount、卷、镜像和安全上下文；限制网络并不能弥补API权限可提权。审查既看单条规则，也看组合后的实际权限路径。
+
+ServiceAccount是工作负载访问API等场景的身份，不需要访问API的应用应评估禁用自动挂载令牌。Workload Identity通过平台支持的身份联邦等机制换取短期云凭证，减少静态Cloud Key；云信任仍需限制集群/身份/受众和目标角色，不能认为短期令牌不会被滥用。云权限与Kubernetes RBAC是不同授权面，需要分别核验。
+
+Pod Security Standards描述Privileged、Baseline和Restricted等安全策略等级；实际强制执行需配置相应准入机制，不能只在文档声明“符合标准”。升级版本或收紧政策前先审计和警告评估，再分批执行，防止一次性阻断所有合法工作负载。必要例外要有Owner、范围和期限。
+
+运行时应优先Non-root、Drop Capabilities、禁止提权、只读根文件系统和适当Seccomp配置。Capabilities是Linux细分权限，Seccomp限制系统调用；两者不同，也不等同于业务授权。只读文件系统需为临时目录、日志或转储设计受控可写位置，不能通过把整个根目录重新开放来掩盖兼容问题。特权、hostPath和宿主网络应严格限制，因为可能显著突破隔离边界。
+
+Admission Policy在API接收资源时验证或变更声明，可限制可信镜像来源、签名身份、资源预算和危险配置。签名证明摘要与某身份的关联，不证明业务无漏洞；镜像扫描、来源证据与运行时监控仍需配套。依赖Webhook的准入还要定义故障策略和证书维护，避免安全控制成为不可预期的发布中断点。
+
+Secret Manager可集中管理敏感值，Secret对象的base64表示并非加密；还需存储加密、读取授权、轮换与审计。不要在排障时输出全部环境变量、Secret YAML或包含Token的完整请求。发生泄露后先撤销或轮换，再清理日志、缓存与历史副本，删掉眼前文件不能消除已泄露能力。
+
+API Server和Node Access需单独治理：控制网络可达性、身份认证、短期管理员权限、节点登录和审计。持有节点高权限可能绕开应用级隔离，不能把节点SSH当普通开发工具。应急访问采用限期、通知和事后回补流程，避免救援设置永久游离于声明之外。
+
+## 四、存储：PV、PVC、StorageClass与CSI
+
+PV（PersistentVolume）表示集群中的持久存储资源，PVC（PersistentVolumeClaim）是命名空间内对容量和能力的请求，StorageClass表达供应类型与策略。静态供应预先创建PV，动态供应可按PVC请求创建实际存储。CSI（Container Storage Interface）驱动对接存储系统，负责相关供应、挂载等操作，具体能力取决于驱动、后端和部署组件。
+
+PVC绑定成功只证明请求与资源关联，不证明Pod已成功挂载，更不证明应用数据格式正确。应把供应、绑定、调度、Attach、Mount、文件权限、应用读写分开验证。某些存储没有独立Attach步骤，不能将一种块盘流程套给所有文件服务。
+
+| 访问模式 | 核心含义 | 不能推导出的保证 |
+|---|---|---|
+| ReadWriteOnce（RWO） | 单节点读写挂载 | 不是严格单Pod，同节点多个Pod仍可能访问 |
+| ReadOnlyMany（ROX） | 多节点只读能力匹配 | 不能仅凭模式字段代替实际只读挂载和存储授权 |
+| ReadWriteMany（RWX） | 多节点读写能力 | 不提供数据库事务或应用并发一致性 |
+| ReadWriteOncePod（RWOP） | 支持条件下限制为单Pod使用 | 依赖CSI与版本支持，不能代替数据库选主和故障隔离 |
+
+访问模式用于能力匹配和部分挂载约束，不是普遍写保护或业务锁。RWOP在Kubernetes v1.29起稳定，仍需匹配驱动和组件支持；不要仅更改字符串就假设后端具备能力。共享文件存储支持多写者，也不代表任何数据库可安全让多个进程共用数据目录。
+
+Zone Binding指卷可用拓扑与Pod落点的关联。WaitForFirstConsumer可将供应或绑定推迟到有消费者的调度上下文，减少卷先创建到不合适区的问题；它不是跨区复制。已有单区卷在该区不可用时，另一区有空闲节点也未必能挂载。必须将存储拓扑与Affinity、故障域策略一起设计。
+
+Reclaim Policy决定声明释放后存储资源的回收方式。Retain保留以待受控处理，意味着仍可能计费且需安全擦除与归属管理；Delete在驱动支持的流程中删除相关资源，可能导致不可恢复的数据损失。实际以绑定PV政策和后端行为核验，不能因为“只是删PVC”就认定安全，也不能无记录移除保护Finalizer。
+
+Snapshot通常是存储时点视图，是否应用一致取决于数据库冻结、日志和后端能力；Snapshot API还需相应CRD、控制器和驱动支持。Backup应覆盖可恢复的数据、日志、配置、密钥与恢复元数据，并考虑与原存储故障域隔离和保留期限。仅在同一账户同一区保留快照，可能无法抵抗账户失控或区域故障。
+
+明确RPO（可接受数据损失范围）与RTO（可接受恢复时长），用独立环境恢复并验证完整性、权限和业务读写。StatefulSet提供稳定身份和相关存储关联机制，不会自动完成数据库备份。etcd备份保存集群API状态，也不自动包含外部数据库卷中的业务数据，两者都需在恢复计划中安排。
+
+性能方面同时看容量、IOPS、吞吐和延迟；增加磁盘容量是否同时提高性能由产品决定。数据库慢可能来自存储队列、文件系统空间或应用锁，不应看到PVC容量足够就排除存储。扩容也需StorageClass、驱动与文件系统支持，在线和离线条件应实际验证，不能默认可缩容。
+
+## 五、结构化排障：先采证，再提出可证伪假设
+
+以下为教学只读命令，需替换命名空间、Pod、容器和Service名称，并使用获授权身份。本次未运行；输出可能含敏感业务内容，应限制保存和分享范围：
+
+```bash
+kubectl config current-context
+kubectl -n demo get pods -o wide
+kubectl -n demo describe pod orders-abc
+kubectl -n demo logs orders-abc -c app --timestamps
+kubectl -n demo logs orders-abc -c app --previous --timestamps
+kubectl -n demo get endpointslices -l kubernetes.io/service-name=orders
+kubectl -n demo get events --sort-by=.metadata.creationTimestamp
+kubectl -n demo get pvc
+```
+
+describe把状态、条件与相关事件连接起来；当前日志看这次进程，previous看此前终止的容器实例，且不等于任意历史归档。多容器需要选对-c；Pod已删除或日志已轮转时可能查不到，所以集中日志应带Pod UID、容器、版本与时间。事件也有保留限制，不能仅凭事件列表为空判断从未发生过错误。
+
+EndpointSlice比只背旧式get endpoints更适合本章讨论的现代端点排查。检查实际后端地址、Ready条件与端口，再看Service Selector和应用监听。资源指标需有可用采集链，单点瞬时值不能证明没有短时节流、内存峰值或I/O排队。
+
+| 症状 | 优先证据与假设 | 处理边界 |
+|---|---|---|
+| ImagePull / ImagePullBackOff | 镜像引用、仓库认证、网络、架构及拉取事件 | 不把拉取凭证直接写入镜像，先确认是否引用错误 |
+| CrashLoopBackOff | 退出码、previous日志、配置、权限、启动命令 | 退避是结果，反复删Pod可能延误定位 |
+| OOMKilled | 内存Limit、进程峰值、节点压力、应用内存分类 | 不等同Java堆泄漏，不应只调Xmx |
+| Pending | 调度事件、Request、亲和、污点、配额与PVC | 不能一律降低Request，可能是卷拓扑或硬约束 |
+| Probe Failure | 路径、端口、超时、启动耗时、共享依赖 | 错误Liveness会把下游故障放大成重启风暴 |
+| DNS异常 | 完整名称、命名空间、解析配置、DNS组件与策略 | DNS能解析不代表连接和业务可用 |
+| Volume Attach/Mount失败 | 卷事件、节点/区、CSI、旧挂载、权限 | 未确认旧写者隔离前不要强制双挂载 |
+
+Application、Pod、Node和控制器状态要互相印证。只在一个节点上的Pod异常，优先怀疑节点局部网络、磁盘、运行时或内核差异；全服务同时失败则检查共享依赖和配置，但仍需证据排除发布诱发的共因。不要把“发生在升级后”直接等同于“升级必然是根因”。
+
+## 六、三个贯通故障推演
+
+### 1. 内部访问超时：从最短路径验证
+
+虚构场景中，orders访问payments超时。先记录失败源Pod与目标名称，检查解析和实际地址；确认payments有就绪端点，应用确实监听目标端口。若直连Pod也失败，进一步区分同节点与跨节点，并审查源出站、目标入站策略和网络实现；若Pod直连成功而Service失败，转查端口映射和服务数据面。
+
+验证必须尽量使用与真实调用相同的Namespace、身份和网络上下文。管理员临时Pod权限更大，从它成功不证明业务Pod也成功；port-forward也会绕过部分真实路径，只能作为定位辅助。受控抓包或节点诊断需要更高权限且可能捕获敏感数据，先用低权限证据缩小范围。
+
+根因若是新增Default Deny漏放DNS，应添加最小必要允许并验证正反例，而不是永久删除所有策略。若是应用线程池耗尽，则网络通也不会解决业务等待，需结合队列、线程和下游耗时处理。
+
+### 2. 节点失联后卷无法接管：先保证单写者
+
+数据库Pod所在节点失联，替代Pod报Multi-Attach或卷挂载失败。先确认原节点与旧进程是否真正停止写入、后端卷是否仍关联旧节点、目标节点是否在可用区范围，以及CSI和云端操作状态。网络失联不等于旧写者已停止，贸然强制挂载可能导致双写和数据损坏。
+
+恢复协议需要Fencing，即通过可验证的隔离手段阻止旧实例继续写，而不只是删除API里的Pod对象。随后由支持的流程卸载/分离并挂载，验证数据库恢复与事务完整性。外部操作超时属于结果未知，先查询再重试；若卷所在区不可用，使用预先验证的副本或备份恢复方案，而非不断重建Pod。
+
+### 3. 安全加固后启动失败：修复最小权限兼容
+
+启用Non-root与只读根目录后，应用无法创建临时文件。检查具体拒绝路径、UID/GID、卷挂载和安全策略，确定是应用合理写入还是试图修改程序目录。为必要临时路径提供受控可写卷，设容量与清理策略，保持程序文件只读；不要默认改回root或特权容器。
+
+验证包括启动、日志、TLS证书读取、临时文件和优雅停机，保留安全政策版本与应用版本。安全控制与可用性都需要工程验证，不能用“放宽所有权限后能启动”作为最终修复。
+
+## 七、运营责任：平台能力必须可维护
+
+为集群/节点升级、CNI、CSI、入口控制器、证书、配额、审计和灾难恢复分别指定Owner、兼容矩阵、告警和演练周期。升级前盘点废弃API、准入、存储驱动和工作负载约束；在代表环境验证，再分批操作并留恢复路径。节点维护要考虑PDB和剩余容量，但PDB不防节点突然故障，也不保证剩余副本有足够吞吐。
+
+证书管理包括控制面、Webhook、入口与工作负载证书，不能只盯网站TLS到期。配额需覆盖CPU/内存、对象数量、存储与云资源；Quota拒绝创建与节点无可调度容量是不同故障。日志、审计和监控也消耗存储与费用，应限制高基数、保留期限和敏感信息，确保事故期间仍可查询。
+
+灾难恢复不仅恢复etcd，还包括镜像和配置来源、身份与加密密钥、网络、存储数据及外部系统对账。演练要在目标时限内恢复实际用户旅程，记录失败步骤并改手册；备份任务成功率不能代替恢复成功率。若团队无法承担数据库、网络插件和控制面运营，可选择托管能力，但需明确供应商与自身的责任边界、成本和退出方案。
+
+## 八、面试完整回答与追问
+
+### 问：Kubernetes服务访问超时怎么查？
+
+答：先固定源、目标、时间与影响范围，再把DNS、连接、TLS和业务响应拆开。检查Service及EndpointSlice、后端Ready与监听，利用同节点/跨节点和Pod直连对比缩小范围；随后核对双向NetworkPolicy、CNI/服务数据面、入口和外部依赖。测试尽量保留真实身份与路径，避免管理员探测成功掩盖业务策略问题。恢复后验证用户旅程和负面访问用例，不以一次curl成功结束。
+
+追问：为什么不先重启？答：重启可能暂时清理连接或资源，却丢失证据并重复副作用；先采证与限流止损，只有符合假设且可恢复时才选择重启。
+
+### 问：Namespace隔离后还需要哪些安全措施？
+
+答：Namespace只是一层组织边界，还需最小RBAC、受限ServiceAccount与云身份、网络策略、Pod安全与准入、Secret治理、节点和API访问控制。重点审查组合权限，例如能创建Pod的人可能通过挂载密钥获得额外能力。控制配置后要验证实际执行和审计，不能仅凭对象存在证明隔离。
+
+追问：签名镜像是否足够？答：签名解决摘要与身份关联，不代替漏洞检测、权限约束与业务授权；信任策略必须核验签名者和批准内容。
+
+### 问：PVC Bound是否表示数据安全？
+
+答：不表示。它是绑定状态，后续还有拓扑、Attach/Mount、权限、应用并发和持久化语义。安全需要明确回收政策、备份故障域、密钥和恢复演练；StatefulSet稳定身份也不能替代数据库备份与选主。
+
+追问：RWO是不是一个Pod独占？答：不是，它主要是单节点读写挂载含义，同节点多个Pod仍可能访问。RWOP有额外支持条件，仍不能代替业务一致性协议。
+
+### 问：如何判断平台运维是否成熟？
+
+答：看关键组件有无Owner、兼容升级与恢复流程，网络和权限是否实际执行，备份是否演练到业务恢复，故障是否有可用证据和闭环整改。托管平台也需要管理自己的配置、数据与身份，不能把集群存在当成无需运维。
+
+追问：如何控制成本？答：按业务容量选择自建或托管，治理存储、跨区网络、遥测保留和空闲资源，同时保留满足故障目标的必要余量，不能用删备份或关审计换表面节省。
+
+## 九、扫雷自测与答案
+
+1. **NetworkPolicy创建成功就一定阻断流量吗？**不一定，需支持执行的网络实现与正确选择范围；还要验证实际路径和其他允许规则。
+2. **源允许出站，目标入站拒绝，能通信吗？**在两侧均被对应方向隔离的标准模型下不能，两侧都要允许。
+3. **DNS解析成功能排除网络问题吗？**不能，连接、TLS、路由和应用仍可能失败。
+4. **ReadWriteOnce是否严格单Pod？**不是，单节点多个Pod仍可能访问，需理解模式与实际驱动约束。
+5. **删PVC再重建能安全解决挂载故障吗？**不能默认这样做，回收政策可能删除数据，也可能留下孤儿卷，应先调查绑定、拓扑与旧写者。
+6. **Snapshot存在是否等于有可恢复备份？**不是，需确认一致性、故障域、密钥、日志和恢复验证。
+7. **OOMKilled是不是Java堆泄漏？**不是唯一解释，非堆、本地峰值或资源预算也可能导致终止，需结合容器与进程证据。
+8. **管理员调试Pod能访问是否证明业务Pod能访问？**不证明，身份、标签、策略与路径可能不同。
+9. **节点失联是否可立即强制卷接管？**不能据此认定安全，需先确认旧写者隔离，避免脑裂和数据损坏。
+10. **etcd备份是否覆盖所有数据库业务数据？**不会自动覆盖外部卷与外部数据库内容，需完整数据和平台恢复计划。
+
+## 十、速记与来源
+
+- 先固定范围和证据，拆开DNS、连接、TLS与业务；重启不是根因分析。
+- NetworkPolicy依赖执行且允许规则叠加，双向隔离要双向放行。
+- Namespace、RBAC、云身份、进程限制与业务授权各有边界。
+- PV/PVC绑定不等于挂载或一致性，RWO不等于单Pod锁。
+- 单区卷不能凭空跨区接管，未知结果先查询，旧写者先隔离。
+- 快照、备份与恢复目标分开验证，StatefulSet不自动备份。
+- 当前与previous日志、事件、端点和资源指标相互印证。
+- CNI/CSI、证书、配额、升级、审计与DR都需要Owner。
+
+官方资料于2026-12-18核验，页面标示v1.38；目标集群、驱动和云能力需实际验证。示例未运行，不宣称真实故障实验：
+
+- [Network Policies](https://kubernetes.io/docs/concepts/services-networking/network-policies/)
+- [Persistent Volumes](https://kubernetes.io/docs/concepts/storage/persistent-volumes/)
+- [Storage Classes](https://kubernetes.io/docs/concepts/storage/storage-classes/)
+- [RBAC Good Practices](https://kubernetes.io/docs/concepts/security/rbac-good-practices/)
+- [Pod Security Standards](https://kubernetes.io/docs/concepts/security/pod-security-standards/)
+- [Debug Services](https://kubernetes.io/docs/tasks/debug/debug-application/debug-service/)
