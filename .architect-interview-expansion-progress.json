@@ -1991,10 +1991,21 @@
       "completed_at": "2026-12-18 06:33:55 UTC",
       "original_blob_sha": "51a801ca7aa8e0f6e8eb658a89349a5f4e6d1408",
       "content_blob_sha": "1defe0547e1b9a2f0038d7cab2f68b6ea3193238",
-      "commit_sha": null,
+      "commit_sha": "517825a5a6ef9c7dca74aa3e0140bf9b5b8061e5",
       "sha_note": "Resolve own commit via progress-file history; self commit SHA cannot be embedded.",
       "coverage": "原位覆盖声明式Configuration/State/API和PlanReview、Module稳定能力InputOutputVersionValidationExampleUpgrade及避免万能Wrapper、RemoteState加密锁备份RBAC和import/moved/state mv、Provider版本Alias多RegionAccount短期RoleOIDC、环境AccountStateCredential与Workspace边界、FormatValidateLintScanPlanPolicyApplyDrift受保护Runner审计；补依赖图生命周期和部分成功未知结果恢复、模块与状态边界、S3现代锁及迁移、依赖锁不锁模块、跨状态接口演进、批准保存计划完整性、完整面试追问及十题推理自测。",
       "checks": "执行AGENTS全部正文逐节自足性及原主题覆盖静态验收；一手核验HashiCorp State/DependencyLock/S3/ModuleProvider/Workspace/Refactoring/Plan/Import/Lifecycle并注明Core与Provider版本范围；核对HCL接口路径引用和独立升级片段、锁与事务恢复语义、Markdown围栏标题链接及重复内容；HCL与命令未运行，未创建云资源或宣称实际恢复演练。"
+    },
+    {
+      "path": "06-CICD与DevOps/04-Infrastructure-as-Code与GitOps/02-AWS-CDK、CloudFormation与Terraform的选择.md",
+      "status": "completed",
+      "completed_at": "2026-12-18 18:31:52 UTC",
+      "original_blob_sha": "c2749aac9ebb2499c1fbc7c1431a8b29fb53dbbf",
+      "content_blob_sha": "d401223ffb6983d10cdac4e0d4a95546ae862c54",
+      "commit_sha": null,
+      "sha_note": "Resolve own commit via progress-file history; self commit SHA cannot be embedded.",
+      "coverage": "原位覆盖CloudFormation托管Stack、AWS范围模板反馈、新能力支持边界、CDK语言ConstructSynth测试过抽象与CFN语义、Terraform多Provider生态HCLStateUpgrade、八项选型维度、Foundation/App组合单Owner、VPC计算IAM跨账户恢复PoC；补逻辑身份替换删除策略、回滚非事务、漂移未知与覆盖、CDK确定性AssetBootstrap、TCO锁定层次、存量迁移接管、完整面试追问及十题推理自测。",
+      "checks": "执行AGENTS全部正文逐节自足性及原主题覆盖静态验收；一手核验AWS CDKv2/ChangeSet/Drift/DeletionPolicy/UpdateReplacePolicy/Bootstrap与TerraformState，注明版本及在线服务范围；核对示例语义、工具边界、所有权迁移和失败恢复、Markdown围栏标题链接及重复内容；TypeScript教学片段未运行，未部署云资源或执行PoC。"
     }
   ],
   "content_standard": "self-contained-interview-preparation-v2",
