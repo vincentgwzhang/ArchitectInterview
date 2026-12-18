@@ -1980,10 +1980,21 @@
       "completed_at": "2026-12-18T00:36:49Z",
       "original_blob_sha": "f7e480fded39eedc1189f985fcb163edd8f38905",
       "content_blob_sha": "d341e9abcebab2e280c9ee90dca744aa0a7ae0aa",
-      "commit_sha": null,
+      "commit_sha": "a8e1b0a5c11c5d73eb3bedc1b7fc83becf07f46c",
       "sha_note": "Resolve own commit via progress-file history; self commit SHA cannot be embedded.",
       "coverage": "原位覆盖PodIP/Service/CNI/DefaultDeny显式放行与DNS端点Policy端口Ready入口依赖排障、NamespaceRBAC/WorkloadIdentity/PSS/NonrootCapabilitiesReadOnlySeccomp/Admission签名Secret/API节点、PV PVC StorageClass模式ZoneSnapshotBackupReclaim及StatefulSet边界、describe事件currentprevious日志资源节点条件和全部常见故障、升级CNI CSI证书QuotaAuditDR运营Owner；补双向策略叠加、现代EndpointSlice、RWO非单Pod与Fencing未知结果、恢复目标和三场景推演、完整追问及十题推理自测。",
       "checks": "执行AGENTS全部正文逐节自足性与原主题覆盖静态验收；一手核验Kubernetes v1.38 NetworkPolicy/PV/StorageClass/RBAC/PSS/DebugServices；核对策略选择和阻断范围、存储模式回收恢复及卷接管语义、只读命令与命名空间、Markdown围栏标题链接和重复；清单命令未运行，未宣称实际集群排障或恢复演练。"
+    },
+    {
+      "path": "06-CICD与DevOps/04-Infrastructure-as-Code与GitOps/01-Terraform模块、State、Provider与环境隔离.md",
+      "status": "completed",
+      "completed_at": "2026-12-18 06:33:55 UTC",
+      "original_blob_sha": "51a801ca7aa8e0f6e8eb658a89349a5f4e6d1408",
+      "content_blob_sha": "1defe0547e1b9a2f0038d7cab2f68b6ea3193238",
+      "commit_sha": null,
+      "sha_note": "Resolve own commit via progress-file history; self commit SHA cannot be embedded.",
+      "coverage": "原位覆盖声明式Configuration/State/API和PlanReview、Module稳定能力InputOutputVersionValidationExampleUpgrade及避免万能Wrapper、RemoteState加密锁备份RBAC和import/moved/state mv、Provider版本Alias多RegionAccount短期RoleOIDC、环境AccountStateCredential与Workspace边界、FormatValidateLintScanPlanPolicyApplyDrift受保护Runner审计；补依赖图生命周期和部分成功未知结果恢复、模块与状态边界、S3现代锁及迁移、依赖锁不锁模块、跨状态接口演进、批准保存计划完整性、完整面试追问及十题推理自测。",
+      "checks": "执行AGENTS全部正文逐节自足性及原主题覆盖静态验收；一手核验HashiCorp State/DependencyLock/S3/ModuleProvider/Workspace/Refactoring/Plan/Import/Lifecycle并注明Core与Provider版本范围；核对HCL接口路径引用和独立升级片段、锁与事务恢复语义、Markdown围栏标题链接及重复内容；HCL与命令未运行，未创建云资源或宣称实际恢复演练。"
     }
   ],
   "content_standard": "self-contained-interview-preparation-v2",

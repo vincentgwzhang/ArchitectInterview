@@ -1,33 +1,386 @@
 # 01. Terraform 模块、State、Provider 与环境隔离
 
-## 声明式模型
+Terraform 的价值是把基础设施变更变成可审查、可重复执行、可追责的工程流程。例如为订单服务创建网络、数据库和访问策略时，团队需要知道“谁改了什么、影响哪些业务、失败后如何接管”，而不只是能运行一条创建命令。基础设施即代码（Infrastructure as Code，IaC）能记录期望配置，但不会自动提供业务连续性、数据恢复或最小权限。
 
-Terraform 比较 Configuration 与 State/Remote API，生成 Plan 并 Apply。Plan 需要 Review，尤其关注 Destroy、Replace、权限和网络变化。
+本文以 Terraform CLI 1.x 的传统持久化资源模型为范围；`moved` 需要 1.1+，配置式 `import` 需要 1.5+。S3 锁示例采用支持 `use_lockfile` 的现代 CLI，教学约束为 1.10+，不适用于旧版 CLI。Provider 独立发布，必须以项目实际锁定版本的 Schema 和升级指南为准。以下 HCL、命令和事故推演均未实际运行，没有创建云资源或验证云端效果；生产采用前须在隔离账户验证。
 
-## Module
+## 一、声明式模型：比较三份信息，再执行有副作用的计划
 
-Module 应封装稳定能力，如 VPC、Service、Database，而不是简单复制资源。定义清晰 Input/Output、Version、Validation、Example 和 Upgrade Guide。
+### 1. Configuration、State 与真实资源分别是什么
 
-避免巨大“企业万能模块”和过度 Wrapper，使底层 Provider 能力不可用。
+配置（Configuration）表达期望，例如一个网络及它的 CIDR；状态（State）记录 Terraform 资源地址与远端对象 ID 的绑定及属性；云 API 返回当前能观察到的事实。资源地址如 `module.network.aws_vpc.main` 是配置中的逻辑身份，云端的 `vpc-...` 是对象身份，两者不能互相替代。
 
-## State
+正常计划（Plan）会读取状态，通过 Provider 刷新远端属性，再把观察结果与配置比较，形成创建、更新、删除或替换动作。若有人在控制台改了标签，刷新可以发现漂移（Drift）；若 API 无权读取或对象尚未最终一致，观测会失败或滞后，不能把“没看见”当成“绝对不存在”。State 因此既不是实时云数据库，也不是基础设施备份。
 
-State 包含资源 ID 和可能的敏感值。使用 Remote Backend、Encryption、Locking、Backup 和严格 RBAC。State Loss 或并发写会产生严重风险。
+执行（Apply）按依赖图调用 Provider。表达式引用通常建立隐式依赖，例如子网引用网络 ID 后，网络先创建、子网后创建，删除时顺序相反。独立节点可并行，文件中的书写顺序不是执行顺序。`depends_on` 用于代码无法表达的真实依赖；滥用会扩大等待范围，并使更多值在计划期未知，降低审查清晰度。
 
-不要手工编辑 State；使用 `import`、`moved`、`state mv` 等受控操作并备份。
+### 2. Plan 能审查什么，不能保证什么
 
-## Provider
+重点审查删除（Destroy）、替换（Replace）、权限扩大、对外开放、网络路由、数据持久化和费用变化。修改一个只允许重建的属性，可能导致“删旧建新”，不能只看资源数量相同。未知值表示要到执行时才能获得，不表示默认安全；对于未知的安全关键属性应阻止发布或追加运行前验证。
 
-锁定 Provider Version，集中 Upgrade 与测试。Provider Alias 支持多 Region/Account，但凭证使用短期 Role/OIDC。
+Plan 不保证容量配额、云端策略、外部依赖、业务就绪和整个执行成功。创建数据库 API 返回成功也不意味着数据迁移完成或应用连接正常。策略检查通过后仍需业务探测、恢复预案与负责人。
 
-## 环境隔离
+`create_before_destroy` 可在资源支持且命名、配额和依赖允许时先建后删，但不能给有状态系统自动同步数据。`prevent_destroy` 可拦截配置仍存在时的危险销毁计划；删除整个资源配置会移除相应保护，不能替代云端删除保护、备份和权限控制。`ignore_changes` 适合明确交由其他控制器管理的属性，例如应用伸缩器负责副本数；它也会隐藏漂移，必须声明属性所有者，不能拿它消除所有计划差异。
 
-生产与非生产使用独立 Account/Subscription、State 和 Credential。Workspace 可用于相似实例，但不应成为弱安全隔离的替代品。
+### 3. Apply 不是跨资源事务
 
-## Pipeline
+假设网络创建成功、子网创建成功、数据库因配额失败，前两项通常仍然存在，Terraform 不会像数据库事务那样整体回滚。下一次必须读取最新 State 和远端事实重新计划，确认成功项已记录、失败项是否留下对象，再继续或执行经审查的清理。
 
-Format/Validate/Lint/Security → Plan → Review/Policy → Apply → Drift Detect。生产 Apply 使用受保护 Runner 和 Audit。
+更棘手的是请求超时：云可能已经创建对象，但 Provider 尚未获得 ID。直接重试可能冲突甚至产生重复资源。先查云审计和稳定标识，确认对象存在及归属；必要时导入绑定，再重新计划。把 State 恢复成旧文件不会删除新对象，也不会恢复已删除的数据。回滚配置同样只会生成另一份基础设施变更计划，不能当作业务数据回滚。
 
-## 总结
+## 二、Module：把稳定能力做成可演进的接口
 
-Terraform 的核心风险在 State、权限和大范围 Change。小模块、远程安全 State、版本锁定与 Plan Policy 是基础。
+### 1. 模块边界与状态边界不同
+
+一个目录内的 Terraform 配置构成模块（Module）。执行命令的目录是根模块（Root Module），它调用子模块（Child Module）组合资源。模块可封装 VPC、服务入口或数据库的稳定能力：网络模块统一子网、路由和标签，业务根模块选择环境参数并连接数据库、服务。
+
+调用一个子模块不会自动获得独立 State；同一根模块的子模块通常共享同一状态和执行生命周期。若网络由平台团队维护、业务每天发布，应考虑不同根模块和 State，而不是只把文件挪进两个子目录。独立 State 缩小权限与故障范围，却引入跨状态接口和部署顺序，不能无限拆分。
+
+好的模块隐藏组织必须统一的约束，公开业务确实需要的选择。一个只转发所有 Provider 参数的 Wrapper 几乎没有治理价值；一个包含网络、数据库、监控、所有应用并带几十个开关的“万能模块”则让变更组合难以测试。若两个服务只有一个资源写法相同、生命周期完全不同，不必急着抽象。
+
+### 2. 一个可读懂的输入、输出与调用示例
+
+下例只演示网络模块接口，不是完整网络方案：没有子网、路由、安全边界或生产高可用设计。Provider 版本范围为教学示例；实际根模块需提交经验证的锁文件，不能把此范围当作升级兼容性证明。
+
+根模块 `main.tf`：
+
+```hcl
+terraform {
+  required_version = ">= 1.10, < 2.0"
+  required_providers {
+    aws = {
+      source  = "hashicorp/aws"
+      version = "~> 5.0"
+    }
+  }
+}
+
+provider "aws" {
+  region = "eu-west-1"
+  # 凭证由受控运行身份提供，不写入 HCL
+}
+
+module "network" {
+  source      = "../../modules/network"
+  cidr_block  = "10.40.0.0/16"
+  environment = "staging"
+  tags        = { owner = "platform", service = "orders" }
+}
+
+output "network_id" {
+  value = module.network.vpc_id
+}
+```
+
+子模块 `modules/network/main.tf`：
+
+```hcl
+terraform {
+  required_providers {
+    aws = {
+      source  = "hashicorp/aws"
+      version = ">= 5.0, < 6.0"
+    }
+  }
+}
+
+variable "cidr_block" {
+  type = string
+  validation {
+    condition     = can(cidrnetmask(var.cidr_block))
+    error_message = "cidr_block 必须是有效 IPv4 CIDR。"
+  }
+}
+
+variable "environment" {
+  type = string
+  validation {
+    condition     = contains(["dev", "staging", "prod"], var.environment)
+    error_message = "environment 必须是 dev、staging 或 prod。"
+  }
+}
+
+variable "tags" {
+  type    = map(string)
+  default = {}
+}
+
+resource "aws_vpc" "main" {
+  cidr_block           = var.cidr_block
+  enable_dns_support   = true
+  enable_dns_hostnames = true
+  tags = merge(var.tags, {
+    environment = var.environment
+    managed_by  = "terraform"
+  })
+}
+
+output "vpc_id" {
+  value = aws_vpc.main.id
+}
+```
+
+输入类型阻止把标签传成列表；Validation 提前拒绝无效环境与 CIDR。它不检查组织 IP 地址分配冲突、AWS 全部 CIDR 限制或区域配额，这些还需地址管理与云端验证。`merge` 后面的保留标签覆盖调用方同名值，体现接口策略。输出仅暴露 VPC ID，调用者通过 `module.network.vpc_id` 使用，而不是依赖模块内部资源名，从而减少重构耦合。
+
+子模块声明 Provider 需求，通常把区域和认证配置留给根模块。这里默认 AWS 配置会传入子模块。这样同一模块能被不同环境复用，而不在内部偷偷操作固定账户。
+
+### 3. 模块发布与升级契约
+
+模块应提供输入含义、默认值与限制、输出稳定性、最小示例、权限和成本边界、升级指南以及有破坏性的迁移步骤。例如把默认单可用区数据库变为多可用区，可能增加成本和停机风险，不能藏在“内部重构”里。
+
+注册表模块用明确版本固定生产依赖；Git 模块可固定完整 Commit SHA，浮动分支不适合可审计发布。本地模块随仓库提交固定。`.terraform.lock.hcl` 当前锁 Provider，不锁远端模块，因此仅提交它不能保证模块内容不变。
+
+升级先在独立测试根模块验证创建、无变更再次计划、典型更新和销毁；有状态模块还应验证从旧版本升级及恢复路径。新建成功不证明升级安全。保留迁移声明直至所有受支持旧版本完成迁移，否则跳版本的用户可能看到意外销毁。
+
+## 三、State：绑定、并发、安全与恢复
+
+### 1. 远程 Backend 解决协作存储，不自动解决全部风险
+
+后端（Backend）决定 State 放在哪里及如何访问、是否支持锁等。远程存储让团队共享同一权威状态，避免每个人拿一份本地文件执行。Backend 的认证与管理资源的 Provider 认证是两个边界：能读写 S3 状态不等于能创建 VPC，能改 VPC 也不应自动读到所有生产状态。
+
+生产基线包括传输与静态加密、对象版本或快照、最小访问权限、访问审计、恢复演练及密钥可用性。State 可能包含密码、连接信息和敏感属性；`sensitive = true` 主要抑制显示，不会自动加密或剔除传统 State 中的值。计划文件、JSON 展示、日志和备份也须按敏感数据管理。密钥服务故障会使加密状态不可用，因此备份恢复还应覆盖密钥权限和保留期限。
+
+S3 示例是现有后端的配置片段，假定桶、版本控制、加密、访问策略和执行身份已由独立引导流程建立：
+
+```hcl
+terraform {
+  backend "s3" {
+    bucket       = "example-company-prod-tfstate"
+    key          = "orders/network/terraform.tfstate"
+    region       = "eu-west-1"
+    encrypt      = true
+    use_lockfile = true
+  }
+}
+```
+
+`encrypt` 不会创建桶或自动落实全部安全策略。当前官方文档中 S3 锁是显式启用的选项，DynamoDB 锁已标记弃用；迁移需盘点全部客户端并统一锁协议，不能一部分只用旧锁、一部分只用新锁后认为互斥。S3 锁对象还需相应读、写、删权限，不能为了方便授予整个账户管理员权限。
+
+后端配置中的凭证可能落入 `.terraform` 缓存和 Plan；不要用 `-backend-config` 传秘密，优先使用受控环境身份和短期凭证。独立引导的目的，是防止某个业务根模块销毁自己的状态存储；它仍应有代码、负责人和恢复记录。
+
+### 2. 状态锁与依赖锁文件是两回事
+
+状态锁（State Locking）防止遵循同一 Backend 锁协议的多个操作并发修改同一状态。依赖锁文件 `.terraform.lock.hcl` 记录 Provider 选择及校验信息，服务于依赖可重复性，不能阻止两个 Apply。
+
+State 锁也不能阻止控制台修改、另一份 State 管理同一对象，或不同根模块同时更改共享策略。因此原则是一个远端对象由一个明确的状态所有者管理；共享资源通过接口消费，不让两套配置抢写。
+
+锁超时时先确认另一个任务是否仍在运行，查看锁 ID、持有者、开始时间、Runner 和云端动作。Runner 失联不代表动作已经停止。只有确认没有活跃写者并完成接管记录，才考虑 `force-unlock`；删除锁后旧任务继续写会重新造成竞态。常规流水线还需按 State 身份串行化，锁作为最后一道保护，不以 `-lock=false` 解决排队。
+
+### 3. State 丢失、写入失败与恢复顺序
+
+恢复目标是重建“地址到真实对象”的正确绑定，而非让命令表面成功：
+
+1. 暂停该 State 的所有写任务，确认账户、区域、Backend 路径和 Workspace，排除只是连错状态。
+2. 保护当前状态及可用版本、执行日志和云审计，确认最后成功动作。若云变更成功但远程写入失败，检查 Terraform 是否保留恢复状态文件；将其视为敏感恢复证据，不能覆盖或公开。
+3. 对比候选状态与真实对象。旧备份可能缺少最近创建的对象，恢复后先计划核对；不要立刻 Apply 或强行推送旧快照。
+4. 缺失绑定用受控导入补齐，过时绑定按事实修正。记录 State 的 lineage（状态谱系）和 serial（修订序号），不要绕过工具的冲突保护来“修好报错”。
+5. 重新计划，确认没有意外创建、替换或删除，审核后恢复执行，并验证业务。
+
+State 备份不能恢复数据库数据。数据库快照、跨区恢复和应用恢复时间目标需要单独演练；状态恢复时间与业务恢复时间不是同一个指标。
+
+### 4. import、moved、state mv 各自改什么
+
+`import` 把已有对象绑定到资源地址，不应误认为它完整推断出组织想要的配置。Terraform 1.5+ 可把导入意图放进配置审查：
+
+```hcl
+# 与前面的 network 模块配置配合使用；
+# ID 为虚构占位，执行前必须核验账户、区域与对象归属。
+import {
+  to = module.network.aws_vpc.main
+  id = "vpc-0123456789abcdef0"
+}
+```
+
+先确保配置匹配现存对象，再检查 Plan 是否除了导入还提出修改。一个对象不能随意绑定到多个地址；导错环境可能使随后计划修改生产资源。
+
+在网络子模块中把 `aws_vpc.main` 重命名为 `aws_vpc.this` 时，需同步修改资源与输出引用，并在该模块加入：
+
+```hcl
+moved {
+  from = aws_vpc.main
+  to   = aws_vpc.this
+}
+```
+
+它声明地址迁移，使已有绑定跟随重命名，避免被当成删除加创建；它不把 VPC 从一个区域迁到另一个区域。示例是另一次版本升级，不能与尚未重命名的模块原样混合。`terraform state mv` 是操作式迁移，适合受控维护，需暂停并发、备份、记录精确地址并让配置同时对齐。跨 State 拆分更复杂，应按工具和后端能力设计迁移及回退，确保不存在重复或无人管理的窗口。
+
+手工编辑 JSON 容易破坏绑定与元数据，应使用工具支持的迁移机制。`state rm` 只移除绑定，通常不删除远端对象；但配置仍在时，下次可能提出新建，不能当作无副作用的清理命令。
+
+## 四、Provider：插件版本、配置实例与认证边界
+
+### 1. 三种版本必须分别管理
+
+Terraform Core 解析语言和调度依赖；Provider 插件定义资源 Schema、调用云 API 和处理状态；Module 是组织配置的可复用代码。三者有独立版本。Provider 升级可能改变默认值、字段限制、状态格式或替换条件，因此“只升级插件没改 HCL”也可能产生重大 Plan。
+
+`required_providers` 声明来源地址和允许范围，例如 `~> 5.0` 允许 5.x 但不允许 6.0；`~> 5.20.0` 则只允许 5.20.x。锁文件记住实际选择及校验和，应提交 Git。`init -upgrade` 是重新选择允许范围内版本的显式升级动作，应单独 PR 审核锁文件和计划，不能每次生产部署自动运行。
+
+跨 Linux、macOS 或 CPU 架构的团队可预先为目标平台补充 Provider 校验信息，避免开发机和 CI 因安装平台不同反复产生锁文件差异。校验和证明所装包符合锁定内容，不证明 Provider 没有漏洞；仍需信任来源、升级和受限执行环境。旧 State 已被新版插件迁移后，简单降级插件不保证可读，升级前必须验证回退兼容性。
+
+### 2. Alias 选择目标，不创建隔离
+
+别名（Alias）表示同一 Provider 的另一配置实例：
+
+```hcl
+provider "aws" {
+  alias  = "secondary"
+  region = "eu-central-1"
+}
+
+module "secondary_network" {
+  source      = "../../modules/network"
+  providers   = { aws = aws.secondary }
+  cidr_block  = "10.50.0.0/16"
+  environment = "staging"
+  tags        = { owner = "platform" }
+}
+```
+
+根模块显式把次区域配置传给子模块默认的 `aws`。若子模块本身引用 `aws.replica`，则子模块还要在 `configuration_aliases` 声明该别名需求，并由调用者传入对应配置；Provider 来源和版本需求仍由子模块声明。
+
+只改 region 不会切换账户。多账户要配置并核验相应 Role、身份和权限，不能用 Alias 名称“prod”证明实际目标是生产。Provider 绑定是静态关系，不宜假设能用任意运行时字符串从一组别名中动态选择。删除模块前也要保留删除其资源所需的 Provider 配置，避免状态中还有资源却无法找到执行配置。
+
+### 3. 短期凭证也需要信任约束
+
+OIDC（OpenID Connect）让 CI 用运行身份换取短期云凭证，减少长期 Access Key 泄露窗口。云端信任策略必须约束仓库、受保护环境或分支及受众，不能只验证“来自某个 CI 厂商”。不可信 PR 不能获得生产 Role，也不能修改受信任 Runner 上即将执行的脚本。
+
+Plan 通常需要读取云 API，也可能读取敏感 Data Source，因此不能把 Plan Job 当作无权限沙箱。Apply 身份按环境和能力授权，状态读写权限另行收敛；凭证过期会导致中途失败，应设定合理执行时长并按前述部分成功流程恢复，而不是改成长效管理员密钥。
+
+## 五、环境隔离：把复用与安全边界分别设计
+
+### 1. 独立账户、State、Credential 缺一项会怎样
+
+生产和非生产优先使用独立 Account/Subscription、独立状态路径及访问策略、独立执行身份。目录和变量仅表达意图，真正的隔离由云 IAM、后端权限和 Runner 信任边界执行。
+
+| 边界 | 防止的问题 | 单独使用的不足 |
+| --- | --- | --- |
+| 独立账户或订阅 | 非生产误操作直接影响生产资源、配额争用 | 跨账户管理员仍能越界 |
+| 独立 State | 变更范围和状态锁相互独立 | 相同凭证仍可能修改另一环境 |
+| 独立凭证与 Runner 权限 | 限制执行者可操作的环境 | 错配的状态路径仍可能泄密或破坏绑定 |
+| 环境配置及审批 | 解释规模、网络与恢复差异 | 代码检查不能替代 IAM 强制边界 |
+
+推荐用 `live/staging/network`、`live/prod/network` 等根模块复用同一模块版本，显式配置不同 Backend。生产晋级相同模块代码和经过批准的环境差异；不是把 staging 的 State 复制到 prod，因为其中的远端 ID 属于原环境。
+
+### 2. CLI Workspace 何时适合，何时不适合
+
+CLI 工作区（Workspace）让同一配置在同一 Backend 下有多份状态，例如相同权限边界内的短期测试实例。切换工作区不会自动切换账户、凭证或审批策略。它还可能让当前选择隐藏在执行目录中，操作员误选后对错误环境 Apply。
+
+因此它适合相似、低风险、同一信任边界的实例，不应替代生产与开发之间的强隔离。若采用，流水线必须显式核验 Workspace、Backend 和云身份，禁止依赖机器上次选择。HCP Terraform 的 Workspace 是带运行配置等能力的平台概念，不能与 CLI 工作区直接等同。
+
+### 3. 按生命周期拆状态，给跨状态接口定契约
+
+虚构场景：平台团队每月改网络，订单团队每天改服务。若放进同一巨大 State，应用变更要等待网络锁，并拥有过大的网络权限。可拆为网络、数据层、应用根模块，各有负责人和权限。但若每个安全组规则各一份 State，运行顺序和接口治理成本会超过收益。
+
+跨状态输出应只发布必要的稳定 ID，并声明版本、环境和归属。直接读取 `terraform_remote_state` 虽只在表达式层暴露根输出，持有后端读取权限的人通常能取得完整状态快照；敏感隔离要求高时，应把经过筛选的非敏感接口发布到专用配置服务，再授权消费者读取。
+
+不同 State 没有全局锁和原子 Apply。上游替换网络、下游仍用旧 ID 时，可能失败或中断。安全演进应先增加兼容接口和新资源，再迁移消费者，确认无人依赖后删除旧资源。成本上会短期保留双份资源，这是换取可靠迁移的代价，必须进入预算与退出计划。
+
+## 六、Pipeline：把审查对象绑定到真正执行对象
+
+### 1. 从校验到发布的完整链路
+
+推荐流程是 Format/Validate/Lint/Security → Plan → Review/Policy → Apply → 业务验证 → Drift Detect。各步骤解决不同问题：格式统一便于审查；Validate 检查配置结构与引用，不能证明云权限或配额有效；Lint 找工程约定；安全扫描检查危险声明；Plan 展示具体变更；Policy 根据机器可读结果阻断不允许的动作。
+
+教学命令如下，在正确根模块、受控身份和既有 Backend 下执行：
+
+```bash
+terraform fmt -check -recursive
+terraform init -input=false -lockfile=readonly
+terraform validate
+terraform plan -input=false -lock-timeout=5m -out=tfplan
+terraform show -no-color tfplan
+# 外部审查、策略检查、批准和完整性核验在此发生
+terraform apply -input=false tfplan
+```
+
+首次建立依赖时先在受控升级流程生成锁文件，不能指望 readonly 模式创建缺失锁文件。Plan 阶段可能访问云，Apply 会真正改资源；这里仅解释命令，不是可直接对任意账户运行的完整脚本。
+
+### 2. 审批必须批准一个不可变候选
+
+候选至少绑定 Git Commit、模块引用、Core/Provider 锁定版本、变量集合、目标账户/区域/State/Workspace、Plan 摘要及计划时间。保留加密受限的二进制 Plan 和其摘要，审查机器可读 Plan 时也保护敏感内容。
+
+批准后应执行同一份保存计划，不能批准控制台打印的 Plan 后再运行无参数 Apply，让它重新计划不同动作。State 改变可能使保存计划过期而被拒绝；但即使 State 没变，云也可能被控制台修改，因此需短有效期、执行前身份和关键事实核验。需要重新计划时旧批准失效，必须审查新的差异。
+
+受保护 Runner 防止候选被替换；审批系统记录申请、批准、执行身份和结果。Policy 应检查关键未知值、删除替换、公开访问、权限通配、加密和预算，且扫描失败或报告缺失应视为未知而非通过。生产例外必须限时、说明理由并审计，不能让一个跳过参数永久绕过治理。
+
+### 3. 漂移检测与故障定位
+
+定时计划可发现受管理属性与配置不同；使用 `-detailed-exitcode` 时，0 表示无差异、2 表示有差异、1 表示错误。监控必须区分“检测失败”和“没有漂移”，否则 API 权限过期反而显示一切正常。
+
+发现漂移先判断是紧急修复、攻击、合法外部控制器还是配置过时。未经分析自动 Apply 可能把紧急封禁恢复为开放；应先确定事实来源，选择把合法变更纳入代码或经审查纠偏。`-refresh-only` 可用于审查和记录已发生的远端变化，但不会把错误配置自动修正，也不是业务恢复操作。`-target` 只适合特殊恢复等有限用途，长期用于日常部署可能遗漏依赖外的变更。
+
+排障按边界定位：初始化失败查 Backend 身份、网络、路径与锁权限；计划异常替换查地址变化、Provider 升级和不可原地修改字段；Apply 失败查云审计、配额、API 超时和已成功节点；长期排队查 State 拆分及串行任务，不先关闭锁。指标记录锁等待、计划与执行时长、失败阶段、漂移年龄、未授权变更和恢复耗时；不能单纯把并发调大，因为云限流和共享依赖可能让成功率更低。
+
+## 七、面试完整回答与深入追问
+
+### 1. “你会怎样设计企业 Terraform 管理？”
+
+可回答：“我先按环境信任边界和资源生命周期划分根模块。生产与非生产有独立账户、状态和短期执行身份，共用经过版本化测试的能力模块。远程后端配置加密、版本备份、锁和审计。PR 固定模块与 Provider 依赖，生成包含目标身份的保存计划，检查删除、替换、权限、网络和成本后审批，在受保护 Runner 执行同一计划。失败按已成功和结果未知的动作恢复，完成后验证业务并检测漂移。这样能控制影响范围，但状态拆分会增加跨状态接口和运行顺序成本，所以我不会按每个资源机械拆分。”
+
+追问“为什么不是一个 Workspace 搞定？”答：“CLI Workspace 分离状态而不会自动分离凭证和云权限；同一管理员身份仍可跨环境操作。生产隔离需要 IAM 和执行边界，工作区只能作为选定场景的实例组织方式。”
+
+追问“为什么不用云原生模板？”答：“单云且团队依赖云原生治理时，原生工具能减少插件与状态运营负担。Terraform 适合跨服务统一接口及已有模块生态，但多云语法统一不等于资源语义一致，数据库、IAM 和网络仍需各云知识。选择取决于团队运营能力和目标范围，而非只看支持云的数量。”
+
+### 2. “锁住 State 后是否就安全了？”
+
+可回答：“锁只约束同一状态协议的写者，不锁云控制台，也不提供跨资源事务。我们还要保证对象只有一个状态所有者、流水线按状态串行、Provider 权限最小化，执行失败后重新核对真实状态。网络创建成功但数据库失败时，网络不会自动回滚。”
+
+追问“Runner 超时能否直接解锁？”答：“不能以 Runner 没响应推断云动作停止。先确认任务进程和云操作，收集状态与锁证据，阻止旧执行者继续写，明确接管后才受控解锁。否则两个任务可能同时写状态。”
+
+### 3. “模块重构为什么会删资源？”
+
+可回答：“Terraform 按资源地址追踪绑定。把 main 重命名为 this，如果没有迁移声明，旧地址消失、新地址出现，计划可能是删除加创建。对支持的地址重构，我用 moved 声明并保持历史迁移链，审查计划确认绑定迁移而没有业务对象重建。”
+
+追问“跨区域也可以 moved 吗？”答：“地址迁移不等于对象具备跨区域迁移能力。是否可更新或必须替换由资源和 Provider 决定，有状态数据还需要专门复制、切换和恢复方案。”
+
+### 4. “Apply 一半失败，你如何处理？”
+
+可回答：“我先暂停同一状态的后续任务，保存日志和状态，确认失败属于明确拒绝还是请求结果未知。对已成功动作检查是否记录，对未知动作查云审计和对象 ID，必要时导入，随后重新计划。不会直接恢复旧状态或重跑旧批准来追求绿色流水线。业务受影响时按事先准备的流量和数据恢复方案处置，再修复基础设施期望状态。”
+
+追问“恢复旧 Git 提交是否足够？”答：“不够。旧配置只产生新的差异，可能需要销毁刚创建的资源，也不能还原数据库内容。必须评估兼容性、真实对象与数据恢复点，决定前滚还是受控反向变更。”
+
+## 八、扫雷自测：答案与推理
+
+1. **声明了 sensitive，State 就可以上传公开仓库吗？** 不可以。它主要隐藏显示，传统持久化属性仍可能留在 State 或 Plan。公开会泄露资源和秘密；仓库只保存配置与依赖锁，状态、计划及备份按敏感资产授权和加密。
+
+2. **两个根模块各有锁，管理同一个安全组是否安全？** 不安全。锁作用域是各自 State，彼此不会互斥，两个计划可交替覆盖属性。应明确单一资源所有者，消费者通过稳定接口使用，必要时重新设计资源拆分。
+
+3. **提交锁文件后，注册表模块的宽版本范围能保证同版本吗？** 不能。当前依赖锁文件只锁 Provider。远端模块需固定明确版本，Git 模块固定不可变提交，并绑定审查的源码身份。
+
+4. **备份 State 恢复到昨天后，今天删除的数据库会回来吗？** 不会。State 是绑定信息，不是数据库内容。旧状态可能还声称旧对象存在，刷新后会发现差异。数据库恢复依赖独立备份与恢复流程，再对齐对象及绑定。
+
+5. **看到 Replace，但总资源数没变，可以直接批准吗？** 不能。数量相同仍可能删除原对象和数据，造成停机、地址变化和下游失效。要查替换原因、先后顺序、容量、数据迁移及业务切换，无法证明安全就阻止。
+
+6. **CLI Workspace 名称是 prod，能证明操作的是生产账户吗？** 不能。名称不切换身份，区域和 Backend 也可能错。执行前必须核验实际身份、允许目标账户和状态路径，靠 IAM 阻止越界。
+
+7. **云创建请求超时，可以删除 State 重来吗？** 不可以。对象可能已创建但绑定未保存，删除状态会扩大未知范围。先查远端对象和审计、保护恢复证据，补绑定并重新计划；重复创建可能造成冲突和费用。
+
+8. **Plan 检测命令退出码为 1，是否表示没有变更？** 使用 detailed-exitcode 时表示错误；只有 0 表示无差异，2 表示有差异。错误必须告警，不能让权限故障掩盖漂移。
+
+9. **把网络封装进子模块，能降低该次 Apply 的权限吗？** 不会自动降低。同一根模块仍通常共享状态与运行身份。降低权限需要拆分执行边界并配置 IAM，代价是跨状态依赖协调。
+
+10. **控制台紧急关闭公网后，自动纠漂把它打开，谁错了？** 漂移自动纠正缺少业务和安全上下文。应先识别紧急变更并将合法意图纳入配置，审批后纠偏；期望配置可能已过时，代码不是永远正确的事实。
+
+## 九、面试前速记
+
+- Configuration 是期望；State 是地址绑定；API 是可观测事实。三者不一致时先辨明原因。
+- Module 是接口边界；Root/State 是执行边界；Account/IAM 是安全边界。
+- State Lock 防协作并发；依赖锁固定 Provider；二者都不是云事务。
+- import 绑定已有对象；moved 迁移地址；state rm 忘记绑定；都不是数据恢复。
+- Provider、Core、Module 分别版本化；升级审查真实 Plan，不能只看 HCL Diff。
+- 生产隔离账户、状态和身份；Alias 与 Workspace 不会自动创造安全隔离。
+- 批准保存计划及其目标身份；重新计划就重新审批。失败先查部分成功和未知结果。
+- 小范围变更、安全后端、单一所有者、可演练恢复共同降低风险；拆得越细并不总越安全。
+
+## 十、一手来源与适用范围
+
+以下资料于 2026-12-18 核验；链接供追溯，正文已解释本章所需机制。在线文档随版本演进，采用时同时核验实际 CLI 和 Provider 版本。
+
+- [Terraform State](https://developer.hashicorp.com/terraform/language/state)：State 绑定与协作模型，适用于本章 Terraform CLI 1.x 范围。
+- [Dependency Lock File](https://developer.hashicorp.com/terraform/language/files/dependency-lock)：Provider 锁定、校验信息和模块不被锁定的边界。
+- [S3 Backend](https://developer.hashicorp.com/terraform/language/backend/s3)：现代 S3 use_lockfile、权限、备份及凭证风险；本文示例要求 CLI 1.10+，旧客户端须制定迁移方案。
+- [Providers Within Modules](https://developer.hashicorp.com/terraform/language/modules/develop/providers)：需求声明、配置继承、别名传入及静态绑定。
+- [CLI Workspaces](https://developer.hashicorp.com/terraform/cli/workspaces)：工作区分状态及适用边界，不与 HCP Workspace 混同。
+- [Refactor Modules](https://developer.hashicorp.com/terraform/language/modules/develop/refactoring)：Terraform 1.1+ moved 地址迁移及历史兼容。
+- [Terraform Plan](https://developer.hashicorp.com/terraform/cli/commands/plan)：保存计划、未知值、特殊计划模式及退出码。
+- [Import](https://developer.hashicorp.com/terraform/language/import)：配置式导入及现有对象接管，本文使用 1.5+ import block。
+- [Lifecycle](https://developer.hashicorp.com/terraform/language/meta-arguments/lifecycle)：创建销毁顺序、保护及忽略属性的适用边界。
