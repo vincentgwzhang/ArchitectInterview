@@ -2035,10 +2035,21 @@
       "completed_at": "2026-12-19 12:30:54 UTC",
       "original_blob_sha": "f4999df12e6493e2d600f08a80af23bde7871511",
       "content_blob_sha": "71faf1f7985007b170db9ba313559145045e0de2",
-      "commit_sha": null,
+      "commit_sha": "d4ee01dad3ce5967bcde8c0f99ddaecf2d3ef4b7",
       "sha_note": "Resolve own commit via progress-file history; self commit SHA cannot be embedded.",
       "coverage": "原位覆盖SecurityComplianceCost公开存储加密RegionTagBackup、IaC静态PlanAdmissionRuntimeGitOps五层、UnitStaticPlanSynthIntegrationRuntime金字塔、PolicyOwnerReasonSeverityRemediation版本审计转强制误报、业务例外风险Owner补偿期限、PlanApprovalScanIdentityRuntimeChangeLog证据防篡改保留、持续漂移整改；补PDP与PEP、输入契约三态及Rego反例、Terraform测试真实副作用、存量与准入区别、规则渐进发布、门禁失败性能与自动修复幂等、完整追问及十题推理自测。",
       "checks": "执行AGENTS全部正文逐节自足性及原主题覆盖静态验收；一手核验OPA Rego v1、Kubernetes v1.38 VAP稳定版本边界、Terraform1.6测试与1.7Mock；核对JSON与Rego适配器前提、未知删除替换和例外语义、Markdown围栏标题链接及重复内容；示例未运行，未创建资源或进行故障恢复实验。"
+    },
+    {
+      "path": "06-CICD与DevOps/05-DevSecOps与供应链安全/01-SAST、DAST、SCA、IaC-Scan与Secret-Scan.md",
+      "status": "completed",
+      "completed_at": "2026-12-19 18:38:31 UTC",
+      "original_blob_sha": "8954d99025b3360982872fb51d72590ebfb3e2b3",
+      "content_blob_sha": "d30f199b71f9040961362f42fd079defadeba29f",
+      "commit_sha": null,
+      "sha_note": "Resolve own commit via progress-file history; self commit SHA cannot be embedded.",
+      "coverage": "原位覆盖SASTSourceBytecode/DAST运行/SCA依赖LicenseCVE/IaC配置/SecretPattern互补、PR增量主干预生产全量DAST生产新CVE漂移、SeverityReachabilityExploitabilityExposureCriticalityFix分诊、新高危及Secret公开资源门禁与旧债务OwnerSLA、DAST隔离范围安全生产授权、未合并Secret撤销轮换历史日志缓存；补污点框架盲区、实际Artifact与SBOM、动态覆盖与副作用约束、CVSSv4边界、报告三态与基线缓存、风险例外及修复到发布验证、完整追问及十题推理自测。",
+      "checks": "执行AGENTS全部正文逐节自足性及原主题覆盖静态验收；一手核验OWASP SAST/DependencyCheck/GitHub SecretScanning/FIRST CVSSv4并注明产品与版本范围；核对检测覆盖分诊、报告身份未知状态、门禁及撤销闭环、Markdown标题链接及重复内容；未执行扫描网络测试或真实凭证验证，不宣称实际漏洞发现。"
     }
   ],
   "content_standard": "self-contained-interview-preparation-v2",
