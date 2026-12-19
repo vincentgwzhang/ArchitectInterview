@@ -2024,10 +2024,21 @@
       "completed_at": "2026-12-19 06:34:04 UTC",
       "original_blob_sha": "97e04172b1db56852895de2945e0d7a21c027ac0",
       "content_blob_sha": "6b8bad8902b9bfcab61af3401c193a0dc690ce74",
-      "commit_sha": null,
+      "commit_sha": "433699cc17549669129581ff17b612961a956342",
       "sha_note": "Resolve own commit via progress-file history; self commit SHA cannot be embedded.",
       "coverage": "原位覆盖创建分发使用轮换撤销审计及SourceImageLogChatTicket禁入、WorkloadOIDCRoleManagedIdentity短期权限绑定、SecretManager加密版本PolicyRotationAudit运行身份缓存、双版本轮换数据库动态凭证Proxy、CI联邦身份Fork隔离MaskRunner、ActionResourceCondition与AccessReviewBoundaryBreakglass、泄露撤销审计证据来源修复；补身份认证授权区别、冷启动缓存硬失效及单次刷新、目标两端状态机幂等并发未知结果、连接池会话低频消费者、IAM局部策略、完整追问及十题推理自测。",
       "checks": "执行AGENTS全部正文逐节自足性与原主题覆盖静态验收；一手核验AWS Rotation/IAMBoundary/GitHubOIDC/Kubernetes v1.38 Secrets并注明在线版本范围；核对轮换撤销会话与策略语义、JSON伪代码和Markdown围栏标题链接及重复内容；示例未运行，未访问真实秘密或执行云操作、轮换及恢复实验。"
+    },
+    {
+      "path": "06-CICD与DevOps/04-Infrastructure-as-Code与GitOps/05-Policy-as-Code、合规检查与基础设施测试.md",
+      "status": "completed",
+      "completed_at": "2026-12-19 12:30:54 UTC",
+      "original_blob_sha": "f4999df12e6493e2d600f08a80af23bde7871511",
+      "content_blob_sha": "71faf1f7985007b170db9ba313559145045e0de2",
+      "commit_sha": null,
+      "sha_note": "Resolve own commit via progress-file history; self commit SHA cannot be embedded.",
+      "coverage": "原位覆盖SecurityComplianceCost公开存储加密RegionTagBackup、IaC静态PlanAdmissionRuntimeGitOps五层、UnitStaticPlanSynthIntegrationRuntime金字塔、PolicyOwnerReasonSeverityRemediation版本审计转强制误报、业务例外风险Owner补偿期限、PlanApprovalScanIdentityRuntimeChangeLog证据防篡改保留、持续漂移整改；补PDP与PEP、输入契约三态及Rego反例、Terraform测试真实副作用、存量与准入区别、规则渐进发布、门禁失败性能与自动修复幂等、完整追问及十题推理自测。",
+      "checks": "执行AGENTS全部正文逐节自足性及原主题覆盖静态验收；一手核验OPA Rego v1、Kubernetes v1.38 VAP稳定版本边界、Terraform1.6测试与1.7Mock；核对JSON与Rego适配器前提、未知删除替换和例外语义、Markdown围栏标题链接及重复内容；示例未运行，未创建资源或进行故障恢复实验。"
     }
   ],
   "content_standard": "self-contained-interview-preparation-v2",
