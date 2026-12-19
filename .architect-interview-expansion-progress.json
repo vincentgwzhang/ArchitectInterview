@@ -2002,10 +2002,21 @@
       "completed_at": "2026-12-18 18:31:52 UTC",
       "original_blob_sha": "c2749aac9ebb2499c1fbc7c1431a8b29fb53dbbf",
       "content_blob_sha": "d401223ffb6983d10cdac4e0d4a95546ae862c54",
-      "commit_sha": null,
+      "commit_sha": "ec329206114bcfde2fb2a70a7a1a5f63efbba9b5",
       "sha_note": "Resolve own commit via progress-file history; self commit SHA cannot be embedded.",
       "coverage": "原位覆盖CloudFormation托管Stack、AWS范围模板反馈、新能力支持边界、CDK语言ConstructSynth测试过抽象与CFN语义、Terraform多Provider生态HCLStateUpgrade、八项选型维度、Foundation/App组合单Owner、VPC计算IAM跨账户恢复PoC；补逻辑身份替换删除策略、回滚非事务、漂移未知与覆盖、CDK确定性AssetBootstrap、TCO锁定层次、存量迁移接管、完整面试追问及十题推理自测。",
       "checks": "执行AGENTS全部正文逐节自足性及原主题覆盖静态验收；一手核验AWS CDKv2/ChangeSet/Drift/DeletionPolicy/UpdateReplacePolicy/Bootstrap与TerraformState，注明版本及在线服务范围；核对示例语义、工具边界、所有权迁移和失败恢复、Markdown围栏标题链接及重复内容；TypeScript教学片段未运行，未部署云资源或执行PoC。"
+    },
+    {
+      "path": "06-CICD与DevOps/04-Infrastructure-as-Code与GitOps/03-GitOps、Argo-CD、期望状态与漂移检测.md",
+      "status": "completed",
+      "completed_at": "2026-12-19 00:35:22 UTC",
+      "original_blob_sha": "39656d8912069635a25fdf3531988d1b54670c9f",
+      "content_blob_sha": "db0f959a298b7df0140815cce4e7d4e7ebb7c7d7",
+      "commit_sha": null,
+      "sha_note": "Resolve own commit via progress-file history; self commit SHA cannot be embedded.",
+      "coverage": "原位覆盖GitOps声明Git/Pull/Reconcile/PR、ArgoCD SyncHealthDiff自动同步WaveHook多集群Rollback与CI边界、Source与Environment仓库分离ImagePRDigest、ExternalSecrets/SOPS/SealedSecrets密钥轮换权限、Drift自愈与紧急回写、同Digest环境晋级及Rollouts、Git控制面攻击面错误扩散版本CRD高频状态边界；补四态观测、独立PruneAllowEmpty级联删除、Application示例、字段所有权和忽略同步语义、Hook非事务与幂等、控制面恢复及三场景排障、完整追问及十题推理自测。",
+      "checks": "执行AGENTS全部正文逐节自足性及原主题覆盖静态验收；一手核验OpenGitOps v1.0.0及ArgoCD stable AutoSync/Waves/Diff/Secret，明确移动文档与实际版本CRD边界；核对YAML假设、自动同步回退和ApplicationSet应急语义、Markdown围栏标题链接及重复内容；清单未运行，未部署集群或宣称实际恢复实验。"
     }
   ],
   "content_standard": "self-contained-interview-preparation-v2",
