@@ -2057,10 +2057,21 @@
       "completed_at": "2026-12-20 00:36:39 UTC",
       "original_blob_sha": "19ea856a73601e4e41aa4da9d008f10c92cac222",
       "content_blob_sha": "38bf450154eac356914b208741291b197d04f945",
-      "commit_sha": null,
+      "commit_sha": "b6d7b73ac3a131225ce7931415c9a9bc6fb20b9e",
       "sha_note": "Resolve own commit via progress-file history; self commit SHA cannot be embedded.",
       "coverage": "原位覆盖SBOM组件版本许可证关系SPDXCycloneDX及安全边界、ContainerPackageBinary签名DigestIssuerRepoWorkflowKeylessOIDC、ProvenanceSourceCommitBuilderWorkflowDependencyParameterDigest及SLSA、LockRegistryProxyNamespaceConfusion依赖审核InstallScriptHashSignature自动更新漏洞监测、生产RegistryDigestSignatureProvenance漏洞License准入、每Build证据存储及新CVE重评部署Digest；补SBOM生成范围、精确身份和信任根、Subject绑定、SLSAv1.2与退役v1.1、平台可信生成、晋级非原子与证据Retention、缓存撤销离线边界、完整追问及十题推理自测。",
       "checks": "执行AGENTS全部正文逐节自足性与原主题覆盖静态验收；一手核验SPDX/CycloneDX/SigstoreCosign/SLSA当前及历史规范并注明版本；核对Digest对象、声明与身份边界、准入未知及生命周期语义、Markdown围栏标题链接和重复；教学索引非标准证明并明确未运行，未签名构建部署或进行密码学研究。"
+    },
+    {
+      "path": "06-CICD与DevOps/05-DevSecOps与供应链安全/03-漏洞等级、风险接受与修复SLA.md",
+      "status": "completed",
+      "completed_at": "2026-12-20 06:40:34 UTC",
+      "original_blob_sha": "6e8d62bc3fa7403a22a419365553be791a2f05e0",
+      "content_blob_sha": "2eedc0401b8d32d5ed856fbffdac2709960674c5",
+      "commit_sha": null,
+      "sha_note": "Resolve own commit via progress-file history; self commit SHA cannot be embedded.",
+      "coverage": "原位覆盖非仅CVSS的可达可利用/互联网暴露/Exploit/业务关键性/缓解/补丁/前置条件风险评估，组织自定CriticalHighMedium修复SLA及已利用暴露加急，UpgradePatchRemove配置网络权限WAF及复扫测试，RiskAcceptance业务技术上下文Owner到期控制复核，VEX产品适用性证据及版本重评，OpenSeverityMeanAgeBreachRecurrenceExceptionExpiryCriticalAssetCoverage与发现数量误区；补CVSSv4等级向量与EPSS/KEV边界、分诊控制验证时钟和重分级无补丁重复事件、生产摘要覆盖回滚与事件恢复、可填写例外模板、VEX四态及来源冲突、幂等乐观并发事务通知门禁、指标分母长尾、虚构场景、五组完整面试追问及十题推理自测。",
+      "checks": "执行AGENTS全正文逐节自足性与原主题覆盖静态验收；一手核验FIRST CVSSv4/EPSS、CISA VEX最低要求及官方KEV数据镜像、OpenVEXv0.2并注明适用范围；核对状态/时间/例外/VEX语义、示例一致性、Markdown围栏标题链接和重复；治理SLA与场景明确虚构，平台伪代码明确未实际运行，无生产扫描或攻击执行。"
     }
   ],
   "content_standard": "self-contained-interview-preparation-v2",
