@@ -2079,10 +2079,21 @@
       "completed_at": "2026-12-20 12:34:06 UTC",
       "original_blob_sha": "6564c2001d600fabfb1f959444732395a395b70d",
       "content_blob_sha": "1b639006aec3e2d7fdec6ee7ad9cf9b713129cac",
-      "commit_sha": null,
+      "commit_sha": "d8334453f7feb93b85454521d32c88d5efd1c39c",
       "sha_note": "Resolve own commit via progress-file history; self commit SHA cannot be embedded.",
       "coverage": "原位覆盖长期CloudKey恶意PR依赖ActionRunner残留日志威胁、OIDCSTS短期Role与RepositoryBranchTagWorkflowEnvironmentAudience信任、PR无生产权限BuildDeploy分离环境RoleAccount审批同制品晋级、EphemeralIsolatedRunner工作区网络固定ActionPlugin、SecretManagerMaskForkDebugArtifact泄露轮换、触发CommitWorkflowArtifactRole目标审批审计；补实际subject新旧格式与AWS条件边界、策略职责和权限自扩张、缓存共享执行边界、短期会话撤销、身份排障并发未知结果、迁移验收矩阵、四组完整追问及八题推理自测。",
       "checks": "执行AGENTS全正文逐节自足性及原主题覆盖静态验收；一手核验GitHub当前OIDCinAWS及SecureUse并注明2026-12-20在线范围与主体格式差异；检查术语、身份认证授权、隔离晋级和会话语义、Markdown标题链接及重复；明确无实际云Role工作流权限测试，不创建Actions。"
+    },
+    {
+      "path": "06-CICD与DevOps/05-DevSecOps与供应链安全/05-审计、合规证据与发布责任分离.md",
+      "status": "completed",
+      "completed_at": "2026-12-20 18:31:17 UTC",
+      "original_blob_sha": "8ccdf4f35614818c68baad6b1e1524aeffa7ed1d",
+      "content_blob_sha": "47aef95ae506ef58e522212050607a556f0edfcb",
+      "commit_sha": null,
+      "sha_note": "Resolve own commit via progress-file history; self commit SHA cannot be embedded.",
+      "coverage": "原位覆盖SourceReviewTestScanDigestApprovalDeploymentIdentityEnvironment时间结果审计与防篡改访问Retention、PR测试扫描SBOM策略签名Provenance部署Canary回滚Incident自动证据、开发批准生产执行及受控Pipeline风险匹配SoD与RubberStamp、Breakglass短期强认证理由告警补审回写GitIaC消漂移、ControlEvidenceOwner系统映射ChangeApprovalAccessReviewBackupTest与审计非安全；补对象版本配置绑定、事件schema身份时间、幂等乱序并发审批竞态未知结果对账、存储版本保留隐私恢复成本、产品reviewers真实语义、映射模板运行有效性指标、虚构事故、四组面试追问及十题推理自测。",
+      "checks": "执行AGENTS全正文逐节自足性及原主题覆盖检查；一手核验NISTSSDFv1.1/AWSS3ObjectLock/GitHubEnvironments并注明日期范围；核对JSON索引占位与候选绑定、证据状态和并发语义、职责旁路与紧急退出、Markdown围栏标题链接及重复；教学数据明确虚构，JSON及部署归档权限演练未运行。"
     }
   ],
   "content_standard": "self-contained-interview-preparation-v2",
