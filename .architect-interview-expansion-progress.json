@@ -2046,10 +2046,21 @@
       "completed_at": "2026-12-19 18:38:31 UTC",
       "original_blob_sha": "8954d99025b3360982872fb51d72590ebfb3e2b3",
       "content_blob_sha": "d30f199b71f9040961362f42fd079defadeba29f",
-      "commit_sha": null,
+      "commit_sha": "8ab2118cd7571fb8130e84b44f7d4649593ee487",
       "sha_note": "Resolve own commit via progress-file history; self commit SHA cannot be embedded.",
       "coverage": "原位覆盖SASTSourceBytecode/DAST运行/SCA依赖LicenseCVE/IaC配置/SecretPattern互补、PR增量主干预生产全量DAST生产新CVE漂移、SeverityReachabilityExploitabilityExposureCriticalityFix分诊、新高危及Secret公开资源门禁与旧债务OwnerSLA、DAST隔离范围安全生产授权、未合并Secret撤销轮换历史日志缓存；补污点框架盲区、实际Artifact与SBOM、动态覆盖与副作用约束、CVSSv4边界、报告三态与基线缓存、风险例外及修复到发布验证、完整追问及十题推理自测。",
       "checks": "执行AGENTS全部正文逐节自足性及原主题覆盖静态验收；一手核验OWASP SAST/DependencyCheck/GitHub SecretScanning/FIRST CVSSv4并注明产品与版本范围；核对检测覆盖分诊、报告身份未知状态、门禁及撤销闭环、Markdown标题链接及重复内容；未执行扫描网络测试或真实凭证验证，不宣称实际漏洞发现。"
+    },
+    {
+      "path": "06-CICD与DevOps/05-DevSecOps与供应链安全/02-SBOM、依赖签名、镜像签名与来源证明.md",
+      "status": "completed",
+      "completed_at": "2026-12-20 00:36:39 UTC",
+      "original_blob_sha": "19ea856a73601e4e41aa4da9d008f10c92cac222",
+      "content_blob_sha": "38bf450154eac356914b208741291b197d04f945",
+      "commit_sha": null,
+      "sha_note": "Resolve own commit via progress-file history; self commit SHA cannot be embedded.",
+      "coverage": "原位覆盖SBOM组件版本许可证关系SPDXCycloneDX及安全边界、ContainerPackageBinary签名DigestIssuerRepoWorkflowKeylessOIDC、ProvenanceSourceCommitBuilderWorkflowDependencyParameterDigest及SLSA、LockRegistryProxyNamespaceConfusion依赖审核InstallScriptHashSignature自动更新漏洞监测、生产RegistryDigestSignatureProvenance漏洞License准入、每Build证据存储及新CVE重评部署Digest；补SBOM生成范围、精确身份和信任根、Subject绑定、SLSAv1.2与退役v1.1、平台可信生成、晋级非原子与证据Retention、缓存撤销离线边界、完整追问及十题推理自测。",
+      "checks": "执行AGENTS全部正文逐节自足性与原主题覆盖静态验收；一手核验SPDX/CycloneDX/SigstoreCosign/SLSA当前及历史规范并注明版本；核对Digest对象、声明与身份边界、准入未知及生命周期语义、Markdown围栏标题链接和重复；教学索引非标准证明并明确未运行，未签名构建部署或进行密码学研究。"
     }
   ],
   "content_standard": "self-contained-interview-preparation-v2",
