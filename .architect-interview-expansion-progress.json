@@ -2123,10 +2123,21 @@
       "completed_at": "2026-12-21 12:38:30 UTC",
       "original_blob_sha": "7799fbb7b674f11814a2b120eee786813bf24640",
       "content_blob_sha": "e6aff410b8e7b637e8c321ddc71ee40eb9268301",
-      "commit_sha": null,
+      "commit_sha": "fe66aa24cf5fab41e3484522eeba66a7cc21d579",
       "sha_note": "Resolve own commit via progress-file history; self commit SHA cannot be embedded.",
       "coverage": "原位覆盖QueueCheckoutDependencyCompileTestImageScanDeploy/P50P95CriticalPathFailureCache测量、FailFast前置独立Stage并行依赖镜像RemoteCache/AffectedOnly/Sharding平衡/RunnerImage/CPU内存右配/Flaky慢测试八项顺序、PRUnitComponentContract与MergePreview定时E2EPerformance风险适配、AutoscaleEphemeralRunner分池限并发成本、相同本地命令具体失败报告Artifact同Branch旧任务取消、EscapedDefectChangeFailurePipelineCost护栏；补统计分母取消重试与分位数误区、35到27到21分钟关键路径、缓存输入信任净收益21.4秒、依赖图基线影子全量验证、分片17分钟68执行分钟多层并发、Flaky63.4%推导、容量公平队列下游预算、外部副作用取消与最新门禁、完整追问及十二题推理自测。",
       "checks": "执行AGENTS全正文逐节自足性与原主题覆盖验收；一手核验Gradle9.9.4缓存和性能/GitHubWorkflowSyntax并注明在线日期版本；核对关键路径加权缓存分片Flaky与排队教学算式、状态缓存选择分片取消失败语义、Markdown围栏标题链接和重复；全部容量收益明确虚构未实测，未运行构建压测或创建Actions。"
+    },
+    {
+      "path": "06-CICD与DevOps/06-CICD架构面试题/04-如何在速度、质量、安全与审批之间平衡.md",
+      "status": "completed",
+      "completed_at": "2026-12-21 18:33:47 UTC",
+      "original_blob_sha": "bfb0e490d4c02cd4153a225831640dd38dfd74d8",
+      "content_blob_sha": "69bf46754190ee40b4f21dfd7563b1447f53bc3e",
+      "commit_sha": null,
+      "sha_note": "Resolve own commit via progress-file history; self commit SHA cannot be embedded.",
+      "coverage": "原位覆盖Tier变更类型数据敏感BlastRadius可逆性风险分级与低风险自动高风险Evidence审批、编译测试ContractSASTSCAIaCPolicy签名Canary自动护栏、人工ContextualRisk业务时点例外DiffArtifactTestScanCanary影响Rollback与ReviewSLADecider、Trunk小PR频繁发布FeatureFlagProgressiveDelivery、ErrorBudget健康实验消耗限制高风险稳定性共同Policy非永久冻结、DORASLO漏洞年龄审批等待例外FlakeBusinessOutcome与局部指标误导；补事实分级矩阵重大项升级、门禁未知和证据绑定执行前竞态、审批旁路真实产品语义、预算一万次与10倍推导独立安全边界、例外模板虚构补丁冲突、幂等状态机和审查容量、规则影子分批推广、五组完整面试追问及十二题推理自测。",
+      "checks": "执行AGENTS全正文逐节自足性与原主题覆盖验收；一手核验GoogleSRE示例政策/DORA当前五项/GitHubEnvironments并注明日期范围；核对风险评分边界、预算与审批容量算式、候选时序Canary分阶段和未知语义、Markdown围栏标题链接及重复；教学政策场景明确虚构，伪代码未运行，未配置实际门禁或发布演练。"
     }
   ],
   "content_standard": "self-contained-interview-preparation-v2",
