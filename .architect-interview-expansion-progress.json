@@ -2101,10 +2101,21 @@
       "completed_at": "2026-12-21 00:34:52 UTC",
       "original_blob_sha": "ad64407d8274e8bc691f66d1410a05954825564b",
       "content_blob_sha": "24b075d15052cf04cc772b772a78f363a5fa576d",
-      "commit_sha": null,
+      "commit_sha": "3e98bf9e7da633fb697b37d22dec6b7f91c473f6",
       "sha_note": "Resolve own commit via progress-file history; self commit SHA cannot be embedded.",
       "coverage": "原位覆盖Selfservice标准安全独立发布可观测认知负担及团队CloudCluster合规频率多地域需求、PortalTemplateCatalogGitCITestScanSignRegistryConfigGitOpsCluster共享PolicySecretIdentityObservability、GoldenPath JavaReactOTelHealthDockerHelmSLODashboardRunbookOwnership及RiskExpiryEscape、CI版本组件临时RunnerRemoteCacheOIDCBuildOnceSBOMProvenanceSignature、CD环境摘要晋级CanaryBlueGreen自动分析回滚与独立兼容迁移、AccountNamespaceRoleQuotaNetwork隔离SecretManagerWorkloadIdentity、CatalogAPISchemaPolicyDORASLOAdoptionP95UnitCost及平台产品用户Roadmap支持；补容量算式与峰值积压制品预算、权威状态控制执行运行面、版本推广和建服务部分成功、发布幂等并发取消未知结果、GitOps恢复边界多域灾备排障采购迁移、完整面试追问及十题推理自测。",
       "checks": "执行AGENTS全正文逐节自足性与原主题覆盖验收；一手核验OpenGitOpsv1.0/ArgoCD自动同步/KubernetesDeployment/DORA当前五项并注明日期范围；核对30与90槽、60槽峰值积压和10.8TB教学算式、状态权限回退数据兼容、Markdown围栏标题链接及重复；所有场景容量明确虚构，未运行集群构建压测恢复实验。"
+    },
+    {
+      "path": "06-CICD与DevOps/06-CICD架构面试题/02-如何实现零停机部署与安全数据库变更.md",
+      "status": "completed",
+      "completed_at": "2026-12-21 06:38:09 UTC",
+      "original_blob_sha": "185eebe644d0b2f6e5e1e36416dd6f63d6c25100",
+      "content_blob_sha": "f736b8a13a488d44d086597c92c5d3197575af05",
+      "commit_sha": null,
+      "sha_note": "Resolve own commit via progress-file history; self commit SHA cannot be embedded.",
+      "coverage": "原位覆盖多Replica跨域ReadinessGracefulShutdownSurgeCapacity与LB在途排空、Rolling混合APIEventSessionConfigFlag兼容、ExpandContract加结构兼容代码Backfill切读写观察删除与OnlineDDLConcurrentIndex限速、CanarySLOErrorBusiness停止扩流CodeRollbackSchemaRollforward、TerminationGrace消费者停取完成Commit与SideEffect幂等、Synthetic版本指标DBLockLag与GameDay终止迁移失败；补零停机SLO不变量容量推导、异步摘除长连接退出预算、读写权威与旧写入者同步、短事务行锁版本条件检查点回填防覆盖、PG17DDL超时与并发索引无效残留、复制空间与迁移Owner、回退不可逆点备份RPO/RTO、完整面试追问及十二题推理自测。",
+      "checks": "执行AGENTS全正文逐节自足性与原主题覆盖验收；一手核验PostgreSQL17ALTERTABLE/CREATEINDEX及KubernetesPodLifecycle，明确版本和普通终止范围；核对容量与退出预算教学假设、SQL事务超时及未运行声明、回填并发与全部写入者前提、消息及回退语义、Markdown围栏标题链接和重复；未实际运行SQL集群迁移压测或故障演练。"
     }
   ],
   "content_standard": "self-contained-interview-preparation-v2",
