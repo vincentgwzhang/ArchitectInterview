@@ -2112,10 +2112,21 @@
       "completed_at": "2026-12-21 06:38:09 UTC",
       "original_blob_sha": "185eebe644d0b2f6e5e1e36416dd6f63d6c25100",
       "content_blob_sha": "f736b8a13a488d44d086597c92c5d3197575af05",
-      "commit_sha": null,
+      "commit_sha": "3ba1c6bbd3f18f687028a59016fe74baba54b1bf",
       "sha_note": "Resolve own commit via progress-file history; self commit SHA cannot be embedded.",
       "coverage": "原位覆盖多Replica跨域ReadinessGracefulShutdownSurgeCapacity与LB在途排空、Rolling混合APIEventSessionConfigFlag兼容、ExpandContract加结构兼容代码Backfill切读写观察删除与OnlineDDLConcurrentIndex限速、CanarySLOErrorBusiness停止扩流CodeRollbackSchemaRollforward、TerminationGrace消费者停取完成Commit与SideEffect幂等、Synthetic版本指标DBLockLag与GameDay终止迁移失败；补零停机SLO不变量容量推导、异步摘除长连接退出预算、读写权威与旧写入者同步、短事务行锁版本条件检查点回填防覆盖、PG17DDL超时与并发索引无效残留、复制空间与迁移Owner、回退不可逆点备份RPO/RTO、完整面试追问及十二题推理自测。",
       "checks": "执行AGENTS全正文逐节自足性与原主题覆盖验收；一手核验PostgreSQL17ALTERTABLE/CREATEINDEX及KubernetesPodLifecycle，明确版本和普通终止范围；核对容量与退出预算教学假设、SQL事务超时及未运行声明、回填并发与全部写入者前提、消息及回退语义、Markdown围栏标题链接和重复；未实际运行SQL集群迁移压测或故障演练。"
+    },
+    {
+      "path": "06-CICD与DevOps/06-CICD架构面试题/03-如何提高慢速Pipeline的反馈效率.md",
+      "status": "completed",
+      "completed_at": "2026-12-21 12:38:30 UTC",
+      "original_blob_sha": "7799fbb7b674f11814a2b120eee786813bf24640",
+      "content_blob_sha": "e6aff410b8e7b637e8c321ddc71ee40eb9268301",
+      "commit_sha": null,
+      "sha_note": "Resolve own commit via progress-file history; self commit SHA cannot be embedded.",
+      "coverage": "原位覆盖QueueCheckoutDependencyCompileTestImageScanDeploy/P50P95CriticalPathFailureCache测量、FailFast前置独立Stage并行依赖镜像RemoteCache/AffectedOnly/Sharding平衡/RunnerImage/CPU内存右配/Flaky慢测试八项顺序、PRUnitComponentContract与MergePreview定时E2EPerformance风险适配、AutoscaleEphemeralRunner分池限并发成本、相同本地命令具体失败报告Artifact同Branch旧任务取消、EscapedDefectChangeFailurePipelineCost护栏；补统计分母取消重试与分位数误区、35到27到21分钟关键路径、缓存输入信任净收益21.4秒、依赖图基线影子全量验证、分片17分钟68执行分钟多层并发、Flaky63.4%推导、容量公平队列下游预算、外部副作用取消与最新门禁、完整追问及十二题推理自测。",
+      "checks": "执行AGENTS全正文逐节自足性与原主题覆盖验收；一手核验Gradle9.9.4缓存和性能/GitHubWorkflowSyntax并注明在线日期版本；核对关键路径加权缓存分片Flaky与排队教学算式、状态缓存选择分片取消失败语义、Markdown围栏标题链接和重复；全部容量收益明确虚构未实测，未运行构建压测或创建Actions。"
     }
   ],
   "content_standard": "self-contained-interview-preparation-v2",
