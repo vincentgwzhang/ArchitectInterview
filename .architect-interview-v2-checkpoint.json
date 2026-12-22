@@ -3,11 +3,11 @@
   "path": "04-Java后端架构/01-Java核心与JVM/04-JVM内存模型、类加载与对象生命周期.md",
   "base_commit_sha": "92fa8d30765f5648c0babca590b4d8fafe46e45c",
   "base_blob_sha": "844cb750731212d3bb60def2ed894bcd9d760a2f",
-  "draft_blob_sha": "e33e4939abba761e38eb00b16914068a60e4180a",
+  "draft_blob_sha": "37394bf6b95503145ef844b26898f66701c06603",
   "run_token": "v2-2026-12-22T22:32:25.679Z-c1lw62w2zjk",
   "lease_epoch": 4,
-  "checkpoint_seq": 3,
-  "previous_checkpoint_commit_sha": "0d4bdef50a01d21ec17c7fef05c6f6570f0e9b8c",
+  "checkpoint_seq": 4,
+  "previous_checkpoint_commit_sha": "fb6d67c3332ba2b4f86964a0682fd7a75f0aec6a",
   "knowledge_units": [
     {
       "id": "U1",
@@ -60,20 +60,26 @@
     {
       "id": "U7",
       "title": "§9–10 容器预算、直接内存与OOM分类",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "具体ByteBuffer状态、共享视图、8MiB直接内存上限下5+5失败/5+2成功实测；Xms/Xmx、cgroup与不同OOM边界。"
+      ]
     },
     {
       "id": "U8",
       "title": "§11 诊断证据、Dominator、NMT/jcmd/JFR",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "支配图的保留量计算、NMT差分与RSS反例、命令适用和风险。官方NMT/jcmd文档核验；attach未执行。"
+      ]
     },
     {
       "id": "U9",
       "title": "§12–13 可运行实验、容器场景",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "五次源码启动器实验退出0，具体输出正文记录；上传并发49许可和改变缓冲后87的预算推导；未模拟OOMKill或GC时序。"
+      ]
     },
     {
       "id": "U10",
@@ -83,9 +89,8 @@
     }
   ],
   "pending_issues": [
-    "U7–U10待整改",
-    "补充实验记录并复核全文"
+    "U10面试题、来源、完整自测深度及最终验收待完成"
   ],
-  "next_action": "容器预算、DirectBuffer、OOM和诊断案例",
+  "next_action": "补充连续面试推演、自测、来源和审查全文",
   "final_review": "PENDING"
 }

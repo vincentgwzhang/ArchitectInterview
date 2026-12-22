@@ -476,6 +476,8 @@ final 的特殊构造保证在对象正确构造且未提前逸出时成立；�
 
 容器可能在Java堆未到Xmx时被内核杀死。自动按容器大小计算堆的参数也不保证剩余native足够；CPU配额还会影响GC与业务竞争，内存压力和延迟需一起验证。不给所有环境统一“堆必须占75%”的魔法比例。
 
+把预算变成参数决策：假定 -Xmx1024m、-Xms256m，尽管启动堆 committed 可能接近256 MiB，峰值需容许达1024 MiB；若改 -Xms1024m（是否实际驻留受预触页等影响），启动和回收后归还行为可能不同。若目标每进程最大平台线程400个、-Xss1m，则不能直接用400 MiB代替峰值RSS；应测栈实际触页，同时预算极端深调用和 JVM 内部线程。-XX:MaxRAMPercentage 是参与 JVM 堆自动计算的比例参数，不是整个进程内存上限；用 -Xmx 显式指定时不应期望该比例另行限制堆。-XX:+UseContainerSupport 在 HotSpot JDK21 支持的平台上可让 VM 识别容器约束；仍需通过启动日志/VM.flags 验证有效值。cgroup v2 观察 memory.current（当前计费）、memory.max（上限）、memory.events（oom/oom_kill 等事件累计计数），定位该容器实际 cgroup 路径和采样区间，而非盲目读取宿主机根目录。
+
 ### 9.2 直接内存、代码缓存与元空间限制
 
 ByteBuffer.allocateDirect在堆外分配主要内容，堆里仍有管理对象；不能只看堆dump中的wrapper浅大小判断真实占用。MaxDirectMemorySize约束相关直接缓冲分配，不是整个native进程内存硬上限，也不限制所有JNI库分配。
@@ -483,6 +485,62 @@ ByteBuffer.allocateDirect在堆外分配主要内容，堆里仍有管理对象�
 MaxMetaspaceSize可限制相关元空间增长，但调大只可能延后类增长故障。Code Cache受编译代码与运行特征影响，满了可能影响编译与性能，不必表现为普通Java heap space错误。限制哪一层，要对应实际增长来源而非同名“内存”都调Xmx。
 
 native分配器碎片、库缓存或映射页也会影响RSS。需要OS证据和目标库统计；NMT与BufferPool指标是局部视角，不应硬凑成一张永远相等的总账。
+
+**ByteBuffer 对象关系与 API 行为：**
+
+~~~text
+ByteBuffer.allocate(1024)
+  堆 wrapper → byte[1024]
+ByteBuffer.allocateDirect(1024)
+  堆 wrapper → native 数据区域（1024字节容量）
+  slice()/duplicate() → 新视图（各自 position/limit）
+                      → 共享底层数据及其生命周期相关引用
+~~~
+
+初始 direct buffer position=0, limit=8, capacity=8；put((byte)7) 后 position=1；flip() 后 position=0、limit=1；get() 返回7、position=1；再次 get() 抛 BufferUnderflowException。clear() 恢复 position=0、limit=8，不释放 native 内存，也不保证擦除旧字节。slice 从当前 position 到 limit 创建共享剩余内容的视图；若原缓冲在 offset=2 处是值9，position=2、limit=5，则 slice.capacity()=3，slice.get(0)=9；写入 slice.put(0,(byte)10)，原缓冲 get(2)=10。即使丢弃原变量，视图可能保持底层区域存活。direct 在某些 native I/O 路径可减少中间拷贝，但不是所有 I/O 的零拷贝保证；小而频繁的直接分配本身成本更高，宜通过合理有界池复用，正确归还而非无边界缓存。
+
+**DirectBudgetLab：在独立短生命周期 JVM 内验证直接缓冲上限，而非耗尽宿主机。** 参数固定 -Xmx64m -XX:MaxDirectMemorySize=8m，先保留5 MiB direct、再请求5 MiB direct；已保留容量与新请求之和10 MiB超过上限，无法靠回收仍强可达的第一块来腾出空间，应在第二次请求看到 OOME。下面 catch 仅用于实验，生产不能假定 OOME 后服务安全。用 4 MiB 替代第二块仍超过8 MiB；用 2 MiB 则总容量7 MiB，若其他 direct 容量不挤占即可成功。启动器/其他库也可能用 direct，所以正式实验不要把总量等于限制当作普遍可用。
+
+~~~java
+import java.nio.ByteBuffer;
+import java.lang.ref.Reference;
+import java.lang.management.*;
+
+public class DirectBudgetLab {
+    public static void main(String[] args) {
+        int mib = 1024 * 1024;
+        var pool = ManagementFactory.getPlatformMXBeans(BufferPoolMXBean.class)
+                .stream().filter(p -> p.getName().equals("direct")).findFirst().orElseThrow();
+        long before = pool.getTotalCapacity();
+        ByteBuffer first = ByteBuffer.allocateDirect(5 * mib);
+        first.put(0, (byte) 7);
+        ByteBuffer view = first.duplicate();
+        view.put(0, (byte) 9);
+        System.out.println("shared=" + first.get(0));
+        System.out.println("direct capacity delta=" + (pool.getTotalCapacity() - before));
+        int secondMiB = args.length == 0 ? 5 : Integer.parseInt(args[0]);
+        try {
+            ByteBuffer second = ByteBuffer.allocateDirect(secondMiB * mib);
+            System.out.println("second=" + second.capacity());
+            if (secondMiB == 5) throw new AssertionError("expected limit failure");
+        } catch (OutOfMemoryError expected) {
+            if (secondMiB != 5) throw expected;
+            System.out.println("second=OutOfMemoryError");
+        } finally {
+            Reference.reachabilityFence(view);
+            Reference.reachabilityFence(first);
+        }
+    }
+}
+~~~
+
+在隔离环境使用源码启动器：
+~~~bash
+java -Xmx64m -XX:MaxDirectMemorySize=8m DirectBudgetLab.java
+java -Xmx64m -XX:MaxDirectMemorySize=8m DirectBudgetLab.java 2
+~~~
+
+BufferPoolMXBean.getCount() 与 getTotalCapacity()/getMemoryUsed() 分别估计池的缓冲数、总容量（字节）、实际内存使用估计（可因对齐不同）；不能用 view.capacity 与池总量相加。映射缓冲、第三方 native allocator 或 JNI 分配另有统计边界。这里使用 reachabilityFence 避免编译器在最后一次普通访问后提前让第一块成为可回收对象，而不是要求立即释放它。JDK21 普通直接 ByteBuffer 无通用公开 close()，不要用私有 Cleaner/Unsafe 直接释放还被其他线程或视图使用的区域。
 
 ## 十、OOM故障分类：先找发生在哪个资源边界
 
@@ -498,6 +556,16 @@ native分配器碎片、库缓存或映射页也会影响RSS。需要OS证据和
 Java抛OutOfMemoryError意味着某分配或资源请求无法满足，并不保证应用仍可安全继续。不要在全局catch(Throwable)后返回伪成功，内存紧张时连日志与恢复动作也可能失败。应按服务故障策略保留最小证据、隔离流量并安全重启，修复原因后验证。
 
 OOMKill可能没有Java异常和堆dump，因为进程被外部强制结束。预先配置HeapDumpOnOutOfMemoryError只覆盖适用的JVM OOM路径，不能当容器被杀后必有证据的承诺；也要有可写目录、足够磁盘和安全访问控制。
+
+**分支诊断案例：** 三台不同 JVM 同样 -Xmx1g，假设在 t0/t1 的实测口径分别如下（教学数据，不是跑分）：
+
+| 现象 | 证据 | 首个诊断动作 |
+|---|---|---|
+| A: Java heap space | GC 后 used 从300→950 MiB；大量请求仍保留 | dump 找 retained path；若单次请求必须创建>剩余可分配空间也可能失败，不必等到 used 精确=Xmx |
+| B: Metaspace | heap GC后300 MiB稳定，类数量与Class分类持续上涨 | 比较 VM.classloader_stats，找旧加载器或无界类生成；调整 -XX:MaxMetaspaceSize 只在合理稳定需求时采用 |
+| C: exit137 | heap GC后300 MiB稳定，memory.current 达limit且 memory.events.oom_kill 增1 | 核对 cgroup、direct/native、线程等，别盲加堆；如果 oom_kill 不增加则查其他 SIGKILL 来源 |
+
+若栈过深报 StackOverflowError，线程栈可能显示几十/几百重复方法；若平台线程创建失败但 RSS 仍低，检查 PID/线程数量和 cgroup pids.max、OS 限额，并查看创建线程路径；不是同种 OOM。Code Cache 饱和重点看编译日志、CodeHeap 占用、JIT 是否被暂停/降级；不当作普通 Java heap space。合理的故障证据配置如 -XX:+HeapDumpOnOutOfMemoryError -XX:HeapDumpPath=/secure/path（先确定目录权限、磁盘及故障类型），但不能期待覆盖所有 OOME，更不能覆盖外部 SIGKILL。
 
 ## 十一、排障工作流：证据、影响和解释连起来
 
@@ -517,6 +585,13 @@ Heap dump记录对象及引用等快照。Shallow Size是对象自身占用；Re
 
 dump可能停顿、占磁盘，并含用户数据、密钥和令牌；采集前评估副本与容量、尽量隔离实例，文件按敏感生产数据管理。不要为了诊断把全部副本同时dump导致额外故障。
 
+**Dominator 小图（教学大小均已计自身）：**
+~~~text
+Root R ─→ Holder H (10 B) ─→ A (100 B) ─→ Shared X (500 B)
+       └→ Holder J (20 B) ────────────────→ Shared X
+~~~
+H 的 shallow=10 B，retained=110 B（H+A，X还有 J 保留）；J shallow=20 B，retained=20 B。若断开 J→X，则 H 支配 X，retained=610 B；若先删除 H，J→X 仍活。公共集合 X 可能很大却未被任何单一业务 holder 独占。工具的 retained set 计算还受 dump 是否含不可达对象与弱引用过滤策略影响；本例仅强引用图。排障不能简单把每个支配者 retained size 加成全堆，也不能只统计 HashMap$Node 数量就归咎 HashMap 实现。
+
 ### 11.3 NMT如何使用，为什么不能等同RSS
 
 HotSpot NMT需启动时启用summary或detail，默认不启用；不能靠jcmd在未启用的进程中随时开始完整跟踪。先建立baseline，稍后对比summary.diff，以定位HotSpot分类增长。NMT有开销，级别与开启策略需评估。
@@ -534,6 +609,18 @@ jcmd PID VM.native_memory summary.diff scale=MB
 NMT主要跟踪HotSpot自身相关内存，不覆盖所有第三方native及类库分配，也不能精确代表全部驻留页或CDS映射。若RSS涨而NMT稳定，应继续查native库、映射、分配器和OS计量，而不是宣布“没有native泄漏”。
 
 summary.diff是相对基线差值，不是峰值历史；建立基线过晚可能看不到启动阶段异常，基线期间工作负载变化也会影响解释。
+
+**差分例（教学输出简化）：**
+
+| NMT 分类 | baseline committed MiB | 10分钟后 | diff |
+|---|---:|---:|---:|
+| Java Heap | 512 | 512 | 0 |
+| Class/Metaspace相关（不重复计分类） | 80 | 82 | +2 |
+| Thread | 40 | 90 | +50 |
+| Code | 50 | 53 | +3 |
+| 其他已跟踪 | 100 | 120 | +20 |
+
+合计已跟踪 committed 增75 MiB，同时 RSS 增200 MiB，不能断言差125 MiB就是泄漏：旧已提交页面可能此前没驻留、映射与他方分配未计入、总体采样时点不同。先看线程数是否从100变300及 Thread.print 的重复栈；再看 BufferPool 变化；最后根据权限结合 /proc/PID/smaps_rollup 或 native 库内存指标。用 -XX:NativeMemoryTracking=detail 在下一次受控重启才可获得更细 HotSpot 调用点数据；不能用 jcmd 补录此前未跟踪的分配。若 NMT 从未启用，直接报告该证据缺失而非推测其结果。
 
 ### 11.4 jcmd、JFR和GC日志怎样分工
 
@@ -554,9 +641,11 @@ GC日志示例为-Xlog:gc*:file=gc.log:time,uptime,level,tags:filecount=5,filesi
 
 GC日志回答何时分配/回收压力高、暂停和回收后基线怎样；heap dump回答当时谁保留对象；NMT和OS指标回答非堆/进程边界。三者相互补充，任何一个都不是万能证据。
 
+操作次序示例：教学故障 t0 发布，t1 RSS/线程数上升，t2 发生错误。先看现有日志和低成本指标；VM.flags确认堆与容器设置，GC.heap_info 查看堆区域，VM.classloader_stats 对比 loader；若堆持续保留，选一已隔离副本采集 dump；若仅 CPU/分配率高、存活基线平稳，应先选短时 JFR 而非反复 dump。按已知现场PID操作（不使用0/模糊匹配所有 JVM），JFR 文件、heap dump 都可能包含敏感信息。JDK21 虚拟线程可使用 jcmd PID Thread.dump_to_file -format=json /secure/path/threads.json（先 check help）；Thread.print 的传统转储不能当所有虚拟线程清单。此处诊断命令为说明/未执行，实验环境没有 jcmd。
+
 ## 十二、完整类初始化实验：读出“加载”与“初始化”的区别
 
-保存为InitLifecycleDemo.java，在完整JDK21执行javac InitLifecycleDemo.java，再java InitLifecycleDemo。实验不依赖sleep或GC时机：
+保存为 InitLifecycleDemo.java，在 JDK21 执行 java InitLifecycleDemo.java（或 javac 编译后 java InitLifecycleDemo）。实验不依赖 sleep 或 GC 时机：
 
 ~~~java
 public class InitLifecycleDemo {
@@ -601,15 +690,25 @@ public class InitLifecycleDemo {
 
 实验不证明任何特定GC回收时间。不要写“对象设null后System.gc，再断言弱引用一定清空”的不稳定测试，System.gc只是请求而非普遍时限保证。类卸载实验也要结合目标收集器、加载器引用及日志验证，不能用一次sleep当证据。
 
-验证限制：本次环境只有OpenJDK21运行时，无javac与jcmd；Java示例与attach诊断命令未实际执行，期望输出是按规范推导而非运行记录。结构、触发顺序、异常路径已人工核对；真实故障采集仍需在目标环境演练。
+**本次实际验证（OpenJDK 21.0.13.1，Debian 64-bit，源码启动模式，独立实验环境）**：
+
+| 命令/实验 | 实际输出（顺序） | 结论 |
+|---|---|---|
+| java ConstructionDemo.java | base sees 0；child sees 7；done=7, final=42 | 超类构造器覆盖派发与子类初始化顺序一致 |
+| java LoaderIdentityLab.java | sameName=true, sameClass=false；count=1,1,2；isInstance=false；cast=ClassCastException；sharedObjectClass=true | 使用 JDK 编译器 API 生成同名类字节，独立定义、静态状态隔离、类型不兼容、父委派共享 |
+| java InitLifecycleDemo.java | constant=7；loaded without initialization；Target initialized；value=9；first=IllegalStateException；later=NoClassDefFoundError | 触发边界及错误状态符合预期 |
+| java -Xmx64m -XX:MaxDirectMemorySize=8m DirectBudgetLab.java | shared=9；direct capacity delta=5242880；second=OutOfMemoryError | 共享数据视图、5 MiB计量差，第二次5 MiB容量超限 |
+| 同命令后加参数 2 | shared=9；direct capacity delta=5242880；second=2097152 | 第二次2 MiB在本实验成功 |
+
+五次进程执行均退出码0（预期 OOME/转型失败已捕获）。没有 javac/jcmd 独立命令，但 java 源码启动器和 javax.tools 编译 API 可用。其他代码片段、帧/引用/死锁模型、JIT 标量替换、对象布局、GC/类卸载时机、生产诊断命令、容器 OOMKill 及所有容量/时间数字为规范推导或教学假设，未在该环境做对应实测；不声称存在真实线上故障或性能收益。
 
 ## 十三、架构场景：堆稳定但容器反复被杀
 
 教学场景：2 GiB容器、Xmx约1.6 GiB；业务堆GC后稳定，上传并发增加时Pod被杀，没有Java OOM日志。不能因为堆稳定就判监控误报，也不能先把堆加到1.9 GiB。
 
-先核对终止reason与内核/cgroup事件，确认是否OOM而非人工kill；再对照上传在途、Direct Buffer、线程、native库和容器计量。上传请求可能同时保留网络缓冲、解压结果和临时文件缓存，Java堆只是其中一部分。NMT未覆盖的库分配要找对应证据。
+假设监控确认 memory.max=2048 MiB，memory.events.oom_kill 从0到1；旧基线峰值计费 1500 MiB（其中GC后 heap used 650 MiB，但预算看实际提交/驻留与其他计费）。每个上传额外保留 4 MiB direct 缓冲 + 2 MiB 堆解码和请求状态 + 1 MiB 其他计费，共7 MiB 模型增量。并发从40提升到100，模型峰值分别1780、2200 MiB；后者超limit 152 MiB，解释为什么堆 used 低于Xmx仍被杀。必须用真实 BufferPool、请求并发、线程、库与 cgroup 指标验证这条因果链，而不能把这组教学数字当实测。若 oom_kill 不增且平台 reason 不符，就转查外部 kill 等原因。
 
-若原因是无界上传并发，采用入口接纳、单请求大小限制、流式处理和有界缓冲；若Direct对象迟迟未释放，核查客户端/库资源生命周期。适当降低Xmx给native留空间或提高容器limit只能作为有依据的预算调整，不能替代修复泄漏或无界增长。
+为额外保留 200 MiB 安全余量，100个请求上限应先调整为 floor((2048-1500-200)/7)=49。具体做法：入口许可 49 个，在分配缓冲之前 tryAcquire（带限时），未取得返回明确繁忙响应；请求完毕或失败在 finally 归还许可且关闭流/归还池缓冲；排队的任务也不能提前保留大请求体。如果改为流式读取，将 direct 上限从4 MiB降到1 MiB，其余不变，模型增量4 MiB，许可上限变87；若解压后的2 MiB假设在恶意大输入下不成立，就必须另设解码后大小/比例限制，不能仅按压缩文件大小做 admission。若根因是池未归还或插件泄漏，限制并发只延缓故障，还需修复引用/关闭链。降低Xmx或增容只有在峰值各项重新验证后才可采用。
 
 提高副本数也要考虑流量分摊是否均匀、热点、数据库和成本；长远应建立按每在途请求字节与固定JVM开销计算的容量模型，并演练峰值、恢复及dump时的额外空间。可靠性目标、租户隔离和数据安全与内存调优是同一个交付问题。
 
