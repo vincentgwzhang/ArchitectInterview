@@ -1,0 +1,78 @@
+{
+  "quality_standard_id": "mechanism-scenario-v2",
+  "path": "04-Java后端架构/01-Java核心与JVM/03-CompletableFuture、虚拟线程与响应式编程.md",
+  "base_commit_sha": "6d54b3e7430fb211542c6e6e4c2db0b15384bb6d",
+  "base_blob_sha": "cee2ac98c647bf36e420938f3f3c28235d00187c",
+  "draft_blob_sha": "cee2ac98c647bf36e420938f3f3c28235d00187c",
+  "run_token": "v2-1797971769268-z6thjf",
+  "lease_epoch": 3,
+  "checkpoint_seq": 1,
+  "previous_checkpoint_commit_sha": null,
+  "knowledge_units": [
+    {
+      "id": "U01",
+      "title": "§1 异步、非阻塞、任务形状",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U02",
+      "title": "§2 创建、执行线程、依赖图与组合",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U03",
+      "title": "§2.3–2.4 聚合、竞速、get/join与同池等待",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U04",
+      "title": "§3 异常传播、超时、取消与重试",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U05",
+      "title": "§4 Java异步实验",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U06",
+      "title": "§5 虚拟线程运行机制、版本、许可与生命周期",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U07",
+      "title": "§6 Reactive Streams协议、需求、冷热源",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U08",
+      "title": "§7 Reactor流水线、调度、资源和上下文",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U09",
+      "title": "§8–10 模型选型、容量与排障",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U10",
+      "title": "§11–14 完整面试自测、官方来源、全文验收",
+      "status": "PENDING",
+      "checks": []
+    }
+  ],
+  "pending_issues": [
+    "全章待逐节复审和机制补充"
+  ],
+  "next_action": "先完成异步基础、CompletableFuture依赖与异常实验",
+  "final_review": "PENDING"
+}
