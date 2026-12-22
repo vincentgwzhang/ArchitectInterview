@@ -2562,17 +2562,7 @@
       "10-面试冲刺与检查清单/04-面试前最终检查/04-准备简洁、量化且诚实的项目答案.md",
       "10-面试冲刺与检查清单/04-面试前最终检查/05-保留时间反问架构挑战、团队职责与成功标准.md"
     ],
-    "active": {
-      "path": "04-Java后端架构/01-Java核心与JVM/04-JVM内存模型、类加载与对象生命周期.md",
-      "base_commit_sha": "92fa8d30765f5648c0babca590b4d8fafe46e45c",
-      "base_blob_sha": "844cb750731212d3bb60def2ed894bcd9d760a2f",
-      "wip_branch": "architect-interview/v2-wip/e5ad386cea10bbcf",
-      "run_token": "v2-2026-12-22T22:32:25.679Z-c1lw62w2zjk",
-      "lease_epoch": 4,
-      "lease_until": "2026-12-22T22:53:57.053Z",
-      "last_checkpoint_commit_sha": "fb6d67c3332ba2b4f86964a0682fd7a75f0aec6a",
-      "last_checkpoint_seq": 3
-    },
+    "active": null,
     "lease_epoch": 4,
     "lease_duration_seconds": 900,
     "lease_renew_interval_seconds": 300,
@@ -2640,6 +2630,42 @@
         ],
         "commit_sha": null,
         "checkpoint_commit_sha": "b96d0bbf23939f8acf55bf65a09c19bc0c2eb99a"
+      },
+      "04-Java后端架构/01-Java核心与JVM/04-JVM内存模型、类加载与对象生命周期.md": {
+        "path": "04-Java后端架构/01-Java核心与JVM/04-JVM内存模型、类加载与对象生命周期.md",
+        "status": "REWRITTEN",
+        "quality_standard_id": "mechanism-scenario-v2",
+        "reviewed_at": "2026-12-22T22:45:04.543Z",
+        "base_blob_sha": "844cb750731212d3bb60def2ed894bcd9d760a2f",
+        "content_blob_sha": "02e7e64957d8b6b3b9fcdc69c93f3d5fbeaf6566",
+        "coverage": [
+          "§1–2 运行时区域、帧、栈、虚拟线程与计量",
+          "§3 对象初始化、布局、TLAB、分配与逃逸",
+          "§4 引用图、引用类型、资源和泄漏",
+          "§5 类加载/链接/初始化触发和类型身份",
+          "§6–7 类初始化状态机、错误、死锁和卸载",
+          "§8 JMM与对象发布边界",
+          "§9–10 容器预算、直接内存与OOM分类",
+          "§11 诊断证据、Dominator、NMT/jcmd/JFR",
+          "§12–13 可运行实验、容器场景",
+          "§14–17 面试、自测、速记、版本及全文验收"
+        ],
+        "checks": [
+          "帧指令与操作数栈逐步推演、Class/常量池关系、RSS数值、平台/虚拟线程预算；JVMS21和JDK21资料核对。",
+          "构造器覆盖调用、TLAB指针、对象布局、G1阈值及分配率和标量替换；完整ConstructionDemo待实验。",
+          "可达图双根路径、Reference/Queue API状态、WeakHashMap反例及四类泄漏定量；JDK21引用规范核对。",
+          "类阶段和失败、触发矩阵、二进制兼容、父委派算法与SPI/TCCL；LoaderIdentityLab 在OpenJDK21.0.13.1实测同名不同类、计数1,1,2、转型失败及共享Object成功。",
+          "初始化状态机、错误分类、跨线程/单线程依赖；InitLifecycleDemo实际输出符合预期；三版本卸载路径和计数；故意死锁仅推演。",
+          "volatile发布前后及一致版本快照，final、后续修改边界；避免跨章重复。",
+          "具体ByteBuffer状态、共享视图、8MiB直接内存上限下5+5失败/5+2成功实测；Xms/Xmx、cgroup与不同OOM边界。",
+          "支配图的保留量计算、NMT差分与RSS反例、命令适用和风险。官方NMT/jcmd文档核验；attach未执行。",
+          "五次源码启动器实验退出0，具体输出正文记录；上传并发49许可和改变缓冲后87的预算推导；未模拟OOMKill或GC时序。",
+          "逐节核查原17章及全部小节：机制/初始状态/具体API/推演、边界/多层追问、可选来源；保留原主题，增加5组连续追问和6道有推理自测，原10题保留；原有标题仅面试章改名标明练习。",
+          "38个围栏平衡，3条仓库内相对链接存在，未发现长段重复，实验与正文一致；核验JVMS/JLS21、JDK21 API、版本官方发布资料和Linux cgroup文档。",
+          "OpenJDK21.0.13.1四个独立实验类共5次运行全部退出0，真实输出记录；没有运行attach、GC时机、生产OOMKill、性能、死锁实验，正文明确。"
+        ],
+        "commit_sha": null,
+        "checkpoint_commit_sha": "c8c47b15ecc3b6e88570db0ad50e9b697fea94db"
       }
     },
     "checkpoint_protocol": {
