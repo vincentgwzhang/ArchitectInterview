@@ -1,0 +1,98 @@
+{
+  "quality_standard_id": "mechanism-scenario-v2",
+  "path": "04-Java后端架构/01-Java核心与JVM/02-线程、线程池、锁、CAS与并发容器.md",
+  "base_commit_sha": "2fb7c7339321592e0d61ae38eb9ea271a49e3d94",
+  "base_blob_sha": "c79838dd366c1c8bd5c2f22d99fb5d087a32085a",
+  "draft_blob_sha": "c79838dd366c1c8bd5c2f22d99fb5d087a32085a",
+  "run_token": "v2-1797968206575-4breka06",
+  "lease_epoch": 1,
+  "checkpoint_seq": 1,
+  "previous_checkpoint_commit_sha": null,
+  "knowledge_units": [
+    {
+      "id": "U01",
+      "title": "§1 线程、start/run/join/状态与平台线程",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U02",
+      "title": "§2 JMM：HB、volatile、原子性、发布和final",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U03",
+      "title": "§3 监视器/ReentrantLock、条件等待、AQS、读写锁",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U04",
+      "title": "§4 CAS重试、ABA、原子类和LongAdder",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U05",
+      "title": "§5 线程池接纳、队列、拒绝及容量推导",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U06",
+      "title": "§6 Future结果、异常、取消/中断、关闭与饥饿",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U07",
+      "title": "§7 并发Map、阻塞队列及其他并发容器",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U08",
+      "title": "§8 Semaphore、CountDownLatch、CyclicBarrier",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U09",
+      "title": "§8 ThreadLocal、上下文与线程复用",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U10",
+      "title": "§9 死锁、饥饿、活锁、竞态",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U11",
+      "title": "§10 虚拟线程基础与版本边界（异步/虚拟线程详见03章）",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U12",
+      "title": "§11–12 工程案例、线程/队列预算与故障定位（系统级治理留05子目录）",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U13",
+      "title": "§13–17 全文实验、面试连续追问、自测答案、速记、来源及逐节复核",
+      "status": "PENDING",
+      "checks": []
+    }
+  ],
+  "pending_issues": [
+    "原文保留正确细节，但许多章节缺可控交错和参数/结果推演；逐节复审。",
+    "先深入线程池接纳顺序、队列差别及有界实验；再补同步工具、锁与JMM等。",
+    "避免重复参考文件队列详解和后续03异步、04 JVM、05性能可靠性章节；通过跨章引用保留边界。"
+  ],
+  "next_action": "U05：补齐接纳状态表、线程池实现分支及拒绝策略的具体反例，验证最小实验；整章未通过不得发布。",
+  "final_review": "PENDING"
+}
