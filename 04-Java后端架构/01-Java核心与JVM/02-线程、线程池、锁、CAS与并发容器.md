@@ -162,33 +162,239 @@ AtomicLong对同一个数值提供原子更新，适合需要立即得到唯一�
 
 sum不是并发更新时的单一原子快照。不能先看sum<限额再increment来实现严格限流，也不能用它发唯一ID。统计请求量可接受近似瞬时值时适用；无并发更新时汇总可得到准确总数。AtomicLong两个方法组合“get检查后increment”也不是完整的条件原子操作，需CAS或锁。
 
-## 五、线程池：定义接收、执行、拒绝和退出四条边界
+## 五、线程池：从一次 execute 调用推导接纳、排队、拒绝及资源预算
 
-### 5.1 参数与接收顺序
+### 5.1 先认识 Worker、任务、工作队列及状态
 
-ThreadPoolExecutor管理corePoolSize、maximumPoolSize、keepAliveTime、工作队列、ThreadFactory与RejectedExecutionHandler。核心线程通常按需创建，可预启动；空闲回收默认作用于超核心线程，也可显式允许核心超时。
+`Executor` 接受任务；`ExecutorService` 增加结果、取消和生命周期管理；`ThreadPoolExecutor`（以下称 TPE）是一种可配置的实现。Runnable 是工作内容，Worker 是池内的一名执行者（内部持有线程及其首个任务）；它们不是一对一的永久关系。Worker 执行完任务后可继续领取队列中的任务。没有新任务时可以阻塞等待，而不必为每个任务重新创建 OS 线程。
 
-持续提交时：工作线程少于core先创建线程；达到core后尝试入队；入队失败再尝试扩到maximum；仍无法接收则拒绝。并发关闭也可能导致拒绝。execute使用非阻塞入队，不会因为队列叫BlockingQueue就自动put等待。
+~~~text
+submitter ── execute(task) ──> ThreadPoolExecutor
+                               ├─ workers: W1, W2, ...
+                               │   W1: firstTask / nextTask -> run()
+                               │   W2: firstTask / nextTask -> run()
+                               └─ workQueue: [T3, T4, ...]
+                                  空闲 Worker 从此处取任务
+~~~
 
-例：core=2、max=4、队列容量3，且已有任务一直占用。前2个执行，第3至5个排队，第6至7个扩线程执行，第8个拒绝。若任务提前结束，编号结果会改变，因此实验应使用门闩（Latch）稳定时序，不能只sleep猜测。
+以下七个构造参数不是独立开关，而是组成一个接纳协议：
 
-### 5.2 队列与拒绝怎样影响系统
-
-| 选择 | 行为与适用边界 |
+| 参数 | 控制的对象和具体行为 |
 |---|---|
-| 有界ArrayBlockingQueue或显式容量LinkedBlockingQueue | 限制积压；满后扩线程/拒绝，需要定义调用方响应 |
-| 默认LinkedBlockingQueue | 容量极大，通常持续积压而不扩到max；风险是高排队延迟与内存 |
-| SynchronousQueue | 不存任务，直接交接；没有空闲接收者时触发扩线程，达到上限拒绝 |
-| AbortPolicy | 抛RejectedExecutionException，便于明确失败和限流响应 |
-| CallerRunsPolicy | 未关闭时提交者自己执行以减慢生产；可能阻塞事件循环或持锁线程 |
-| DiscardPolicy | 静默丢当前任务，只适合明确允许丢失且可观测的工作 |
-| DiscardOldestPolicy | 丢队头再重试；会改变等待任务结果，不应当通用可靠方案 |
+| corePoolSize | 提交时 Worker 数小于它，优先尝试创建 Worker；默认不要求构造时就存在这么多线程 |
+| maximumPoolSize | 接纳失败需要新 Worker 时的线程数上限，必须为正且不小于 corePoolSize；不保证实际创建到该值 |
+| keepAliveTime | 默认只允许超出核心数的空闲 Worker 超时退出；计时的是空闲，不是任务执行时间 |
+| unit | keepAliveTime 的单位；不负责业务请求的超时 |
+| workQueue | 存放尚未获得 Worker 的任务，类型、容量及排序共同决定后续路径 |
+| threadFactory | 创建实际 Thread，可指定名称、daemon、优先级等；返回 null 或创建失败可能导致池无法继续提供执行能力 |
+| handler | 池不能接纳时，决定抛异常、调用者执行或丢弃等处理；不会自动持久化任务 |
 
-无界队列不是永不拒绝：关闭等状态仍可拒绝。CachedThreadPool允许线程大量增长，FixedThreadPool默认排队边界宽松；工厂方法不是禁用清单，问题是配置是否符合资源上限。
+`prestartCoreThread()` / `prestartAllCoreThreads()` 可提前创建等待任务的 Worker；默认是按需建线程。调用 `allowCoreThreadTimeOut(true)` 且 keepAliveTime 为正后，核心数内的空闲线程也可回收，因此 core 不再意味着空闲时最低保留数。举例：core=2、max=4、keepAlive=30s，4 个 Worker 都完成工作且不再有任务，默认多余的 2 个可超时退出、核心数内的 Worker 继续等待；允许核心超时后，全部也可能退出。线程不是永久的“核心线程身份”，回收依据池的当前数量与策略；不能拿 keepAliveTime 当作长任务强制取消计时器。
 
-队列容量应结合请求截止时间和处理能力。若实际完成1000任务/秒，积压10000个就可能带来约10秒清空尺度，不能因内存装得下就接受。平均等待不能保证p99，需测突发和长任务；过期任务应尽量在开始前检查，避免用户已超时还耗尽下游。
+**一次 execute 的主要决策路径**（Java SE 21 API 接纳契约，结合 OpenJDK 21 实现解释，非逐行源码）：
 
-### 5.3 一个可复用的有界池配置片段
+1. 若池处于接纳状态且 Worker 数不足 core，先尝试将任务直接作为新 Worker 的首个任务；成功即返回。注意比较的是 Worker 数而非正在使用 CPU 的数量，即使有空闲 Worker 也可能先增员。
+2. 否则在运行状态下尝试 `workQueue.offer(task)`；这是立即尝试，不是阻塞的 `put(task)`。
+3. 成功入队后重新检查状态（例如提交时池恰好开始停机）；若已经不再接纳且还能从队列删除该任务，则拒绝。否则若已没有 Worker，尝试启动没有首任务的 Worker 来消费队列。不能只检查一次运行状态后永远相信它。
+4. 如果没有成功入队，尝试按 maximumPoolSize 创建 Worker 并直接交付任务；如果失败，则调用 handler。关闭状态、线程创建失败也可能导致无法接纳，并非只有“队满且线程达到 max”才存在失败路径。
+
+OpenJDK 21 的内部控制字 ctl 将运行状态与 Worker 计数编码在一个可原子更新的整数中，避免“看见旧状态却按新的线程数扩容”等独立状态竞争；Worker 的 firstTask 不一定进入队列。运行状态包括 RUNNING、SHUTDOWN、STOP、TIDYING、TERMINATED（停机语义见第六节）。业务应依赖 API 行为，不能依赖 ctl 的位布局。接纳成功也不等于任务已经运行或返回成功。
+
+### 5.2 Scenario：8 次提交为何第 6 个比第 3 个先得到 Worker？
+
+初始状态：新池、未预启动、core=2、max=4、ArrayBlockingQueue 容量 3、AbortPolicy，只有 main 顺序提交 T1…T8。假定正常线程创建、池未关闭；每个获得 Worker 的任务先等共同的 CountDownLatch(1)，main 做完 8 次提交才 countDown，因而任务在此期间不会执行完。门闩只为构造可复现时序，不依赖 sleep 的猜测；门闩的 API 和内存语义在第八节解释。
+
+| 当前提交 | 接纳路径 | Worker 已分配首任务 | 队列（头在左） | Worker 数 |
+|---|---|---|---|---:|
+| T1 | 新 Worker（未达 core） | T1 | [] | 1 |
+| T2 | 新 Worker（未达 core） | T1、T2 | [] | 2 |
+| T3 | offer 成功 | T1、T2 | [T3] | 2 |
+| T4 | offer 成功 | T1、T2 | [T3,T4] | 2 |
+| T5 | offer 成功 | T1、T2 | [T3,T4,T5] | 2 |
+| T6 | offer 失败，新 Worker | T1、T2、T6 | [T3,T4,T5] | 3 |
+| T7 | offer 失败，新 Worker | T1、T2、T6、T7 | [T3,T4,T5] | 4 |
+| T8 | offer 失败、无法再增加线程 | 不变 | [T3,T4,T5] | 4 |
+
+T8 的 execute 抛 RejectedExecutionException，T1–T7 已接纳；分配首任务不代表 OS 已调度其 Java 代码。T6、T7 不经过工作队列，所以即使 ArrayBlockingQueue 保证元素 FIFO，也不能推导全部 7 个任务按提交顺序开始或完成。门闩打开后，任一 Worker 结束首任务可竞争下一个队列元素，T3/T4/T5 的出队顺序与实际开始/完成顺序也不应混同。
+
+**只改变一个参数（其他实验条件不变）：**
+
+| 队列 | T1…T8 的结果 | 到 T8 后 Worker / 队列大小 | 为什么 |
+|---|---|---:|---|
+| ArrayBlockingQueue(3) | T1,T2,T6,T7 分配 Worker；T3–T5 入队；T8拒绝 | 4 / 3 | 有限缓冲 + 扩线程 |
+| LinkedBlockingQueue(3) | 同上一行 | 4 / 3 | 有界队列，接纳序列相同 |
+| 默认 LinkedBlockingQueue() | T1,T2 分配 Worker；T3–T8 入队 | 2 / 6 | 默认容量极大，offer 未失败；max=4 无机会生效 |
+| SynchronousQueue() | T1–T4 分配 Worker；T5–T8拒绝 | 4 / 0 | 无存储容量，又没有空闲取任务的 Worker |
+| PriorityBlockingQueue(初始容量 3) | 任务可比较或指定 Comparator 时，T1,T2 分配 Worker；T3–T8 通常入队 | 2 / 6 | 构造容量是初始容量，不是上限；队头按优先级，不保证相等优先级 FIFO |
+
+注意 SynchronousQueue 可将任务直接交给正在等待的消费者。如果在 T3 提交前 T1 已结束并在队列等待，可能直接移交任务而不创建第三个 Worker。本 Scenario 故意不允许任何先前任务结束，才得到固定结果。PriorityBlockingQueue 中 Runnable 通常不实现 Comparable，包括 submit 包装出的 FutureTask；没有恰当 Comparator 时可能在提交期间抛 ClassCastException，而非正常拒绝。详见[集合参考章](01-集合、泛型、反射、注解与异常体系.md)的不同 BlockingQueue 实现；此处重点是执行器调度语义。
+
+### 5.3 工厂方法选择的是实际队列和线程上限
+
+| Executors 工厂 | Java 21 的典型实现参数 | 在上述 8 个长任务下 |
+|---|---|---|
+| newFixedThreadPool(2) | core=max=2，默认 LinkedBlockingQueue | 2 分配、6 等待；不会为 T3 扩线程 |
+| newSingleThreadExecutor() | 一个执行线程、默认无界队列；封装以免直接变更线程数 | 1 分配、7 等待；先后执行而非并行 |
+| newCachedThreadPool() | core=0，max 极大，空闲回收 60s，SynchronousQueue | 在正常创建下 8 个 Worker，无排队；先有空闲者时复用 |
+| 手工 TPE(2,4,30s,有界3) | 限制 Worker 与等待任务 | 7 接纳，1 拒绝 |
+
+Cached 不是“缓存任务”，而是复用空闲线程；当没有空闲接收者时建立新线程，因而高峰可能耗尽平台线程/内存/下游连接。Fixed 不代表不会过载，只是把过载转为队列积压。两者都适用于**调用方可证明总任务量受控**的某些场景，例如一次仅提交 8 个独立任务的离线计算；对持续、不可信流量的业务入口，必须有明确接纳上限。使用工厂方法也要理解它所选的实际策略，不用一律禁止。
+
+### 5.4 拒绝策略是业务契约，不是自动重试
+
+换回本节容量3的池，固定 T1–T7 均未结束，提交 T8：
+
+| Handler | 提交者看到什么 | 已排队任务 / T8 |
+|---|---|---|
+| AbortPolicy（默认） | 抛 RejectedExecutionException；调用者可返回过载错误或有界重试 | T3–T5 保留；T8 未接纳 |
+| CallerRunsPolicy | 池未关闭时提交者同步执行 T8；execute 在 T8 返回后才返回 | 队列原样；T8 不占池 Worker，却占提交者 |
+| DiscardPolicy | execute 可能正常返回、无异常 | T8 静默未执行 |
+| DiscardOldestPolicy | 池未关闭时 poll 掉队头，然后重试 execute；仍可能失败或重复 | 此处 T3 丢失，T8 成功入队后 [T4,T5,T8] |
+
+CallerRuns 的“背压”仅对该提交线程生效。如果 T8 要等待 main 稍后才打开的门闩，会发生循环等待：main 在 execute(T8) 中出不来，无法 countDown；不能用它解决所有负载问题。如果 main 是事件循环或持业务锁，阻塞会传播到其余请求；有多个提交线程时，调用者执行可能使实际并发超过 maximumPoolSize，要单独限制稀缺资源。池已关闭时 CallerRuns 不执行新任务。DiscardOldest 中的“oldest”实际是队头（优先队列可能舍弃最重要的任务），在 SynchronousQueue 没有队头可丢、池仍满时直接重试尤其危险，可能反复递归拒绝。
+
+**更隐蔽的 Future 陷阱：** submit 先包装任务，再用 execute 交给池。如果 handler 不抛异常且不运行或取消 FutureTask，submit 仍可能返回一个永久处于未完成状态的 Future。假设只有 1 个 Worker、容量1，A 占用、B 已排队，submit(C)：
+
+- DiscardPolicy：C 丢失，B 可运行；C 的 get() 可无限等待，即使池都终止了。
+- DiscardOldestPolicy：B 丢失、C 进入队列；B 原先的 submit 已返回，等待方不会自动收到取消信号。
+- CallerRunsPolicy：C 在调用线程计算完成，可能在 submit 返回时 Future 已完成，但 A、B 并未结束。
+
+除非任务允许丢弃且能感知丢弃，通常使用 Abort 并在边界处理失败；若必须自定义淘汰，应显式向 Future 等待者/业务调用者反馈丢弃，例如 cancel(false) 加失败审计，不能静默移除。对不可丢任务使用持久化工作记录与确认机制，内存池拒绝策略本身没有崩溃重投保障。
+
+### 5.5 可运行实验：不用 sleep 验证状态表和拒绝后的 Future
+
+下面程序将所有接纳的首任务暂停在同一 gate。每次 execute 后立即记录 poolSize/queueSize/ok-or-reject。检查每一行而不靠日志先后判定线程身份；拒绝实验单独使用 TPE(1,1,容量1)，CallerRuns 的第三个任务刻意很短，避免上文演示的循环等待。
+
+保存为 PoolAdmissionDemo.java；有 Java 21 JDK 时运行 `java PoolAdmissionDemo.java`，或先 javac 再 java。
+
+~~~java
+import java.util.concurrent.*;
+import java.util.*;
+
+class PoolAdmissionDemo {
+    static void check(boolean ok, String detail) {
+        if (!ok) throw new AssertionError(detail);
+    }
+
+    static void test(String name, BlockingQueue<Runnable> queue,
+                     String[] expected) throws InterruptedException {
+        CountDownLatch gate = new CountDownLatch(1);
+        ThreadPoolExecutor pool = new ThreadPoolExecutor(
+                2, 4, 30, TimeUnit.SECONDS, queue,
+                new ThreadPoolExecutor.AbortPolicy());
+        try {
+            for (int i = 1; i <= 8; i++) {
+                String outcome;
+                try {
+                    pool.execute(() -> {
+                        try { gate.await(); }
+                        catch (InterruptedException e) {
+                            Thread.currentThread().interrupt();
+                        }
+                    });
+                    outcome = "ok";
+                } catch (RejectedExecutionException e) {
+                    outcome = "reject";
+                }
+                String state = pool.getPoolSize() + "/" + queue.size() + "/" + outcome;
+                check(state.equals(expected[i - 1]), name + " #" + i + " " + state);
+                System.out.printf("%s #%d %s%n", name, i, state);
+            }
+        } finally {
+            gate.countDown();
+            pool.shutdown();
+            if (!pool.awaitTermination(5, TimeUnit.SECONDS)) {
+                pool.shutdownNow();
+                throw new AssertionError("pool did not terminate");
+            }
+        }
+    }
+
+    static void rejection(String kind, RejectedExecutionHandler handler)
+            throws Exception {
+        CountDownLatch gate = new CountDownLatch(1);
+        ThreadPoolExecutor p = new ThreadPoolExecutor(
+                1, 1, 30, TimeUnit.SECONDS, new ArrayBlockingQueue<>(1), handler);
+        try {
+            p.submit(() -> { gate.await(); return "A"; });
+            Future<String> b = p.submit(() -> "B");
+            Future<String> c = p.submit(() -> Thread.currentThread().getName());
+            if (kind.equals("caller")) {
+                check(c.get().equals(Thread.currentThread().getName()) && !b.isDone(),
+                        "caller should run C synchronously");
+            } else if (kind.equals("discard")) {
+                check(!c.isDone() && p.getQueue().contains(b), "drop C");
+            } else {
+                check(!b.isDone() && p.getQueue().contains(c), "drop B");
+            }
+            gate.countDown();
+            p.shutdown();
+            check(p.awaitTermination(5, TimeUnit.SECONDS), "termination");
+            if (kind.equals("discard")) {
+                check(b.get().equals("B") && !c.isDone(), "C remains incomplete");
+                c.cancel(false);
+            } else if (kind.equals("oldest")) {
+                check(c.isDone() && !b.isDone(), "B remains incomplete");
+                b.cancel(false);
+            }
+            System.out.println(kind + " verified");
+        } finally {
+            gate.countDown();
+            p.shutdownNow();
+        }
+    }
+
+    public static void main(String[] args) throws Exception {
+        test("array", new ArrayBlockingQueue<>(3), new String[]{
+            "1/0/ok","2/0/ok","2/1/ok","2/2/ok","2/3/ok","3/3/ok","4/3/ok","4/3/reject"});
+        test("linked", new LinkedBlockingQueue<>(), new String[]{
+            "1/0/ok","2/0/ok","2/1/ok","2/2/ok","2/3/ok","2/4/ok","2/5/ok","2/6/ok"});
+        test("handoff", new SynchronousQueue<>(), new String[]{
+            "1/0/ok","2/0/ok","3/0/ok","4/0/ok","4/0/reject","4/0/reject","4/0/reject","4/0/reject"});
+        rejection("caller", new ThreadPoolExecutor.CallerRunsPolicy());
+        rejection("discard", new ThreadPoolExecutor.DiscardPolicy());
+        rejection("oldest", new ThreadPoolExecutor.DiscardOldestPolicy());
+    }
+}
+~~~
+
+本次隔离环境使用 OpenJDK 21.0.13.1 源码启动器实际执行，退出码 0，全部 24 个接纳状态断言及 3 组策略断言通过；完整输出如下（字段依次为 Worker 数/队列大小/本次提交结果）：
+
+~~~text
+array #1 1/0/ok
+array #2 2/0/ok
+array #3 2/1/ok
+array #4 2/2/ok
+array #5 2/3/ok
+array #6 3/3/ok
+array #7 4/3/ok
+array #8 4/3/reject
+linked #1 1/0/ok
+linked #2 2/0/ok
+linked #3 2/1/ok
+linked #4 2/2/ok
+linked #5 2/3/ok
+linked #6 2/4/ok
+linked #7 2/5/ok
+linked #8 2/6/ok
+handoff #1 1/0/ok
+handoff #2 2/0/ok
+handoff #3 3/0/ok
+handoff #4 4/0/ok
+handoff #5 4/0/reject
+handoff #6 4/0/reject
+handoff #7 4/0/reject
+handoff #8 4/0/reject
+caller verified
+discard verified
+oldest verified
+~~~
+
+这是对一个受控时序、三种队列和三类非抛异常策略的验证，不是证明任意并发调度下获得相同日志，更不是性能 benchmark。队列大小和 Worker 数在一般运行中只是观测快照；本实验通过 gate 防止被观察任务提前退出，且没有其他提交者。
+
+### 5.6 从业务预算推导线程和排队容量，而不是背模板
+
+下面配置片段保留原示例，8、16、64 都是教学值：
 
 ~~~java
 AtomicInteger sequence = new AtomicInteger();
@@ -204,17 +410,21 @@ ThreadPoolExecutor pool = new ThreadPoolExecutor(
     new ThreadPoolExecutor.AbortPolicy());
 ~~~
 
-需要import java.util.concurrent.*及java.util.concurrent.atomic.AtomicInteger，片段放在初始化方法内。8/16/64是教学参数，应由CPU、等待、内存、延迟与下游配额校准。线程命名使dump能关联业务；示例stderr仅用于演示，生产日志应控制敏感数据并关联任务标识。
+片段需 import java.util.concurrent.* 与 java.util.concurrent.atomic.AtomicInteger，置于初始化方法，未作为单独程序执行；线程命名便于在 dump 中区分业务池，异常处理器只能观察线程未捕获异常，不能替代 submit/Future 失败处理。应用负责在终止时关闭池。生产日志避免敏感数据并关联任务 ID。
 
-ThreadFactory设置的异常处理器能观察线程未捕获异常，却不能替代任务结果处理。对submit，异常通常被Future保存，若没人get或检查就可能沉默；这是下一节的重要边界。
+假设 8 核 CPU 配额，任务稳定需要 10ms CPU、90ms 非 CPU 等待，目标使用 80% CPU；粗算 8×0.8×(1+90/10)=64 个并发任务，对应约 640 次/秒的 CPU 预算（6.4 核 / 0.01 CPU 秒）。这是计算模型，不是实测。如果 90ms 等待期间每个任务都持有一条数据库连接，而本服务只有 20 个连接，数据库占用的理想吞吐约 20/0.09=222 次/秒，实际还可能更低；64 个任务同时推进不能突破连接限制，反而使更多任务等连接。应按数据库并发、实际占用时间及 CPU 预算共同选择工作并发，或用独立 Semaphore/连接池约束占用范围。CPU 纯计算任务则从可用核数附近起步，更多线程不能产生额外算力。
 
-### 5.4 线程数从预算推导，再用压测校准
+假设稳态完成 1000 个任务/秒、已有 10000 个待处理且没有新增任务，清空队列的量级约 10 秒。若外部请求只有 300ms 总预算、平均执行耗时 100ms，理想情况下排队最多分配 200ms，1000×0.2≈200 个任务仅是均匀服务速率下的粗预算，不等于保证 p99。高峰和长尾可让即使 200 也太大；对过截止时间的任务在开始前检查，避免浪费下游；通过真实任务分布压测校准。池隔离（Bulkhead）同理：若报表任务占满同一个池，交易任务连开始机会都没有；将池按资源预算分开可隔离，但要约束总 Worker 与连接数，防止三个独立池各分配 20 条连接而超过全服务 20 条预算。更完整的背压及系统级容量见[后端性能章节](../05-后端性能与可靠性/02-连接池、线程池、批处理与背压.md)。
 
-CPU密集任务的并行执行数从可用CPU预算附近起步，过多线程增加切换并不创造算力。I/O密集任务可使用“线程数≈核数×目标CPU利用率×(1+等待时间/计算时间)”作初步假设，但前提是任务组合稳定且没有更紧下游限制，不能当自动调参公式。
+**本节连续面试练习（非公司真题）：**
 
-假设8核、每任务计算10ms等待90ms，取满CPU时公式给80线程；若数据库只允许该服务20个并发事务，80个任务可能主要排队，应另用信号量或连接池限制下游。容器CPU配额也不同于物理主机全部核数。
+- Q：core=2，max=4，队列3，T3 为什么不创建第三个线程？A：已有两个 Worker，到达 core 后先用非阻塞 offer，只有不能入队时才按 max 创建 Worker。T6 绕过已有排队任务直接成为新 Worker 的首任务。
+- 追问：队列长度显示 0，是不是不可能发生拒绝？A：不是，例如 SynchronousQueue 始终不存任务，但所有 4 个 Worker 都没在 take，此刻 offer 失败；若已到 max，立即拒绝。即使有容纳空间，关闭期间也可能拒绝。
+- 追问：若 core=0、队列很大，还会有 Worker 消费吗？A：在正常创建线程与运行状态下，成功入队后检查 Worker 数为 0，会尝试创建一个没有首任务的 Worker，从队列取；不会必然永久积压。这是 OpenJDK 21 execute 重新检查状态的另一个原因。
+- 追问：把 Abort 改为 CallerRuns 就永不丢任务且并发不超过 max？A：都不成立。关闭后它静默丢弃，正常满载时是调用者执行而非池内线程。若调用者持着完成任务所需的锁或承担事件循环，还可能把局部过载传播到系统。
+- 追问：submit 正常返回就保证任务最后有结果吗？A：不保证。静默丢弃或移除已排队的任务可能导致 Future 一直未完成；必须设计拒绝反馈、超时/取消及必要的持久化，不能把“无异常”当成“执行成功”。下一节继续区分接纳、Future 完成和外部操作完成。
 
-按依赖或业务重要性隔离池称为舱壁（Bulkhead）：报表慢不能耗尽交易池。但隔离太细会闲置资源并增加运维复杂度，需要独立指标、容量和总预算；把所有任务扔公共池的简单方式则容易互相拖累。
+本单元核验资料（2026-12-22）：[Java SE 21 ThreadPoolExecutor API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/ThreadPoolExecutor.html)、[Executors 工厂 API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/Executors.html)、[OpenJDK 21u ThreadPoolExecutor 实现](https://github.com/openjdk/jdk21u/blob/master/src/java.base/share/classes/java/util/concurrent/ThreadPoolExecutor.java)（实现示例，不作为 Java SE 内部结构保证）。实际实验版本和结果见 5.5。
 
 ## 六、Future、异常、超时和中断：取消是一种协作协议
 

@@ -3,11 +3,11 @@
   "path": "04-Java后端架构/01-Java核心与JVM/02-线程、线程池、锁、CAS与并发容器.md",
   "base_commit_sha": "2fb7c7339321592e0d61ae38eb9ea271a49e3d94",
   "base_blob_sha": "c79838dd366c1c8bd5c2f22d99fb5d087a32085a",
-  "draft_blob_sha": "c79838dd366c1c8bd5c2f22d99fb5d087a32085a",
+  "draft_blob_sha": "d87ecf777c99fab471cbc0c1195a29e6bbaad0da",
   "run_token": "v2-1797968206575-4breka06",
   "lease_epoch": 1,
-  "checkpoint_seq": 1,
-  "previous_checkpoint_commit_sha": null,
+  "checkpoint_seq": 2,
+  "previous_checkpoint_commit_sha": "e1c7fabfb452ac393860cc7214d0ce1e32a469a1",
   "knowledge_units": [
     {
       "id": "U01",
@@ -36,8 +36,13 @@
     {
       "id": "U05",
       "title": "§5 线程池接纳、队列、拒绝及容量推导",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "原§5.1–5.4原位重写；参数、Worker/firstTask、ctl及重检查、三类队列及拒绝策略、工厂、线程数和队列预算覆盖；正确原配置保留。",
+        "Java 21 API与OpenJDK 21u资料核验；JDK21.0.13.1源码启动器实际执行PoolAdmissionDemo，24状态断言+3组拒绝断言通过，输出已入正文。",
+        "完整T1–T8状态表、变队列、Future静默丢弃/调用者死锁反例、连续面试问答；性能章/参考章交叉引用实际路径；8个围栏平衡。",
+        "仅本知识单元通过，整章尚未验收；旧实验和来源章节待最终统一整理。"
+      ]
     },
     {
       "id": "U06",
@@ -89,10 +94,10 @@
     }
   ],
   "pending_issues": [
-    "原文保留正确细节，但许多章节缺可控交错和参数/结果推演；逐节复审。",
-    "先深入线程池接纳顺序、队列差别及有界实验；再补同步工具、锁与JMM等。",
-    "避免重复参考文件队列详解和后续03异步、04 JVM、05性能可靠性章节；通过跨章引用保留边界。"
+    "其余12单元待逐节复审重写；尤其§8同步工具只有概括，需要精确状态变化，§3等待条件/AQS和§9等待关系需要具体Scenario。",
+    "§13旧验证声明仍称未执行；源码启动器现已可用，待最终复核运行CasStockDemo及可运行示例，更新整章验证范围。",
+    "§14–17需按重写后的知识单元补完整追问、自测、速记和来源检查，整章通过之前不得发布。"
   ],
-  "next_action": "U05：补齐接纳状态表、线程池实现分支及拒绝策略的具体反例，验证最小实验；整章未通过不得发布。",
+  "next_action": "复审U08：Semaphore许可计数、CountDownLatch的计数/await/超时/中断/失败及CyclicBarrier可复用/破坏语义，用数字/实际测试推演；关联U06同池父子依赖。",
   "final_review": "PENDING"
 }
