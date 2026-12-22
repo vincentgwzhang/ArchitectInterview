@@ -237,6 +237,19 @@ Loading找到类的二进制表示并创建对应运行时类型；不要求来�
 
 Initialization执行类初始化方法<clinit>，源自静态字段初始化器和静态代码块，顺序受声明与继承规则约束。构造器<init>初始化实例，不是<clinit>；同类可以有很多实例，但每个运行时类的初始化只会成功完成一次。
 
+**从 class 文件到第一次调用：** 假设 A.run() 调用 B.calc(int)，B 中有 static int counter=5，定义加载器均为 L。
+
+| 阶段 | 对象/状态变化 | 条件变化或失败 |
+|---|---|---|
+| Loading | L 定位 B 的二进制、定义运行时类型 B@L，形成 Class 镜像并建立运行时常量池 | 找不到显式 loadClass 请求 → ClassNotFoundException；格式不合法可抛 ClassFormatError |
+| Verification | 对 class 格式约束、操作数栈与类型等作验证 | 例如指令试图以引用值做整数加法且类型不匹配 → VerifyError；不是业务参数校验 |
+| Preparation | 普通静态字段 counter 具有默认 int 值0，尚未执行 "=5" | 默认值并非业务发布成功；不同 Java class 对象各一份静态状态 |
+| Resolution | A 对 B.calc:(I)I 的符号引用转为目标运行实体并作访问/链接检查 | 运行时 B 版本删除该方法 → NoSuchMethodError；调用方编译成功仍会链接失败。解析可按需进行 |
+| Initialization | 首次主动使用 B 执行其 <clinit>，counter=5，成功后可被其他线程正常使用 | 初始化器异常 → erroneous（第六节） |
+| Execution | invokestatic 进入 B.calc 的方法帧 | 后续调用不重复执行类初始化 |
+
+常量变量与普通字段区分：class 文件中 ConstantValue 属性供 VM 在类初始化早期设定常量字段值（JVMS §5.5，在初始化其父类之前），普通 static int 则通常由 <clinit> 字节码写入。不能依靠观察普通反射读取到“准备阶段的0”来做实验，因为普通静态反射读取本身可能触发初始化。常量池里的 Methodref 含目标类、方法名、描述符；若 B.calc(int) 改为 calc(long)，旧 A class 文件仍寻找 (I)I，不会重新执行 Java 源码重载选择。修复是部署兼容版本或同时重新编译消费者，不是捕获 NoSuchMethodError 循环重试。
+
 ### 5.2 什么操作触发初始化
 
 new实例、调用该类声明的静态方法、读写该类声明的非编译期常量静态字段等主动使用会触发相应初始化；反射某些操作也会触发。引用子类名读取实际由父类声明的静态字段，不能据此断言子类也初始化。
@@ -244,6 +257,20 @@ new实例、调用该类声明的静态方法、读写该类声明的非编译�
 类字面量Foo.class不等于初始化Foo；Class.forName(name)通常触发初始化，带initialize=false与明确加载器的重载可只加载/链接相关处理而不主动初始化；ClassLoader.loadClass通常不主动初始化。数组类型创建也不能简单说成初始化元素类。
 
 常量内联是陷阱：static final int VERSION=1可作为常量变量被调用方内联，读它未必初始化声明类；static final Integer BOXED=1不是同样的编译期常量。更新提供方常量但不重编译消费者，可能仍读取旧内联值。
+
+**触发矩阵：** 假设每行都在新 JVM，Parent 声明 static int x=9、static final int C=7；Child extends Parent，自己声明 static int y=8。父子静态块分别打印 P/C；接口 I 另有 static int z=init()，且未声明 default method。
+
+| 第一条操作 | 初始化输出/结果（假设无其它先行主动使用） | 原因 |
+|---|---|---|
+| Child.class / new Child[2] | 无 P/C；得到 Class/数组 | 加载或创建数组类不初始化元素类 |
+| Class.forName("Child", false, L) | 无 P/C；取得 Class | 不请求初始化 |
+| int k=Child.C | 无 P/C；k=7 | 编译期常量，消费者可直接取值 |
+| int k=Child.x | P；k=9 | 真正声明字段的 Parent 初始化 |
+| int k=Child.y / new Child() | P→C；k=8 或新实例 | Child 主动使用，先初始化父类 |
+| Class.forName("Child", true, L) | P→C | 明确请求初始化 |
+| I.z | I 对应初始化；不因继承关系初始化所有 superinterfaces | 接口初始化规则与类不同 |
+
+类初始化还要求先初始化相应声明 default method 的超接口（包括规范规定的合成 default 方法情形）；仅 implements 一个没有 default 方法的接口通常不导致接口初始化。反例：Parent 与 Child 的静态块并非每次 new 都打印。常量兼容性：Library.VERSION=1 编译 Consumer 后只替换 Library 为 VERSION=2，原 Consumer 可能继续输出1；改成 static int version() 返回值或重新编译 Consumer 才让调用方观察到新的实现。这是二进制兼容/部署问题，不是 CPU 缓存陈旧。
 
 ### 5.3 Parent Delegation的收益与边界
 
@@ -253,6 +280,72 @@ JDK常见加载器包括Bootstrap、Platform、Application及自定义加载器�
 
 类型身份由二进制名称和定义加载器等运行时规则决定。两个加载器各定义com.example.Plugin，哪怕字节完全相同，也可能不能互相强转；ClassCastException里两边类名一样时，要查加载器而不只查包名。
 
+JDK9+（本章 JDK21）通常层级为 Bootstrap → Platform → Application，箭头表示父到子；调用 loadClass 往父方向委托。JDK8 的 Extension loader 不能原样套到模块化 JDK。父优先算法的示意如下（简化正常路径，不是完整并行加载源码）：
+
+~~~text
+loadClass(name, resolve):
+  在加载锁下:
+    c = findLoadedClass(name)
+    若 c 为空:
+       先尝试 parent.loadClass(name)（parent=null 时 VM bootstrap）
+       若父端找不到 (ClassNotFoundException)，c = findClass(name)
+    若 resolve=true，则 resolveClass(c)
+    返回 c
+~~~
+
+findClass 负责自定义来源的查找，通常调用 defineClass(name, bytes, offset, length)；loadClass 决定查找流程。只覆盖 findClass 可以保留父委派。解析 resolveClass 不等同于初始化。定义加载器（defining loader）真正创建类，发起加载器（initiating loader）可能只是委托；若 L1 与 L2 都委派到同一个父 P，所得 Class 相同。若在一个 L 中再次定义相同二进制名，一般得到 LinkageError，而非“覆盖旧类型”。数组运行时类由 JVM 创建，引用数组的定义加载器随元素类型，故 Plugin@L1[] 与 Plugin@L2[] 也不是同类型。
+
+**实验 LoaderIdentityLab（JDK21，独立临时目录、仅生成一份本地教学 class，结束删除）。** 同一份字节由两个不同定义加载器加载，各有 static count，调用一次分别得到 1 与 1。第二次调用第一个类得到2。使用 Class.cast 证明另一对象不能强转。这里直接 define 目标名用于展示身份，不是生产子优先加载器。
+
+~~~java
+import java.nio.file.*;
+import javax.tools.ToolProvider;
+
+public class LoaderIdentityLab {
+    static class L extends ClassLoader {
+        Class<?> define(byte[] bytes) {
+            return defineClass("Payload", bytes, 0, bytes.length);
+        }
+    }
+    public static void main(String[] args) throws Exception {
+        Path dir = Files.createTempDirectory("loader-lab");
+        Path src = dir.resolve("Payload.java"), cls = dir.resolve("Payload.class");
+        try {
+            Files.writeString(src, "public class Payload { static int n;"
+                    + " public static int next(){return ++n;} }");
+            var compiler = ToolProvider.getSystemJavaCompiler();
+            if (compiler == null) throw new IllegalStateException("need JDK compiler");
+            if (compiler.run(null, null, null, "-d", dir.toString(), src.toString()) != 0)
+                throw new AssertionError("compile failed");
+            byte[] bytes = Files.readAllBytes(cls);
+            L l1 = new L(), l2 = new L();
+            Class<?> a = l1.define(bytes), b = l2.define(bytes);
+            System.out.println("sameName=" + a.getName().equals(b.getName())
+                    + ", sameClass=" + (a == b));
+            System.out.println("count=" + a.getMethod("next").invoke(null)
+                    + "," + b.getMethod("next").invoke(null)
+                    + "," + a.getMethod("next").invoke(null));
+            Object obj = b.getConstructor().newInstance();
+            System.out.println("isInstance=" + a.isInstance(obj));
+            try {
+                a.cast(obj);
+                throw new AssertionError("cast should fail");
+            } catch (ClassCastException expected) {
+                System.out.println("cast=ClassCastException");
+            }
+            System.out.println("sharedObjectClass="
+                    + (l1.loadClass("java.lang.Object") == l2.loadClass("java.lang.Object")));
+        } finally {
+            Files.deleteIfExists(cls);
+            Files.deleteIfExists(src);
+            Files.deleteIfExists(dir);
+        }
+    }
+}
+~~~
+
+结果推导：sameName=true 但 sameClass=false；count=1,1,2；isInstance=false；cast=ClassCastException；sharedObjectClass=true。两个 Payload 各自独立初始化；java.lang.Object 经父委派共享。将实现改为两加载器都向一个能加载 Payload 的共同父级委派，就会得到同一个类型与同一份 count。
+
 ### 5.4 插件边界如何落地
 
 稳定SPI接口由共同父级加载器定义，各插件加载自己的实现与私有依赖；跨边界传父级可见接口或稳定DTO，而非泄露插件私有类。SPI即Service Provider Interface，用来约定可插拔实现的调用契约。
@@ -260,6 +353,10 @@ JDK常见加载器包括Bootstrap、Platform、Application及自定义加载器�
 线程上下文类加载器（TCCL）允许某些框架/服务发现从调用上下文查找实现，解决父级代码需要发现子级实现的问题，但不能把它当所有加载都自动倒置。临时切换TCCL应finally恢复，避免线程池任务影响下一任务及阻止插件卸载。
 
 热加载不同版本需要管理版本隔离、线程、资源与引用图；“新建ClassLoader就完成热部署”忽略了旧版本的生命周期，也可能让类数量与Metaspace不断上涨。
+
+具体设计：宿主 P 定义 interface Transformer { String convert(String input); }；插件 L1 私有依赖 Json v1、L2 私有依赖 Json v2，分别定义实现 Impl@L1、Impl@L2。只要接口解析到 Transformer@P，宿主可通过同一接口调用两个实例；若在子优先名单内错误包含 Transformer，每个插件定义了自己的 Transformer，则即使方法签名相同，宿主强转也失败。把契约包设为父优先，隔离名单只含插件实现及冲突依赖；跨边界只传 JDK/父级共有类。若只为进程内版本兼容且插件不可信，加载器本身不是可靠安全沙箱（共享进程资源、线程和权限）；需进程隔离及协议边界。
+
+ServiceLoader.load(Transformer.class) 默认使用当前线程的 TCCL 发现服务；显式 ServiceLoader.load(Transformer.class, loader) 可限定查找加载器，加载器仍需能看见服务接口。插件任务从 TCCL=L1 临时切换 L2，务必 finally 恢复原值；Thread.currentThread().getContextClassLoader()/setContextClassLoader() 操作的是发起服务查找用的上下文，而非改变已定义的类身份。长期缓存 ServiceLoader 或其返回实例也可能保留插件（见第七节）。
 
 ## 六、类初始化的同步、失败与死锁
 
@@ -278,17 +375,50 @@ final class ClientRegistry {
 
 第一次访问Holder.INSTANCE触发Holder初始化。若构造器连接远端并长期阻塞，所有等待者都受影响；懒加载也把首次成本转嫁到请求，不一定优于受控启动与预热。
 
+初始化是一套每个运行时类独立的状态机（JLS §12.4.2）。不是从 <clinit> 开始到结束一直持有普通 Java synchronized 锁；VM 通过对应的初始化锁与状态协调等待、释放再执行初始化。以下是语义级推演：
+
+~~~text
+未初始化 --T1获得初始化资格--> INITIALIZING(owner=T1)
+  T1自身递归请求同一类：正常返回，不重复初始化
+  T2主动请求：等待T1完成，醒来重新检查状态
+  成功 → INITIALIZED，通知等待者，T2继续
+  失败 → ERRONEOUS，通知等待者，T2得到NoClassDefFoundError
+~~~
+
+假设 Holder.INSTANCE 需要构造 200 ms（教学时长）：t=0 T1 读取 Holder.INSTANCE，t=10ms T2 读取，T2 等至 T1 成功完成才可正常得到同一实例；不允许 T2 从普通访问看到还处于默认 null 的 Holder.INSTANCE。若初始化内部同一线程递归访问自身或相互依赖的类，则可观察尚未写入的默认值，不能把“等待其他初始化线程”套到该情况。
+
+~~~java
+// 可独立放进测试类中；每次新 JVM 从未初始化状态开始
+static class A { static int x = B.y + 1; }
+static class B { static int y = A.x + 1; }
+~~~
+
+先读 A.x：A.x 初始0；A 开始求 B.y，B 初始化，B 读初始化中的 A.x=0，y=1；返回 A 的表达式，x=2。如果第一次改为读 B.y，则先初始化 B，A读到B.y=0→A.x=1→B.y=2。动态依赖有顺序敏感性，不必出现线程死锁也能得到不同结果；所以别在静态初始化器中互相计算状态。
+
 ### 6.2 失败为什么不能靠重复调用静态方法重试
 
 静态初始化抛出某些异常时，首次使用可能看到ExceptionInInitializerError，类进入错误状态；后续同一运行时类的主动使用可能收到NoClassDefFoundError。这不一定是jar缺失，而可能是类早前初始化失败，必须找第一次cause。
 
 异常本身属于Error时包装规则有差异，不能说所有失败一律包装。错误状态不意味着下一次调用自动重跑<clinit>。需要可重试连接的业务，应把可失败外部初始化设计成明确状态机或受控组件生命周期，不塞进不可恢复的静态初始化器。
 
+失败类型区分（同一运行时类）：
+
+| 失败阶段 | 示例 | 首次失败观测 | 下一步 |
+|---|---|---|---|
+| 显式加载找不到 | L.loadClass("Absent") | ClassNotFoundException | 修路径、可见性；不意味着目标类已进入初始化错误 |
+| 链接不兼容 | 旧调用者引用被删除方法 | NoSuchMethodError | 修二进制版本，不重复调用 |
+| 初始化器抛 RuntimeException | static int x=fail() | ExceptionInInitializerError（cause 是原异常） | 同类后续主动使用 → NoClassDefFoundError |
+| 初始化器直接抛 Error（如 AssertionError） | static int x=failError() | 直接传播该 Error | 同类后续主动使用 → NoClassDefFoundError |
+
+上述包装还受资源不足等规范异常边界影响；实验仅测试 RuntimeException 路径。类的错误状态属于特定运行时 Class；新定义加载器可能产生独立新类并重新初始化，但不应当把重建加载器用作普通远端连接重试。正确替代：类静态字段只保存无副作用的配置/工厂，业务 start() 明确区分 NEW/CONNECTING/READY/FAILED；并发请求通过同一个 Future 等待连接结果；失败完成该 Future、按重试预算建立新尝试，而不是把失败永久绑定 Class。
+
 ### 6.3 互相等待如何卡住启动
 
 线程甲初始化A并等待B，线程乙初始化B并等待A，可能形成类初始化等待环。静态代码块还可能启动新线程并join，而新线程回调该类静态方法，导致新线程等初始化、初始化线程等join。
 
 避免在<clinit>中执行网络调用、复杂锁协议、线程启动与等待。启动依赖用可观察的显式阶段、超时和失败处理管理；加载日志与线程栈可帮助看出谁在初始化谁。类初始化同步不是业务事务，也不替外部副作用提供回滚。
+
+精确等待环场景：T1 已取得 A 初始化资格，T2 已取得 B 初始化资格；A.<clinit> 下一条 getstatic B.value，而 B 另一线程未完成 → T1 等 B；B.<clinit> 下一条 getstatic A.value → T2 等 A。双方都无法到达正常/异常完成通知点。若换成单线程先初始化 A，递归请求 A 由同线程进入，则不形成这个两线程环，却可能得到上面默认值结果。此处不运行故意永久挂起的死锁实验；可用两个隔离子进程和外部超时研究，但线上排障应保留线程转储与类初始化日志。jcmd Thread.print 中可见初始化等待线索，不保证普通 Java monitor 死锁自动检测能发现所有类初始化依赖环。带外部超时的启动组件能显式报错退出；类初始化等待不是可由任意调用者设置超时的公开API。
 
 ## 七、卸载与ClassLoader Leak：为什么重部署后内存不回落
 
@@ -299,6 +429,18 @@ final class ClientRegistry {
 卸载流程需要停止接纳、取消并等待任务、注销监听器/驱动/指标、清理线程本地与TCCL、关闭加载器相关资源并去掉外部引用。URLClassLoader.close释放其打开的文件资源，不等于强制卸载所有类。关闭文件、删除引用和实际GC是不同动作。
 
 诊断要对比重复部署后的加载器数量、类数量、元空间基线及到根路径；类不断新增但同一加载器仍业务存活，可能是动态代理/脚本类无界生成，而不一定是旧加载器泄漏。修复需分清“旧版本留住”还是“现版本无限造类”。
+
+**三次热更新的引用图。** P 是宿主长期存活加载器，插件 v1→v2→v3 每次创建新加载器 L1/L2/L3，各含 5000 个类（假设数量），各自元数据总量假设20 MiB。当前插件只有 L3 应活：
+
+~~~text
+活线程 T → contextClassLoader → L1  → classes/镜像
+宿主 P → registry → listener@L2 → Class<Impl>@L2 → L2
+宿主 P → current → impl@L3 → L3
+~~~
+
+若只 L1.close()，T 仍保持 L1；L2 即使没有请求执行，注册表仍持有监听器。三批元数据可能合计60 MiB（另计共享元数据等，不是实测）。修复：把 T 的 TCCL 恢复 P，注销 L2 的 listener 并确认任务已完成，释放跨版本缓存与其他外部路径。旧 L1/L2 加载器和类具备卸载资格后，需目标 JVM 在支持类卸载的 GC 周期处理，不承诺立即减少40 MiB RSS。普通类只有定义加载器可以回收时才有资格卸载；bootstrap 定义的普通类不会如此卸载。JDK21 hidden class 有专门较弱生命周期规则，不应把普通类的规则扩展成全部动态类。
+
+对比证据：连续三次部署若 VM.classloader_stats 看到 L1、L2、L3 同时存在且 retained path 来自 TCCL/注册表，优先修引用。若始终只有 L3，但每次请求生成新代理类且没有复用、ClassLoadingMXBean 的当前已加载类数持续上升，则先检查类生成缓存键（按接口组合复用，而非按 requestId 造类）。ClassLoadingMXBean.getTotalLoadedClassCount() 是累计加载数，本身只能增不能作为泄漏证据；getLoadedClassCount() 当前值与 getUnloadedClassCount() 累计值结合时间线判断。卸载、元空间 uncommit 与 RSS 下降仍是三件事。
 
 ## 八、JMM与内存区域：存放位置不能证明并发正确
 
@@ -319,6 +461,10 @@ final class ConfigStore {
 完整构造的不可变Config通过volatile引用发布，读者读取引用获得相应可见性；把current改成普通字段后仅靠“在堆中共享”不足。volatile引用也不使它指向的可变集合内部操作原子。
 
 happens-before包括同一锁释放到后续获取、volatile写到后续读、线程启动及完成检测等关系，并可传递。它不是墙钟时间先后；sleep一秒不等于安全发布。final有构造相关保证，但this逃逸或后续可变字段仍要正确同步。容量排障与并发排障可互相影响，却不能用一种图替代另一种证明。
+
+**发布推演：** T1 调用 replace(20) 构造 B；构造及字段写入先于 volatile current=B。T2 若读取该 volatile 写入的 B，则 B.limit=20 是构造后的值。若读取发生在发布之前，则可返回旧 A.limit=10；因此单次 get 返回的是一个完整版本，但不保证所有读者在同一墙钟瞬间切换。同一次业务操作若调用 store.get() 两次，可能第一次取 A、第二次取 B；需要一致版本时先 Config snapshot=store.get()，此后均读 snapshot。若 Config 增加可变 List 并由后台线程直接 add，volatile current 只为引用发布建立顺序，不保证后续 List 操作原子或无数据竞争；应该构造不可变快照再整体替换，或者对内部变更建立独立同步协议。
+
+final 的特殊构造保证在对象正确构造且未提前逸出时成立；即使普通引用传递存在数据竞争，也不能把 final 字段的保证推广到普通字段、引用内容的后续修改或保证读到最新引用。去掉 volatile 不代表必然发生坏读，只是缺少所需同步保证；不要用循环跑一次成功证明正确。完整 JMM、锁和 CAS 推演见 [02 并发机制](02-线程、线程池、锁、CAS与并发容器.md)。
 
 ## 九、容器资源预算：-Xmx只是其中一项
 

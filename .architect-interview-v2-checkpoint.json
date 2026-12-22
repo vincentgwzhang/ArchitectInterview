@@ -3,11 +3,11 @@
   "path": "04-Java后端架构/01-Java核心与JVM/04-JVM内存模型、类加载与对象生命周期.md",
   "base_commit_sha": "92fa8d30765f5648c0babca590b4d8fafe46e45c",
   "base_blob_sha": "844cb750731212d3bb60def2ed894bcd9d760a2f",
-  "draft_blob_sha": "7122004498aa8836571015a24d625cea9743c095",
+  "draft_blob_sha": "e33e4939abba761e38eb00b16914068a60e4180a",
   "run_token": "v2-2026-12-22T22:32:25.679Z-c1lw62w2zjk",
   "lease_epoch": 4,
-  "checkpoint_seq": 2,
-  "previous_checkpoint_commit_sha": "1547635fc28fcd58f040c4ce848aef2f82fb1c5d",
+  "checkpoint_seq": 3,
+  "previous_checkpoint_commit_sha": "0d4bdef50a01d21ec17c7fef05c6f6570f0e9b8c",
   "knowledge_units": [
     {
       "id": "U1",
@@ -36,20 +36,26 @@
     {
       "id": "U4",
       "title": "§5 类加载/链接/初始化触发和类型身份",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "类阶段和失败、触发矩阵、二进制兼容、父委派算法与SPI/TCCL；LoaderIdentityLab 在OpenJDK21.0.13.1实测同名不同类、计数1,1,2、转型失败及共享Object成功。"
+      ]
     },
     {
       "id": "U5",
       "title": "§6–7 类初始化状态机、错误、死锁和卸载",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "初始化状态机、错误分类、跨线程/单线程依赖；InitLifecycleDemo实际输出符合预期；三版本卸载路径和计数；故意死锁仅推演。"
+      ]
     },
     {
       "id": "U6",
       "title": "§8 JMM与对象发布边界",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "volatile发布前后及一致版本快照，final、后续修改边界；避免跨章重复。"
+      ]
     },
     {
       "id": "U7",
@@ -77,9 +83,9 @@
     }
   ],
   "pending_issues": [
-    "U4–U10待整改",
-    "完整代码需实际验证"
+    "U7–U10待整改",
+    "补充实验记录并复核全文"
   ],
-  "next_action": "类加载/初始化/卸载及发布机制",
+  "next_action": "容器预算、DirectBuffer、OOM和诊断案例",
   "final_review": "PENDING"
 }
