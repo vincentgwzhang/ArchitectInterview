@@ -2562,17 +2562,7 @@
       "10-面试冲刺与检查清单/04-面试前最终检查/04-准备简洁、量化且诚实的项目答案.md",
       "10-面试冲刺与检查清单/04-面试前最终检查/05-保留时间反问架构挑战、团队职责与成功标准.md"
     ],
-    "active": {
-      "path": "04-Java后端架构/01-Java核心与JVM/03-CompletableFuture、虚拟线程与响应式编程.md",
-      "base_commit_sha": "6d54b3e7430fb211542c6e6e4c2db0b15384bb6d",
-      "base_blob_sha": "cee2ac98c647bf36e420938f3f3c28235d00187c",
-      "wip_branch": "architect-interview/v2-wip/fb865057c34b63bb",
-      "run_token": "v2-1797971769268-z6thjf",
-      "lease_epoch": 3,
-      "lease_until": "2026-12-22T20:57:05.777Z",
-      "last_checkpoint_commit_sha": "c59778bf5fa96d6b5316e52a9b0282c12bfc3b9e",
-      "last_checkpoint_seq": 2
-    },
+    "active": null,
     "lease_epoch": 3,
     "lease_duration_seconds": 900,
     "lease_renew_interval_seconds": 300,
@@ -2606,6 +2596,40 @@
         ],
         "commit_sha": null,
         "checkpoint_commit_sha": "1a73660533588c74fe867420368589ce1801a9a1"
+      },
+      "04-Java后端架构/01-Java核心与JVM/03-CompletableFuture、虚拟线程与响应式编程.md": {
+        "path": "04-Java后端架构/01-Java核心与JVM/03-CompletableFuture、虚拟线程与响应式编程.md",
+        "status": "REWRITTEN",
+        "quality_standard_id": "mechanism-scenario-v2",
+        "reviewed_at": "2026-12-22T20:48:55.897Z",
+        "base_blob_sha": "cee2ac98c647bf36e420938f3f3c28235d00187c",
+        "content_blob_sha": "0cc567a3fe215b913cae5537ea849b04edeaf5d0",
+        "coverage": [
+          "§1 异步、非阻塞、任务形状",
+          "§2 创建、执行线程、依赖图与组合",
+          "§2.3–2.4 聚合、竞速、get/join与同池等待",
+          "§3 异常传播、超时、取消与重试",
+          "§4 Java异步实验",
+          "§5 虚拟线程运行机制、版本、许可与生命周期",
+          "§6 Reactive Streams协议、需求、冷热源",
+          "§7 Reactor流水线、调度、资源和上下文",
+          "§8–10 模型选型、容量与排障",
+          "§11–14 完整面试自测、官方来源、全文验收"
+        ],
+        "checks": [
+          "具体P/S/R时间线与关键路径；非阻塞与异步的执行边界",
+          "完成槽、类型与状态、线程执行策略及API版本",
+          "allOf/anyOf时序、失败及首成功算法、get/join与同池等待",
+          "异常操作符状态表、500ms deadline推演、copy与取消分离、重试倍增",
+          "OpenJDK 21.0.13.1 源码启动器运行 FutureCompositionDemo 与 FutureStateLab 退出码0；输出入正文；未测真实网络及性能",
+          "JDK21/24/25版本核验；carrier、每任务执行器、许可、中断、close与上下文的状态推演；VirtualFlowLab虚拟线程与许可断言实测通过。",
+          "Flow协议角色、需求累加、invalid request、取消、冷热源、有限缓冲和字节容量；SubmissionPublisher实际验证需求和丢弃。",
+          "Mono三终态、惰性创建、flatMap/concatMap/有序输出与prefetch、zip空/失败、调度及上下文/取消/资源生命周期；官方Reactor文档核验，示例未运行。",
+          "约束改变导致三模型选型变化，1000RPS/80并发/100ms容量计算与排障因果表；数字仅为推演。",
+          "完整练习+多层追问、逐题自测答案、速记、版本及来源；保留原主题，逐节自足性/反例验收，30围栏平衡、3相对路径存在，无长重复段；三个Java源码启动器实验均通过，未运行项标明。"
+        ],
+        "commit_sha": null,
+        "checkpoint_commit_sha": "b96d0bbf23939f8acf55bf65a09c19bc0c2eb99a"
       }
     },
     "checkpoint_protocol": {
