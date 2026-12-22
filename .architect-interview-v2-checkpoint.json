@@ -3,11 +3,11 @@
   "path": "04-Java后端架构/01-Java核心与JVM/03-CompletableFuture、虚拟线程与响应式编程.md",
   "base_commit_sha": "6d54b3e7430fb211542c6e6e4c2db0b15384bb6d",
   "base_blob_sha": "cee2ac98c647bf36e420938f3f3c28235d00187c",
-  "draft_blob_sha": "4d2e8425f03c20f4060e6955c6c9bded781aaf4c",
+  "draft_blob_sha": "0cc567a3fe215b913cae5537ea849b04edeaf5d0",
   "run_token": "v2-1797971769268-z6thjf",
   "lease_epoch": 3,
-  "checkpoint_seq": 2,
-  "previous_checkpoint_commit_sha": "807c1039ab73210e2a816a8e29c758ad0651cb01",
+  "checkpoint_seq": 3,
+  "previous_checkpoint_commit_sha": "c59778bf5fa96d6b5316e52a9b0282c12bfc3b9e",
   "knowledge_units": [
     {
       "id": "U01",
@@ -52,37 +52,45 @@
     {
       "id": "U06",
       "title": "§5 虚拟线程运行机制、版本、许可与生命周期",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "JDK21/24/25版本核验；carrier、每任务执行器、许可、中断、close与上下文的状态推演；VirtualFlowLab虚拟线程与许可断言实测通过。"
+      ]
     },
     {
       "id": "U07",
       "title": "§6 Reactive Streams协议、需求、冷热源",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "Flow协议角色、需求累加、invalid request、取消、冷热源、有限缓冲和字节容量；SubmissionPublisher实际验证需求和丢弃。"
+      ]
     },
     {
       "id": "U08",
       "title": "§7 Reactor流水线、调度、资源和上下文",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "Mono三终态、惰性创建、flatMap/concatMap/有序输出与prefetch、zip空/失败、调度及上下文/取消/资源生命周期；官方Reactor文档核验，示例未运行。"
+      ]
     },
     {
       "id": "U09",
       "title": "§8–10 模型选型、容量与排障",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "约束改变导致三模型选型变化，1000RPS/80并发/100ms容量计算与排障因果表；数字仅为推演。"
+      ]
     },
     {
       "id": "U10",
       "title": "§11–14 完整面试自测、官方来源、全文验收",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "完整练习+多层追问、逐题自测答案、速记、版本及来源；保留原主题，逐节自足性/反例验收，30围栏平衡、3相对路径存在，无长重复段；三个Java源码启动器实验均通过，未运行项标明。"
+      ]
     }
   ],
-  "pending_issues": [
-    "U06–U10待逐节复审，末尾旧核验说明待统一。"
-  ],
-  "next_action": "虚拟线程、Flow需求、Reactor场景及全文验收",
-  "final_review": "PENDING"
+  "pending_issues": [],
+  "next_action": "整章验收通过，核验远端后以正文和进度同一提交发布默认分支。",
+  "final_review": "PASSED"
 }
