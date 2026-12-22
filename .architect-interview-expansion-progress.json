@@ -2562,21 +2562,42 @@
       "10-面试冲刺与检查清单/04-面试前最终检查/04-准备简洁、量化且诚实的项目答案.md",
       "10-面试冲刺与检查清单/04-面试前最终检查/05-保留时间反问架构挑战、团队职责与成功标准.md"
     ],
-    "active": {
-      "path": "04-Java后端架构/01-Java核心与JVM/02-线程、线程池、锁、CAS与并发容器.md",
-      "base_commit_sha": "2fb7c7339321592e0d61ae38eb9ea271a49e3d94",
-      "base_blob_sha": "c79838dd366c1c8bd5c2f22d99fb5d087a32085a",
-      "wip_branch": "architect-interview/v2-wip/60e7a1ccd57cde5a",
-      "run_token": "manual-v2-1797970282230-6xcwie",
-      "lease_epoch": 2,
-      "lease_until": "2026-12-22T20:31:07.967Z",
-      "last_checkpoint_commit_sha": "a5677c26994ceaee8a38291495ba1dd614f8ee0b",
-      "last_checkpoint_seq": 2
-    },
+    "active": null,
     "lease_epoch": 2,
     "lease_duration_seconds": 900,
     "lease_renew_interval_seconds": 300,
-    "reviews": {},
+    "reviews": {
+      "04-Java后端架构/01-Java核心与JVM/02-线程、线程池、锁、CAS与并发容器.md": {
+        "path": "04-Java后端架构/01-Java核心与JVM/02-线程、线程池、锁、CAS与并发容器.md",
+        "status": "REWRITTEN",
+        "quality_standard_id": "mechanism-scenario-v2",
+        "reviewed_at": "2026-12-22T20:23:29.776Z",
+        "base_blob_sha": "c79838dd366c1c8bd5c2f22d99fb5d087a32085a",
+        "content_blob_sha": "db5979399c871db6b8ecebda3f8890712258a894",
+        "coverage": [
+          "§1 线程、start/run/join/状态与平台线程",
+          "§2 JMM：HB、volatile、原子性、发布和final",
+          "§3 监视器/ReentrantLock、条件等待、AQS、读写锁",
+          "§4 CAS重试、ABA、原子类和LongAdder",
+          "§5 线程池接纳、队列、拒绝及容量推导",
+          "§6 Future结果、异常、取消/中断、关闭与饥饿",
+          "§7 并发Map、阻塞队列及其他并发容器",
+          "§8 Semaphore、CountDownLatch、CyclicBarrier",
+          "§8 ThreadLocal、上下文与线程复用",
+          "§9 死锁、饥饿、活锁、竞态",
+          "§10 虚拟线程基础与版本边界（异步/虚拟线程详见03章）",
+          "§11–12 工程案例、线程/队列预算与故障定位（系统级治理留05子目录）",
+          "§13–17 全文实验、面试连续追问、自测答案、速记、来源及逐节复核"
+        ],
+        "checks": [
+          "13/13知识单元逐节验收；原有标题、知识点、重要配置保留并原位重写。",
+          "OpenJDK 21.0.13.1实际运行PoolAdmissionDemo、CasStockDemo、ConcurrencyMechanisms，全部通过。其余未运行片段正文标明。",
+          "JLS、Java SE 21 API、JDK虚拟线程版本边界官方资料核验；完整场景、反例、连续追问及自测答案；围栏和仓库相对路径检查。"
+        ],
+        "commit_sha": null,
+        "checkpoint_commit_sha": "1a73660533588c74fe867420368589ce1801a9a1"
+      }
+    },
     "checkpoint_protocol": {
       "status": "IMPLEMENTED_IN_AGENTS_AND_REMOTE_SIMULATION_PASSED",
       "simulation_branch": "architect-interview/v2-protocol-test-20261222192846",
