@@ -1,11 +1,15 @@
 {
   "lease_epoch": 2,
-  "token": "B",
-  "lease_until": "2999-01-01T00:00:00Z",
+  "token": null,
+  "lease_until": null,
   "units": {
     "u1": "COMPLETED",
-    "u2": "PENDING"
+    "u2": "COMPLETED"
   },
-  "draft": "unit1 retained",
-  "checkpoint_seq": 2
+  "draft": "unit1 retained; unit2 completed",
+  "checkpoint_seq": 3,
+  "status": "COMPLETED",
+  "reviews": {
+    "mock-file": "completed"
+  }
 }
