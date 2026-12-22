@@ -486,6 +486,20 @@ get(timeout)只限制调用者等待，不自动停止任务。超时后可发�
 
 CompletableFuture的组合可把依赖表达清楚，但默认异步执行常涉及公共ForkJoinPool，阻塞工作应评估专用Executor。orTimeout使Future超时完成，不保证底层工作停止；CompletableFuture.cancel的mayInterruptIfRunning也不能当作中断执行线程的承诺。不要把所有Future类型的取消语义混为一谈。
 
+**FutureTask 的结果状态（Java 21 的语义与典型实现）：** Future 是句柄；submit(Callable) 通常创建 FutureTask，Executor 把 RunnableFuture 放给 Worker。结果、异常、取消是不同的终态，不能把 Future.isDone() 当成成功。
+| 状态/事件 | Future.get | isDone / isCancelled |
+|---|---|---|
+| 正在队列或正在计算 | 阻塞；限时版本可能 TimeoutException | false / false |
+| 任务 return 42 | 42（Runnable 的 submit 通常为 null 或显式给的结果） | true / false |
+| 任务 throw IllegalStateException | ExecutionException，getCause() 是真实异常 | true / false |
+| cancel(false) 成功 | CancellationException；已开始的工作可能仍执行 | true / true |
+| cancel(true) 成功 | CancellationException；尝试中断执行线程 | true / true |
+| get 的调用线程被中断 | InterruptedException，此 Future 状态未必改变 | 不确定 |
+完成后 get 可以反复取结果。实现中 FutureTask 保存终态与 outcome 并唤醒等待者，不必反复执行任务。线程池 execute 的普通 Runnable 抛未捕获 RuntimeException，典型 ThreadPoolExecutor Worker 异常退出并由 handler 报错、池可补 Worker；submit 的 FutureTask 则捕获 Throwable 并保存终态，所以同样抛异常时线程可能继续下个任务、UncaughtExceptionHandler 没有日志。afterExecute 若收到 FutureTask，参数 Throwable 可能为null，应检查已完成 Future 的结果/异常（不阻塞未完成任务）。
+
+Scenario：A任务等 gate(1)，main 调 f.get(50ms) 超时，此时 isDone=false；main 打开 gate，A 返回42，再 get 得42。若 main 改为 f.cancel(true) 并成功，等待中的 gate.await 可能抛 InterruptedException；Future 已取消，但任务 catch 中断仍执行外部写是可能的。任务开始前取消成功时不会执行其业务体，但队列中包装对象未必立即删除，直到被领取或清理。若远端付款在 t=70ms 提交，本地 t=50ms get 超时与 t=60ms cancel 并不能撤销事实。重复支付应携带同一个幂等业务键，查权威结果。
+**追问：** CompletableFuture.orTimeout(50ms) 可以改变 Future 的完成状态，但不像线程中断那样控制执行载体；默认 async 工作者及组合细节见[03异步章节](03-CompletableFuture、虚拟线程与响应式编程.md)。invokeAll(tasks) 等批次完成，限时版本会取消未完成任务，返回 Future 列表仍需逐个检查异常，而不是认为都成功。ExecutorCompletionService 可按完成顺序获取不同任务结果；若任务1慢、2快，按提交顺序 get(1) 会推迟处理2，completion queue 可先取得2。
+
 ### 6.2 正确处理中断
 
 interrupt设置协作取消信号；sleep、wait、BlockingQueue.take等响应中断抛InterruptedException时通常清除标记。当前层能向上抛则传播；不能传播时恢复标记并退出，不能恢复后继续无限工作。
@@ -503,6 +517,8 @@ try {
 ~~~
 
 这里是流程片段，process必须自己遵守取消与资源清理约定。Thread.interrupted读取并清除当前线程标记，isInterrupted只读取；误用前者会把取消信号消费掉。监视器获取本身不提供可中断失败出口，显式锁可选择lockInterruptibly。
+
+**标记和异常轨迹：** T 调 Thread.currentThread().interrupt()，isInterrupted()=true；Thread.interrupted() 返回true且清除，下一次 isInterrupted()=false。若 T 在 sleep/take 阻塞时被其他线程 interrupt，操作一般抛 InterruptedException 并清标记；catch 后直接继续循环，上层取消信号丢失。若 T 正持 monitor，interrupt 不释放 monitor，也不能强制抢占纯计算循环；CPU任务需要定期检查，网络I/O还需对应驱动的 timeout/close。资源清理放 finally；如果捕获 InterruptedException 决定转换成应用异常，通常恢复标记。
 
 ### 6.3 停机与嵌套任务饥饿
 
@@ -528,6 +544,18 @@ ExecutorService停机不自动把shutdownNow返回的Future任务全部标为取
 
 若固定池两个工作线程都运行父任务，父任务又向同池提交子任务并阻塞get，子任务只能在队列等空闲线程，形成线程饥饿死锁。它不一定表现为传统监视器死锁。避免同池阻塞依赖，使用组合、不同资源域或改变任务结构；不能只把池从2调成20掩盖无限嵌套。
 
+| Executor 状态（典型 TPE） | execute 新任务 | 已排队/运行任务 |
+|---|---|---|
+| RUNNING | 按接纳策略处理 | 执行 |
+| SHUTDOWN | 拒绝 | 已接纳队列继续执行；空闲者退出 |
+| STOP | 拒绝 | 尝试中断运行者、不再处理队列 |
+| TIDYING | 拒绝 | Worker=0，执行 terminated hook |
+| TERMINATED | 拒绝 | 清理结束，awaitTermination 可返回 true |
+
+例如 core=max=1，A获得Worker，B/C排队。调用 shutdown 时 D被拒绝，A结束后B、C依次被领取，最终终止；调用 shutdownNow 时 B/C若还在队列会被返回，A被请求中断。返回的是未开始任务列表而非执行成功列表；FutureTask 应按策略取消/记录，保证等待者有明确结果。awaitTermination(5s) 超时不会自动做 shutdownNow。getQueue().isEmpty 只表明此刻没有排队者；A可能仍阻塞，甚至马上有新提交。若要等待一批而继续复用池，应跟踪这批 Future、CountDownLatch 或 CompletionService；仅等待池终止才用 shutdown + awaitTermination，Object.wait 不是 ExecutorService 的任务等待方法。
+
+**同池子任务死锁推演：** fixed(2)中 A、B 各占 Worker，再各提交子任务 a、b 并 Future.get，无空闲线程，队列[a,b]；即使队列容量无限仍无法前进。若改为 cached 且正常建线程，a、b 能被其他Worker执行，但无限创建不可接受，尤其大量父任务。可以将依赖转换成完成回调/同步直接运行子任务（不需要独立并行时），或单独子执行器且容量明确；只有在资源依赖无环、总等待有界时才安全。等待链不仅是锁对象，线程池本身也是资源。
+
 ## 七、并发容器：选择的是操作语义与读取一致性
 
 ### 7.1 ConcurrentHashMap的原子边界
@@ -538,17 +566,45 @@ putIfAbsent、compute、merge可表达单键复合操作。用containsKey再put�
 
 Map线程安全不使值对象自动安全：Map<K, ArrayList<V>>中的ArrayList仍需同步或改用不可变值/并发结构。遍历通常弱一致，可见部分并发更新，不是全局快照；size也不适合在并发写时决定严格配额。跨两个键转账需要更高层协议，单键compute不是跨键事务。
 
+**API 状态表：** 初始 map={a:10}。所有操作按表顺序，Integer不可变。
+| 调用 | 返回值 | map |
+|---|---|---|
+| putIfAbsent("a",20) | 10 | {a:10} |
+| putIfAbsent("b",5) | null | {a:10,b:5} |
+| merge("a",2,Integer::sum) | 12 | {a:12,b:5} |
+| computeIfPresent("b",(k,v)->v*2) | 10 | {a:12,b:10} |
+| replace("a",10,99) | false | 不变 |
+| compute("a",(k,v)->null) | null | {b:10} |
+| computeIfAbsent("c",k->null) | null | {b:10} |
+两个线程同时 read get("a")=10，再各 put 11，会丢一次更新。改 merge("a",1,Integer::sum)，初始10且两次均成功最终12。computeIfAbsent 用于生成一个映射值，不是业务事件去重；回调抛异常不建立映射，下次会再调用。对 ConcurrentHashMap 的单键原子更新，现代 OpenJDK 使用 CAS 插入空桶、桶级同步等协调非空桶更新，扩容时线程协助迁移；读取通常无锁，不能推导所有键可同时冻结。普通 HashMap 的哈希定位、树化在第一篇；本节关注并发契约。
+Map<String,List<String>> 中两个线程同时 `computeIfAbsent("a",k->new ArrayList<>()).add(message)`，只有映射建立原子，不保证 add 原子；有界读多写少可改 CopyOnWriteArrayList，或 compute 中复制并替换不可变 List（O(n)），也可让 per-key 单线程所有。跨键余额 A=100、B=0，先A.compute扣10、再B.compute加10，观察者可看到90+0=90；进程崩溃永久缺第二步。要保护总额需共同锁住两键/数据库事务，并避免外部副作用放进 map 回调。
+
 ### 7.2 BlockingQueue与生产消费
 
 有界队列限制积压，但背压取决于操作：offer立即失败，限时offer有限等待，put等待空间或中断；消费poll返回缺失，take等待。生产者应把满队列反馈为限流、等待或明确失败，而不是无限重试占CPU。
 
 入队前对元素的写可见于取得元素的消费者；入队后生产者继续修改同一可变对象，仍可能竞争。可传递不可变任务或移交所有权。队列线程安全也不等于任务可靠：消费者取出后崩溃会丢失内存任务，需持久消息系统与确认机制满足相应可靠性要求。
 
+**队列 API 推演：** 容量2的 ArrayBlockingQueue，add A、put B，当前[A,B]。
+| 操作 | 满时/空时行为 | 该场景 |
+|---|---|---|
+| add(C) | 满抛 IllegalStateException | 队列不变 |
+| offer(C) | 满返回false | 队列不变 |
+| offer(C,50ms) | 等有限时间 | 无消费者时false |
+| put(C) | 等到空间或中断 | main 单线程调用且无消费者会卡住 |
+| take() | 空则等 | 消费 A 后[B]，若有等待生产者则可放 C |
+| peek/element | peek 空为null；element 空抛 NoSuchElementException | 非空均读头不移除 |
+| poll/remove() | poll 空为null；remove 空抛 NoSuchElementException | 非空均移除头 |
+| poll(50ms) | 空等有限时间 | 直到有元素或返回null |
+队列不允许null，便于区分无元素。ArrayBlockingQueue 使用数组、固定容量；LinkedBlockingQueue 链节点、可设容量；SynchronousQueue 直接交接无容量。更全面对比及背压见第一篇和本章第5节，避免重复线程池调度。若消费者 take 后进程崩溃，队列已经移除任务，没有自动 ACK/重投；持久消息系统需额外的提交协议。
+
 ### 7.3 CopyOnWriteArrayList与其他结构
 
 CopyOnWriteArrayList写时复制并发布新数组，迭代者持有旧快照，适合数量有限、读远多于写的监听器名单。它避免遍历与修改互相阻塞，但写入O(n)、瞬时双份数组与旧快照保留会增加内存和GC；修改后已有迭代器不会立即看见新监听器，迭代器也不支持remove。
 
 ConcurrentLinkedQueue适合非阻塞FIFO，容量不受其自身上限保护；不需要等待不等于不需要过载控制。ConcurrentSkipListMap支持并发排序和范围查询，通常比纯哈希查找付出更多结构成本。容器应按顺序、容量、等待、快照与复合更新要求选，而非都换成名字带Concurrent的类。
+
+具体快照：list=[A,B]，T1读取 Iterator i，T2 set(0,C) 再 add(D)，当前 list=[C,B,D]；i仍返回 A,B，新的 iterator 返回 C,B,D。即使 i 创建时没有遍历，快照也固定；但若元素 A 自身是可变对象，它的字段变化仍可被两个快照观察，复制的是引用数组不是深拷贝。监听器列表100个元素、每秒10次写会复制约1000个引用/秒（仅量级，实际随操作）；若每秒10000次写则约100万引用/秒并产生大量数组，优先其他方案。ConcurrentLinkedQueue 的 size 在并发扫描时可能昂贵且不准确；若严格限制100个任务，使用有界队列而不是 if(size<100) offer。ConcurrentSkipListMap 可 floorEntry/ceilingEntry/range 查询但范围遍历非全局一致快照。
 
 ## 八、同步工具与上下文：限制资源、等待完成和隔离身份
 
@@ -635,7 +691,7 @@ W2: B 等 gate=0 ─┴─ C 才能释放 gate，但 C 在队列
 
 **连续追问：** CountDownLatch(-1) 与 Semaphore(-1) 都会抛异常吗？不，前者非法，后者允许以负计数表达许可欠账。若完成事件是第三个排队任务，它为何不运行？Worker 被两个 await 占用，队列不会主动创建线程（Fixed 配置），需要改变依赖图。若任务被拒绝，finally 是否保证 countDown？不会运行，必须由接纳方单独处理。
 
-### 8.4 ThreadLocal泄漏与跨请求污染
+### 8.4 ThreadLocal 泄漏与跨请求污染
 
 ThreadLocal给每个线程独立值，不是让同一对象自动线程安全。线程池线程活得久，请求结束不remove会让下个任务沿用前个用户/租户身份，这是正确性和安全问题。典型实现中键弱引用不代表值能立刻回收：存活线程内的过期条目可能继续持有值，直到后续清理。
 
@@ -670,6 +726,8 @@ worker Thread -> ThreadLocalMap -> Entry
 
 本地锁只能协调共享同一锁对象的线程。多个服务节点、数据库事务与外部付款要在权威资源上保证条件更新、隔离与幂等；本地锁对进程崩溃也没有恢复协议。把分布式问题错当线程问题，是架构面试的重要扣分点。
 
+**死锁状态与打破条件：** T1 持有 L1，T2 持有 L2；T1等待L2、T2等待L1。持有且等待、互斥、不能强制夺取、循环等待四个条件同时成立。固定所有线程按 L1→L2 顺序获取：T2 若尚未取得L1就不持有L2，环被打破。若两把锁必须动态确定，可按稳定账户ID排序（ID相同只获取一次），而不是用可能碰撞的 hashCode 决定不一致顺序。若使用 tryLock 获取第二把失败，应 finally 释放第一把；同时限时/退避否则同步竞争可能活锁：两线程各拿一把、都失败释放、又同步拿回原锁，CPU忙而余额未改变。随机退避降低概率，不保证单线程有界成功。线程池饥饿例不需要 monitor 环，ThreadMXBean.findDeadlockedThreads 不保证发现任务依赖环。
+
 ## 十、虚拟线程：释放等待成本，不放大下游能力
 
 JDK 21正式提供虚拟线程（Virtual Thread），大量任务可在等待兼容阻塞I/O时让出载体线程（Carrier Thread，实际执行Java代码的平台线程）。它减少每任务绑定OS线程的成本，不让CPU代码更快，也不创造数据库连接或第三方配额。
@@ -679,6 +737,8 @@ JDK 21正式提供虚拟线程（Virtual Thread），大量任务可在等待兼
 版本边界很重要：JDK 21中，虚拟线程在某些synchronized和native相关阻塞路径可能被固定在载体上（Pinning）；后续JDK已改变监视器相关行为，不能把21的所有限制套在25。Oracle JDK 25指南已不把synchronized列为固定原因，仍说明native方法或外部函数相关固定情形。选择锁仍先看语义、实际JFR证据与目标JDK，不为“虚拟线程必定不能用synchronized”做机械替换。
 
 迁移时核查线程本地大对象、驱动与客户端兼容性、取消超时、连接限制及观测能力；JDK 21传统线程dump对虚拟线程展示与专用dump能力不同，应使用目标JDK支持的工具。结构化并发等API有版本与预览边界，本章不依赖它们实现生产方案。
+
+**资源数字**：教学假设1000个请求，平均每个等待外部调用200ms、计算2ms；平台固定池50，一次最多50个执行，理想仅约50/0.202≈247次/秒；每任务虚拟线程在等待时可释放载体，但如果下游只有50条连接，吞吐仍被50/0.2≈250次/秒约束。若一次启动1000个虚拟线程，950个可能等待许可，内存中的请求、超时计时器仍存在。API `Executors.newVirtualThreadPerTaskExecutor()` 每次任务一个虚拟线程；`Thread.ofVirtual().start(...)` 创建并启动，`isVirtual()` 可判断。不要用固定池复用虚拟线程去控制下游占用，先用 Semaphore 或实际连接池限制资源并在入口限量。JDK24 的 JEP 491 改进 synchronized 导致的 pinning，JDK25指南仍列 native/foreign 调用等限制；不将后续改进套用到JDK21。此处是执行模型边界，完整异步方案见[03章节](03-CompletableFuture、虚拟线程与响应式编程.md)。
 
 ## 十一、工程案例：给慢下游加并发，怎样避免拖垮交易
 
@@ -690,6 +750,8 @@ JDK 21正式提供虚拟线程（Virtual Thread），大量任务可在等待兼
 
 拒绝应映射为可观察的业务降级或明确失败，不能静默返回全空报价伪成功。监控每供应商排队时间、调用时间、许可占用、超时/拒绝/取消和有效结果比例。资源隔离保护其他供应商，但会增加配置与常驻预算，需要按依赖风险维护。
 
+具体时间线（假设三个供应商可以独立查询，业务允许2家返回）：t=0同时发 A/B/C，A在80ms返回，B在120ms返回，C阻塞2000ms；如果2家已足够，可在120ms结束，不需等到300；若需等待第三家但允许截止时部分结果，在300ms返回A/B并标记C超时、请求取消，剩余调用仍可能在远端继续。若C每秒1000次且持续2s，所需同时占用约2000；给C最多200许可，则稳定理想约100次/秒，另900次/秒应快速拒绝/降级，而不是在同一池排队直到客户端超时；A/B的配额不能被C借走。若业务必须三家全到，部分结果不能伪装成完整成功，需返回明确定义的失败。用相同请求ID和下游幂等标识跟踪未知结果；不自动重试加剧C过载。
+
 ## 十二、排障与性能验证：dump、JFR和指标如何互证
 
 ### 12.1 先看症状，再找资源链
@@ -699,6 +761,13 @@ JDK 21正式提供虚拟线程（Virtual Thread），大量任务可在等待兼
 Thread Dump（线程转储）看多次快照中的线程栈和锁拥有者：大量线程等同一锁，查持有者；大量线程等Future，追子任务是否还在同池队列；都在套接字读取，核查客户端超时和下游。一次WAITING可能完全正常，不应直接杀进程。
 
 JFR（Java Flight Recorder）以事件方式观察执行、锁竞争、分配和阻塞等，结合目标JDK事件及采样配置分析。不要凭“没看到事件”断言无竞争，阈值和采样可能遗漏。CPU忙的CAS自旋可能表现为热点代码而非锁等待，需结合栈与CPU采样。
+
+**排障 Scenario（假设指标）：** 池 core=max=8、queue=100，连续三次快照 poolSize=8/active=8/queue=100，完成数每秒0，CPU总利用率10%，拒绝持续升高。不要先加CPU。看三次 dump：
+~~~text
+quote-1..8: WAITING -> FutureTask.get -> ParentTask.call
+queue: 100 child tasks, no remaining worker
+~~~
+结论是假设父子同池饥饿，不是CPU瓶颈；移除同池同步依赖后验证完成计数增加、队列下降。若线程栈反而都在 Socket.read，父子解释不成立，检查下游调用时间/连接池等待/读超时；若CPU高且栈在CAS重试，查同一热键，考虑分片计数或有界锁等待。常用 JDK 工具命令示意（未在生产进程运行）：jcmd <pid> Thread.print -l（平台线程/锁），jcmd <pid> JFR.start name=conc settings=profile duration=30s filename=conc.jfr，jcmd <pid> Thread.dump_to_file -format=json threads.json（JDK21+按工具帮助确认，便于虚拟线程）。这些是诊断快照/采样，不是每个线程的完整历史。
 
 ### 12.2 验证正确性与吞吐是两类工作
 
@@ -758,9 +827,117 @@ public class CasStockDemo {
 
 实验只提交8个短任务，所以这里固定池的默认队列有明确实验负载上界，不意味着推荐生产入口无界排队。accepted与stock分别更新，运行中同时读取不能当它们是原子快照；所有任务结束后才验证配套不变量。若模拟任务抛异常，程序应失败而不是吞掉后打印通过。
 
-验证限制：本次环境有OpenJDK 21运行时但没有javac/jshell，以上Java示例未编译运行，已人工检查导入、异常路径、等待与退出。不得将期望输出宣称为实测结果；生产锁性能、虚拟线程和故障行为仍需在目标环境验证。
+本轮在隔离 OpenJDK 21.0.13.1 源码启动模式（java CasStockDemo.java）实际运行，输出 remaining=0, accepted=1000，退出码0。第5节 PoolAdmissionDemo 同样复跑通过。下面第二组实验把第六至八节的 API 状态和 ABA、容器语义变成实际断言；保存 ConcurrencyMechanisms.java，使用 Java 21 执行 java ConcurrencyMechanisms.java。
 
-## 十四、面试完整回答与深入追问
+~~~java
+import java.util.concurrent.*;
+import java.util.concurrent.atomic.*;
+import java.util.concurrent.locks.*;
+import java.util.*;
+
+class ConcurrencyMechanisms {
+    static void check(boolean b) { if (!b) throw new AssertionError(); }
+    static void latch() throws Exception {
+        CountDownLatch done = new CountDownLatch(2);
+        int[] values = new int[2];
+        ExecutorService p = Executors.newFixedThreadPool(2);
+        try {
+            check(!done.await(0, TimeUnit.MILLISECONDS));
+            p.submit(() -> { values[0] = 100; done.countDown(); });
+            p.submit(() -> { values[1] = 200; done.countDown(); });
+            check(done.await(5, TimeUnit.SECONDS));
+            check(values[0]+values[1]==300);
+            done.countDown();
+            check(done.getCount()==0 && done.await(0, TimeUnit.MILLISECONDS));
+        } finally { p.shutdownNow(); }
+        try { new CountDownLatch(-1); throw new AssertionError(); }
+        catch (IllegalArgumentException expected) {}
+    }
+    static void semaphore() throws Exception {
+        Semaphore s = new Semaphore(2);
+        s.acquire(2);
+        check(s.availablePermits()==0 && !s.tryAcquire());
+        s.release();
+        check(!s.tryAcquire(2) && s.availablePermits()==1);
+        check(s.tryAcquire() && s.availablePermits()==0);
+        s.release(2);
+        check(s.availablePermits()==2);
+        s.release(); // deliberate bug
+        check(s.availablePermits()==3);
+    }
+    static void barrier() throws Exception {
+        AtomicInteger cycles = new AtomicInteger();
+        CyclicBarrier b = new CyclicBarrier(2, cycles::incrementAndGet);
+        ExecutorService p = Executors.newSingleThreadExecutor();
+        try {
+            for (int i=0;i<2;i++) {
+                Future<Integer> other = p.submit(() -> b.await(5, TimeUnit.SECONDS));
+                int mine = b.await(5, TimeUnit.SECONDS);
+                check(mine + other.get(5,TimeUnit.SECONDS)==1);
+            }
+            check(cycles.get()==2);
+            try { b.await(0, TimeUnit.MILLISECONDS); throw new AssertionError(); }
+            catch (TimeoutException expected) {}
+            check(b.isBroken());
+            try { b.await(); throw new AssertionError(); }
+            catch (BrokenBarrierException expected) {}
+            b.reset(); check(!b.isBroken());
+        } finally { p.shutdownNow(); }
+    }
+    static void futureAndContext() throws Exception {
+        ExecutorService p = Executors.newSingleThreadExecutor();
+        CountDownLatch gate = new CountDownLatch(1);
+        ThreadLocal<String> local = new ThreadLocal<>();
+        try {
+            Future<Integer> f = p.submit(() -> { gate.await(); return 42; });
+            try { f.get(0,TimeUnit.MILLISECONDS); throw new AssertionError(); }
+            catch (TimeoutException expected) { check(!f.isDone()); }
+            gate.countDown();
+            check(f.get(5,TimeUnit.SECONDS)==42);
+            Future<Integer> bad = p.submit(() -> { throw new IllegalStateException("bad"); });
+            try { bad.get(5,TimeUnit.SECONDS); throw new AssertionError(); }
+            catch (ExecutionException expected) {
+                check(expected.getCause() instanceof IllegalStateException);
+            }
+            p.submit(() -> local.set("tenant-A")).get(5,TimeUnit.SECONDS);
+            check(p.submit(local::get).get(5,TimeUnit.SECONDS).equals("tenant-A"));
+            p.submit(local::remove).get(5,TimeUnit.SECONDS);
+            check(p.submit(local::get).get(5,TimeUnit.SECONDS)==null);
+        } finally { gate.countDown(); p.shutdownNow(); }
+    }
+    static void abaAndContainers() {
+        Object a = new Object(), b = new Object();
+        AtomicStampedReference<Object> ref = new AtomicStampedReference<>(a,1);
+        check(ref.compareAndSet(a,b,1,2));
+        check(ref.compareAndSet(b,a,2,3));
+        check(!ref.compareAndSet(a,b,1,2));
+        ConcurrentHashMap<String,Integer> m = new ConcurrentHashMap<>();
+        check(m.putIfAbsent("a",10)==null);
+        check(m.putIfAbsent("a",20)==10);
+        check(m.merge("a",2,Integer::sum)==12);
+        check(m.compute("a",(k,v)->null)==null && !m.containsKey("a"));
+        CopyOnWriteArrayList<String> l = new CopyOnWriteArrayList<>(List.of("A","B"));
+        Iterator<String> old = l.iterator();
+        l.set(0,"C"); l.add("D");
+        check(old.next().equals("A") && old.next().equals("B") && !old.hasNext());
+        check(l.equals(List.of("C","B","D")));
+    }
+    public static void main(String[] args) throws Exception {
+        latch(); semaphore(); barrier(); futureAndContext(); abaAndContainers();
+        System.out.println("latch, semaphore, barrier, future, ThreadLocal, ABA, containers: PASS");
+    }
+}
+~~~
+
+实际输出（OpenJDK 21.0.13.1）：
+
+~~~text
+latch, semaphore, barrier, future, ThreadLocal, ABA, containers: PASS
+~~~
+
+实验只证明给定操作和交错，不证明所有调度的正确性。第1–4、6、8节的独立业务片段用于解释机制，未逐段编译；实际生产压测、虚拟线程与JFR诊断命令未部署运行。
+
+## 十四、面试练习：完整回答与深入追问（非公司真题）
 
 **问：你会怎样保证并发正确？**
 
@@ -785,6 +962,14 @@ public class CasStockDemo {
 **追问：Future超时后重试安全吗？**
 
 “get超时只是调用者不再等，任务或远端操作可能继续。先请求取消并记录未知结果，再按幂等键查结果或重试；无法保证幂等的副作用要有专门恢复，不直接当未执行。”
+
+以下补充连续面试练习（非公司真题），每题从给定状态推导：
+- **线程状态追问：** A sleep 持有 L、B 请求 L，B是什么状态？BLOCKED，因为B等 monitor，A sleep属于TIMED_WAITING；改成 A 在 L 上 wait 后释放 L，B可进入。B notify 后 A 能马上运行吗？不能，B 尚持 L，A需重获锁。A 同时持另一把锁，wait 会释放吗？不会，只释放等待对象的 monitor。
+- **内存模型追问：** A写 data=42 后 volatile ready=true，B读 ready=true 再读 data，必得42（没有其他写）。先写ready再data为什么不保证？HB 只覆盖发布前的操作。把 data/ready 都 volatile 能保证两字段原子快照吗？不能，两次读取之间可写入新状态。
+- **同步工具追问：** 两个 Worker 等 latch(1)，第三任务 countDown，为什么不行？门闩等待不释放Worker，第三任务排队；Cached可能增员但有资源代价，应把释放从同池饱和依赖里拆出。若第三任务被拒绝能靠它的 finally 吗？不能，没开始。将 latch 改Semaphore(1) 就能等待三任务完成吗？不能，Semaphore控制许可而非完成事件计数。
+- **Semaphore追问：** permit=2，A acquire(2)，B tryAcquire(1) false 后 B release，会怎样？计数变1，尽管A仍持两个；C可开始，实际并发配额被突破。为什么不像ReentrantLock报异常？Semaphore无owner，许可协议由调用方维护。
+- **容器追问：** map.computeIfAbsent新建List后两个线程分别add，映射至多一个，为什么仍有问题？原子性只覆盖映射，不覆盖List内部。若用COW，旧迭代器是否看到新元素？不会；元素可变字段仍不保证快照。若每秒写1万次，复制成本可能过高，可用锁或独立队列再评估。
+- **停机追问：** shutdown后队列空，任务正在I/O；awaitTermination 1s false，可以认为停止了吗？不能，只是调用者等满1s。shutdownNow 请求中断，外部 I/O 或事务可能继续，要有客户端deadline与结果确认。
 
 ## 十五、扫雷自测与完整答案
 
@@ -824,6 +1009,15 @@ LongAdder.sum不是并发原子快照，不适合严格条件扣款；AtomicLong
 
 不能。等待线程便宜不代表数据库连接、锁与CPU无限。保留入口接纳和下游许可证，并按目标JDK验证驱动、取消与Pinning。否则只是更便宜地产生更多等待者和更猛烈的连接压力。
 
+### 15.10 CountDownLatch(2) 两次 countDown 前分别写普通数组独立索引，成功 await 后是否需要 volatile？
+不需要，门闩建立两次有效 countDown 前写到成功 await 后读的HB。若写在countDown后或超时返回false则不能如此推导。
+
+### 15.11 CyclicBarrier(3) 两个参与者在等，第三个不参与，A限时等待超时，B会一直等吗？
+不会因为本轮正常完成而返回；A超时使屏障broken，已经等待的B收到BrokenBarrierException，之后进入者也遇到broken。正常成功一轮才自动进入下一轮，故障需协调所有参与者后重新建立阶段。
+
+### 15.12 线程池提交时 queue.size()==0 能断言所有任务结束吗？
+不能，已经取出的Worker任务不在队列内。SynchronousQueue容量0，却可能有4个活跃任务及拒绝；等待指定批次用Future/门闩，关闭整个池才用shutdown+awaitTermination。
+
 ## 十六、复习连接与速记
 
 并发正确性来自可证明的状态边界，稳定性来自可解释的资源边界。JMM保证发布与观察；锁和CAS决定状态转移；并发容器提供特定操作契约；线程池与许可证限制工作量；超时、取消和幂等决定失败后能否恢复。这些层次必须一起设计。
@@ -832,7 +1026,7 @@ LongAdder.sum不是并发原子快照，不适合严格条件扣款；AtomicLong
 
 ## 十七、来源与验证范围
 
-核查日期：2026-11-10。以下为规范与官方API/指南，供核验，不替代正文。基础语义按Java SE 21；JDK 25只用于说明虚拟线程版本边界，未将实现内部结构当成语言保证。
+核查日期：2026-12-22（Java SE 21 API、JLS；版本差异参照 JDK25 官方指南）。以下为规范与官方API/指南，供核验，不替代正文。基础语义按Java SE 21；JDK 25只用于说明虚拟线程版本边界，未将实现内部结构当成语言保证。
 
 - [JLS 21，第17章 Threads and Locks](https://docs.oracle.com/javase/specs/jls/se21/html/jls-17.html)：监视器、内存模型与happens-before。
 - [Java SE 21 java.util.concurrent](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/package-summary.html)：任务、队列和同步工具的内存一致性及用途。
@@ -843,4 +1037,9 @@ LongAdder.sum不是并发原子快照，不适合严格条件扣款；AtomicLong
 - [Java SE 21 atomic包](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/atomic/package-summary.html)：单变量原子操作和相关类。
 - [JDK 21 Virtual Threads](https://docs.oracle.com/en/java/javase/21/core/virtual-threads.html)及[JDK 25 Virtual Threads](https://docs.oracle.com/en/java/javase/25/core/virtual-threads.html)：执行模型、采用与观测边界。
 
-原主题覆盖：JMM三性质、happens-before与volatile；CPU/I/O线程池、队列/工厂/拒绝/指标/退出；synchronized、ReentrantLock、CAS/ABA、自旋、AtomicInteger/LongAdder；三类原有并发容器；死锁/饥饿/活锁/竞态/ThreadLocal；锁顺序、临界区、外部调用和JFR/dump。所有原薄弱章节均已原位整合，面试与自测附解释；Java未执行验证的限制已在实验章节注明。
+- [Java SE 21 CountDownLatch](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/CountDownLatch.html)、[Semaphore](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/Semaphore.html)、[CyclicBarrier](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/CyclicBarrier.html)：许可、门闩内存一致性、阶段与失败。
+- [Java SE 21 AQS](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/locks/AbstractQueuedSynchronizer.html)、[StampedLock](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/locks/StampedLock.html)：同步队列、乐观验证。
+- [Java SE 21 Future](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/Future.html)、[ExecutorService](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/ExecutorService.html)、[ConcurrentHashMap](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/ConcurrentHashMap.html)、[BlockingQueue](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/BlockingQueue.html)：API 契约。
+- [JEP 491: Synchronize Virtual Threads without Pinning](https://openjdk.org/jeps/491)（JDK 24，JDK25官方指南已确认监视器固定行为变化）。
+
+原主题覆盖：JMM三性质、happens-before与volatile；CPU/I/O线程池、队列/工厂/拒绝/指标/退出；synchronized、ReentrantLock、CAS/ABA、自旋、AtomicInteger/LongAdder；三类原有并发容器；死锁/饥饿/活锁/竞态/ThreadLocal；锁顺序、临界区、外部调用和JFR/dump。所有原薄弱章节均已原位整合，面试与自测附解释；三份完整 Java 实验源码实际运行通过（第5与13节）；其余业务片段和线上诊断未运行，验证边界已注明。

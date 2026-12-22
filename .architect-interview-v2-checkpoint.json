@@ -3,11 +3,11 @@
   "path": "04-Java后端架构/01-Java核心与JVM/02-线程、线程池、锁、CAS与并发容器.md",
   "base_commit_sha": "2fb7c7339321592e0d61ae38eb9ea271a49e3d94",
   "base_blob_sha": "c79838dd366c1c8bd5c2f22d99fb5d087a32085a",
-  "draft_blob_sha": "8fa26e7b8e5d736a15b5a6d4e1e6a9a00ca85639",
+  "draft_blob_sha": "db5979399c871db6b8ecebda3f8890712258a894",
   "run_token": "manual-v2-1797970282230-6xcwie",
   "lease_epoch": 2,
-  "checkpoint_seq": 4,
-  "previous_checkpoint_commit_sha": "ea277ca7f907fa6b5340bdf0f11347d817b6daf3",
+  "checkpoint_seq": 5,
+  "previous_checkpoint_commit_sha": "591794d34eda658bd0a274a019a2846d86f420ec",
   "knowledge_units": [
     {
       "id": "U01",
@@ -55,14 +55,18 @@
     {
       "id": "U06",
       "title": "§6 Future结果、异常、取消/中断、关闭与饥饿",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "Future获取、取消、异常、饥饿及两阶段关闭逐步推演；实验通过"
+      ]
     },
     {
       "id": "U07",
       "title": "§7 并发Map、阻塞队列及其他并发容器",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "并发Map、阻塞队列及COW快照实测"
+      ]
     },
     {
       "id": "U08",
@@ -83,32 +87,37 @@
     {
       "id": "U10",
       "title": "§9 死锁、饥饿、活锁、竞态",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "锁顺序与死锁排查、超时边界"
+      ]
     },
     {
       "id": "U11",
       "title": "§10 虚拟线程基础与版本边界（异步/虚拟线程详见03章）",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "JDK21/24/25虚拟线程边界与官方资料"
+      ]
     },
     {
       "id": "U12",
       "title": "§11–12 工程案例、线程/队列预算与故障定位（系统级治理留05子目录）",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "库存CAS与线程池容量、过载处置及监控"
+      ]
     },
     {
       "id": "U13",
       "title": "§13–17 全文实验、面试连续追问、自测答案、速记、来源及逐节复核",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "原主题逐节覆盖、完整面试答案、深入追问、速记、围栏与链接检查；三项Java21实验通过"
+      ]
     }
   ],
-  "pending_issues": [
-    "U06/U07/U10/U11/U12/U13待完成。",
-    "本轮 ConcurrencyMechanisms 和 CasStockDemo/PoolAdmissionDemo 已实际执行成功；第十三节需纳入可复制实验及结果。"
-  ],
-  "next_action": "补Future、容器、死锁、虚拟线程、案例与排障；统一实验及面试自测和来源。",
-  "final_review": "PENDING"
+  "pending_issues": [],
+  "next_action": "整章验收通过，核验远端后原子发布默认分支。",
+  "final_review": "PASSED"
 }
