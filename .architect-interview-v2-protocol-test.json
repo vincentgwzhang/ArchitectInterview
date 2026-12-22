@@ -1,11 +1,11 @@
 {
-  "lease_epoch": 1,
-  "token": "A",
-  "lease_until": "2000-01-01T00:00:00Z",
+  "lease_epoch": 2,
+  "token": "B",
+  "lease_until": "2999-01-01T00:00:00Z",
   "units": {
     "u1": "COMPLETED",
     "u2": "PENDING"
   },
   "draft": "unit1 retained",
-  "checkpoint_seq": 1
+  "checkpoint_seq": 2
 }
