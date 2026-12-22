@@ -18,11 +18,24 @@ Java线程状态包括NEW、RUNNABLE、BLOCKED、WAITING、TIMED_WAITING、TERMI
 
 sleep让当前线程暂停一段时间但不释放已持有监视器。Object.wait要求当前线程持有该对象监视器，等待时释放它，返回前重新获得；被唤醒不代表条件必然成立。join等待另一线程结束，可带超时；调用带超时join返回后仍需判断目标是否结束。
 
+**具体操作与状态：** 创建 Thread t = new Thread(() -> print(Thread.currentThread().getName()), "W")，main 调 t.run() 时打印 main，t 仍为 NEW；随后 t.start() 才调度 W，t.join() 确认结束，此时 TERMINATED，再 t.start() 抛 IllegalThreadStateException。Runnable.run 没有 checked throws 或返回值；Callable.call 可返回 T 或抛 Exception，但必须由执行器或适配器调度。Thread.start 前写共享对象 x=10，W 的第一读有 HB 保证；W 写 y=20 后结束，main 成功 join 后读 y=20。
+| 状态 | 示例 | 能否立即继续 |
+|---|---|---|
+| NEW | 刚构造 | 等 start |
+| RUNNABLE | 计算或某些 native I/O | JVM 未区分 CPU 正在运行和就绪 |
+| BLOCKED | T1 持有 monitor，T2 进入同一 synchronized | 等监视器 |
+| WAITING | 无超时 wait、join、park、条件等待 | 等事件/唤醒 |
+| TIMED_WAITING | sleep、限时 join/wait/park | 等期限或事件 |
+| TERMINATED | run 返回或未捕获异常退出 | 不可再次启动 |
+假设 A 在 synchronized(lock) 内 sleep(1000)，B 同时尝试 synchronized(lock)，B 仍 BLOCKED：sleep 只暂停 A，不释放锁。改成在持锁时 lock.wait(1000)，只释放 lock 的监视器而非 A 持有的其他锁；B 可以进入；A 被通知/超时后还需重新获取该 monitor。若 B 调 wait 时没有持有 lock，抛 IllegalMonitorStateException。join(50) 返回不证明结束，应检查 isAlive；join(0) 不限时。若 main 自身被 interrupt，join 抛 InterruptedException，目标线程不会自动中断。
+
 ### 1.2 平台线程与成本
 
 平台线程通常对应操作系统线程，栈、调度和上下文切换都需资源。线程数上升可能增加并发等待能力，也可能增加CPU切换、内存占用及下游竞争。某个请求在等数据库时，增加线程不一定减少数据库等待。
 
 线程池复用执行线程；线程安全的任务对象仍可能访问不安全依赖。把任务提交给池，既不自动赋予事务边界，也不自动传播登录身份、日志上下文和请求截止时间。
+
+平台线程成本不是固定字节数：例如 200 个线程若每个栈保留1MiB地址空间，则单栈的保留量级约200MiB，实际物理提交、JVM原生内存和栈大小依JDK/OS及配置，不是Java堆。若只有4核而200任务纯计算，最多约4个在同时用核；额外线程切换增加开销。相反200任务常等I/O时，可提高等待并发但不能超过下游许可。
 
 ## 二、Java Memory Model：先证明读到的状态为什么正确
 
@@ -34,6 +47,8 @@ count++包含读取、计算、写回。两个线程都读到0再各写1，结�
 
 数据竞争（Data Race）涉及未由happens-before排序的冲突访问；竞态条件（Race Condition）更宽泛，例如两个线程分别用线程安全的containsKey和put，组合后仍能重复创建。单个API安全不代表业务操作安全。
 
+给定 volatile int x=0，A、B 各一次 x++。允许交错 A读0→B读0→A写1→B写1，结束x=1；若 A完成后B读1则x=2。中间每次访问都合法，并不存在 volatile 读取陈旧值的必要前提，丢更新是复合操作原子性问题。用 AtomicInteger.incrementAndGet 将读取/加/更新作为一个原子RMW，两个线程成功后只能2。注意 64 位普通 long/double 在 JLS 中有非原子读写许可（实现常原子），volatile long/double 则必须原子，不能据本机测试替代规范。
+
 ### 2.2 Happens-before不是墙钟先后
 
 Happens-before是保证可见性与顺序的关系。常用边包括同一线程的程序顺序、同一监视器的解锁到随后加锁、volatile变量的写到后续读、start之前的操作到新线程内操作，以及线程全部操作到另一个线程成功检测它结束。关系可传递，因此可跨多次同步把数据安全传递。
@@ -41,6 +56,8 @@ Happens-before是保证可见性与顺序的关系。常用边包括同一线程
 并发库也提供内存一致性契约：提交任务前的操作可见于任务执行；通过Future.get取得完成结果后，可见相应任务操作；将对象放入并发队列前的操作可见于随后取得该对象的线程。这些边不保证提交后继续乱改同一对象是安全的。
 
 “线程A先打印完、线程B过一秒读取”不是同步证明。sleep、日志输出或调试器偶然改变时序，可能掩盖错误；不能把机器上暂未复现当作JMM保证。
+
+**HB 推导题（普通 data 与 volatile 标志）：** 初始 data=0, ready=false。A: data=42; ready=true。B: if (ready) r=data; else r=-1。假定没有其他写，r 只能 -1 或42；读到 true 后写 data 经程序顺序→volatile写读边→程序顺序 HB 后读。若 A 先写 ready 再写 data，即使 ready volatile，B可读到0；若去掉 volatile，也没有同步边保证读到 true 后 data=42。若 B 在 while(!ready) 自旋，普通 ready 甚至可能被优化而不退出。单次实验从未出现0不能证明0不允许。同步还不等于快照：A 先写两个 volatile 字段 x=1、y=1，B读 x=1、y=0 合法；若它们必须成对一致，原子发布单个不可变对象或锁住两次读写。
 
 ### 2.3 volatile发布与不可变快照
 
@@ -60,6 +77,8 @@ final class ConfigHolder {
 构造完成的不可变Config通过volatile引用发布，读者读取一次引用即可使用一致的两个字段。若改成volatile引用指向可变Map，再无同步地修改Map内容，volatile引用不会让所有内部操作自动线程安全。
 
 final字段有专门初始化安全语义，但对象构造期间不能让this提前逸出，例如在构造器里注册监听器并被其他线程调用。final List只是引用不能重新赋值，列表本身仍可变。工程上用不可变值、拷贝与明确发布边界，通常比维护多个零散volatile字段更容易证明正确性。
+
+快照例中初始 Config(10,"eu")，替换为(20,"us") 时读者只做一次 get 后读 limit/region，得到旧或新组合，不会 (10,"us")。若分别调用 holder.get().limit() 和 holder.get().region()，两次 volatile 读取间可能更新，混合组合再次可能。若 record 中放入可变 List，record 本身仅浅不可变，应防御性复制或约束所有权。
 
 ## 三、锁保护的是不变量，不是某一行代码
 
@@ -90,6 +109,8 @@ final class Stock {
 
 所有访问通过同一实例监视器，检查与扣减不被其他reserve插入，因此remaining不小于零。若只给减法加锁，检查在锁外仍会超卖；若多个JVM各有一个Stock，仍各自出售同一库存，需要权威存储的条件更新或事务。进程崩溃也会丢失这里的内存状态。
 
+库存=5，两个线程各 reserve(4)。同一 Stock 对象上 A 拿锁，检查5>=4，写1并解锁；B 获取同锁，读1，返回false。顺序可反，只有一个成功。若 A/B 使用不同 Stock 实例，即使 static 集合是同一个，实例方法锁对象不同，不相互排斥。static synchronized 锁 Stock.class；实例方法和静态方法的互斥也不是同一锁。重入时同一线程可重复获取，退出对应层后才最终释放。锁不自动回滚：如果扣4后抛异常，remaining仍是1；应先验证再变更或设计可恢复事务。
+
 ### 3.2 ReentrantLock何时值得用
 
 ReentrantLock提供显式加解锁、可中断获取、限时尝试和多个条件队列。普通lock等待并不因中断直接抛InterruptedException；需要取消等待时使用lockInterruptibly或相应限时方法。获取后必须finally解锁，不能把“可能未拿到锁”的路径也执行unlock。
@@ -110,6 +131,8 @@ boolean updateWithDeadline() throws InterruptedException {
 
 公平锁倾向让等待更久者先获得锁，但可能牺牲吞吐，不保证操作系统调度公平；无参数tryLock可插队，不能靠公平构造参数推导所有获取方式都公平。若只是简单互斥，synchronized通常更少出错；不要背“显式锁永远更快”。
 
+**tryLock 时序：** A lock() 后重入一次，holdCount=2；B.tryLock() 返回 false；A 第一次 unlock，holdCount=1，B 仍失败；A 第二次 unlock，B 可成功。B 无权替 A unlock（IllegalMonitorStateException）；不同于 Semaphore。若 B 用 lockInterruptibly 等待，第三方 B.interrupt() 使等待抛异常，B 并未取得锁，不能执行 unlock；若用普通 lock()，中断不会使其立即退出等待。公平锁 tryLock() 可插队，公平限时 tryLock 则遵循公平设定。
+
 ### 3.3 wait/notify与Condition为什么必须循环
 
 等待条件必须在持锁时检查，条件不满足就await或wait，醒来后再次检查。原因包括虚假唤醒，以及唤醒到重新拿锁之间条件又被其他线程消费。signal/notify只让等待者有机会竞争锁，并不把条件和执行权直接交过去。
@@ -118,11 +141,32 @@ boolean updateWithDeadline() throws InterruptedException {
 
 优先使用成熟BlockingQueue，而不是自己实现缓冲区。若确需自定义，应测试容量1、多生产多消费、中断和关闭；关闭状态也要进入条件判断，否则等待者可能永远醒不过来。
 
+**容量1的反例：** 缓冲区初始空，C1持锁检查为空后 await(notEmpty)，释放锁。P持锁加入 X 并 signal C1，仍持锁直到 unlock；此刻 C2 可能先抢到锁取走 X。C1 重新拿锁时队列已空；if 只检查一次，直接 remove 会抛异常；while 重新检查，继续等待。notify 通知一个对象等待集中的线程，notifyAll 将全部唤醒竞争；Condition 可分开 notEmpty 与 notFull，减少叫醒错误类型的等待者。信号不是计数器：没有等待者时 signal 不会储存下次信号，正确性靠受锁保护的条件状态，而非信号本身。
+~~~java
+// 容量1的教学实现，null 代表空，不接受 null 元素。
+final class Slot {
+    private String item;
+    synchronized void put(String x) throws InterruptedException {
+        java.util.Objects.requireNonNull(x);
+        while (item != null) wait();
+        item=x; notifyAll();
+    }
+    synchronized String take() throws InterruptedException {
+        while (item==null) wait();
+        String x=item; item=null; notifyAll(); return x;
+    }
+}
+~~~
+方法 requireNonNull 在锁内，wait 原子地释放当前 monitor 并进入等待，返回前重新持有；put/take 修改及通知也必须持同一 monitor，避免 lost wakeup。若需可关闭队列，再添加 closed 受锁保护、关闭时 notifyAll、每次循环判断 closed；示意未实现关闭接口，生产优先 BlockingQueue。
+
 ### 3.4 AQS及读写锁：知道机制，不把实现当保证
 
 AbstractQueuedSynchronizer（AQS）是许多同步器使用的实现框架：以状态值表达占用，通过原子状态竞争、等待队列及park/unpark等机制协调阻塞与唤醒。ReentrantLock用状态表达持有次数；具体排队和优化随JDK实现演进，业务应依赖API契约而非内部节点结构。
 
 ReentrantReadWriteLock允许多个读者或一个写者，但读锁期间共享状态必须真的不变。读多并不自动更快，锁开销与写者等待也要测；持读锁直接升级写锁容易卡住，应重新设计获取流程。StampedLock的乐观读先取戳、读取字段，再validate，失败则在读锁下重新读；它不是可重入锁，也不能在验证前执行不可回滚副作用。没有明确收益时不应为了复杂度引入它。
+
+**AQS 推演：** 非公平 ReentrantLock 初始 state=0，T1 CAS 0→1 成功并登记 owner；T1重入使 state=2。T2获取失败进入同步队列，在反复检查能否获取的过程中可能 park；T1先释放一次 state=1，不交出锁；完全释放 state=0 才让候选等待者有机会运行（unpark不是所有权转移）。T2 醒来仍要竞争，非公平 T3 可能先 CAS 获得。AQS 同步队列协调获取，Condition 还有独立等待队列，signal 将条件等待者转入锁竞争流程；await 释放关联锁，醒后恢复持有次数。tryAcquire/tryRelease、共享获取等由同步器定义；不能把 state=1 普适为“已锁”——门闩 state 是剩余计数。
+读写锁示例：R1、R2都持 readLock，W1 请求 writeLock 等两者释放；R1 若在持 readLock 时直接 writeLock.lock，等待自身也释放读锁，易无法推进。正确做法释放读锁后获取写锁并重检查状态；写持有者可先取读锁再释放写锁实现降级。StampedLock 读坐标 x,y，取得 stamp=tryOptimisticRead，读取局部 x/y 后 validate；如果写者期间更改任一字段导致验证失败，丢弃局部结果并在读锁下重读。没有成功验证不能对外付款或用可能不一致的 x,y 索引数组；乐观读不是锁也不阻挡写者。
 
 ## 四、CAS与原子类：把一个状态改变做成不可分割
 
@@ -144,6 +188,8 @@ static boolean reserveOne(java.util.concurrent.atomic.AtomicInteger stock) {
 
 AtomicInteger.incrementAndGet返回新值，getAndIncrement返回旧值。默认get/set和compareAndSet具备相应volatile语义；plain、opaque、acquire/release等变体有不同保证，不应看名字像就替换。updateAndGet的函数可能被重复执行，不能在函数中付款、发消息或累加外部审计副作用。
 
+初始 stock=1：A get→1，B get→1，B CAS(1,0)成功；A CAS(1,0)失败，重读0，返回false。交换执行顺序则A成功，但不可能两个都成功。若初始2，B先CAS到1，A失败重读1再CAS到0，两者成功。compareAndSet 返回布尔，compareAndExchange 返回见证值（实际观察到的旧值）；weakCompareAndSet 各内存模式可能伪失败，需按契约重试。incrementAndGet vs getAndIncrement: 初始10，前者返回11，后者返回10但最终值均11。updateAndGet(v -> v+1) 若因竞争重做函数无害；回调若发两次消息但 CAS 最终只成功一次，外部副作用无法撤销。
+
 ### 4.2 Lock-free不等于每个线程都不会等待
 
 CAS原语可用于无锁（Lock-free）算法，整体进展不依赖某个持锁线程释放；但某个线程可能持续失败。Wait-free要求每次操作在有界步骤内完成，更强。使用CAS的算法若还有锁或无界依赖，不能仅凭一个CAS就宣称整体Lock-free。
@@ -156,11 +202,15 @@ CAS原语可用于无锁（Lock-free）算法，整体进展不依赖某个持�
 
 AtomicStampedReference把引用与版本戳一起比较，可让A/版本1与A/版本3不同，但要求所有更新正确推进版本，还需考虑版本回绕与生命周期。Java垃圾收集减少手工内存释放风险，不意味着引用复用或逻辑状态ABA自动不存在。
 
+假设空闲槽保存对象引用 A，T1 保存 A 和 stamp=1；T2 把 A 转给任务再归还：A/1→B/2→A/3。仅 compareAndSet(A,B) 可成功，因为同一引用回来；若 T1 还依赖旧的租用代号，状态已失效。AtomicStampedReference.compareAndSet(A,B,1,2) 返回false；必须读取新 stamp 并重新验证业务条件。stamp 由调用者管理而非自动增长；Java int 可回绕，长期系统还需定义生命周期/代号。若操作只关心当前库存数，并不依赖中间历史，1→0→1 后扣减未必错误。
+
 ### 4.4 AtomicLong与LongAdder怎样选择
 
 AtomicLong对同一个数值提供原子更新，适合需要立即得到唯一序列或做条件状态转移。LongAdder在竞争下将更新分散到多个内部单元，读取sum再聚合，通常适合高竞争统计；额外单元增加空间，低竞争也未必更优，吞吐需实测。
 
 sum不是并发更新时的单一原子快照。不能先看sum<限额再increment来实现严格限流，也不能用它发唯一ID。统计请求量可接受近似瞬时值时适用；无并发更新时汇总可得到准确总数。AtomicLong两个方法组合“get检查后increment”也不是完整的条件原子操作，需CAS或锁。
+
+LongAdder 的典型分散计数实现（OpenJDK 21）：低竞争更新 base，高竞争使用 cells，不同线程可能更新不同 cell。设 base=2、cell0=3、cell1=5，总数10；sum 遍历聚合时可能先读 cell0=3，再有两个更新（cell0→4、cell1→6），最后读 cell1=6，返回11，而调用结束实际12，不应拿它当余额或原子配额快照。无更新时求和精确。严格限制100个进入者，应把条件和加一合成 CAS 或 Semaphore，不是 get 后 increment；每请求统计用 LongAdder（若允许调用间瞬时估计），不可声称有固定性能倍数。
 
 ## 五、线程池：从一次 execute 调用推导接纳、排队、拒绝及资源预算
 
@@ -502,13 +552,90 @@ ConcurrentLinkedQueue适合非阻塞FIFO，容量不受其自身上限保护；�
 
 ## 八、同步工具与上下文：限制资源、等待完成和隔离身份
 
-### 8.1 Semaphore、Latch、Barrier
+### 8.1 Semaphore：用许可而不是线程数限制真正稀缺的资源
 
-Semaphore是许可证计数，可限制最多N个任务同时访问某依赖。先成功获取才可在finally释放；获取失败或被中断时不能多release。它不是自动与线程绑定的锁，释放次数错误会扩大配额。只限制执行并发而不限制等待者数量，仍可能堆积大量请求。
+Semaphore（信号量）内部维护可用许可（permit）计数，而不是一个必须由同一线程解锁的所有者。构造 `new Semaphore(2)` 表示初始两个许可，默认非公平；`new Semaphore(2,true)` 启用公平获取，公平性按获取方法内部排队点而不是方法调用的墙钟顺序，且无超时的 tryAcquire 不遵循公平设置。Java 允许负的初始许可数，表示需要先有足够 release 才能获取；与 CountDownLatch 的负数构造异常不同。
 
-CountDownLatch让等待者等计数到零，通常用于启动门或一次完成汇聚，不能重置；任务失败也应在finally countDown，并把失败结果独立保存，否则主线程只知道“已结束”不知道“成功”。CyclicBarrier适合一组参与者重复阶段对齐，某参与者失败或超时会影响这一轮。生产服务处理独立请求通常不需要人为凑齐一批才能前进。
+| API | 结果与等待条件 |
+|---|---|
+| acquire() / acquire(n) | 取得全部要求许可才返回；不足则等待，可中断 |
+| acquireUninterruptibly() | 等待许可，不以 InterruptedException 退出；中断标记仍会保留 |
+| tryAcquire() / tryAcquire(n) | 立即尝试；不足返回 false，不消耗部分许可 |
+| tryAcquire(n,time,unit) | 允许限时等待；成功 true，超时 false，中断抛 InterruptedException |
+| release() / release(n) | 增加计数并让等待者有机会重新竞争；不验证调用线程是否曾 acquire |
+| availablePermits() | 查询当时可用许可，不是为下一次操作预留 |
 
-### 8.2 ThreadLocal泄漏与跨请求污染
+**Scenario：两个数据库并发许可，三个任务 A/B/C。** 初始 permits=2，所有操作在指定顺序发生。
+
+| 步骤 | 动作 | permits | 后果 |
+|---|---|---:|---|
+| 1 | A.acquire() | 1 | A 开始数据库调用 |
+| 2 | B.acquire() | 0 | B 开始调用 |
+| 3 | C.tryAcquire() | 0 | false，C 未获得许可 |
+| 4 | A.release() | 1 | A 结束 |
+| 5 | C.tryAcquire(2) | 1 | false，不会先扣走1 |
+| 6 | C.acquire() | 0 | C 可以调用 |
+| 7 | B、C分别release | 2 | 恢复初始配额 |
+| 8 | C错误地再 release | 3 | 后续三个任务可能同时进入，配额已被破坏 |
+
+因此不可把 acquire 放在 try 内，再无条件 finally release：若获取时中断，计数会凭空增加。正确模式（教学片段，callSupplier 是业务调用）：
+
+~~~java
+if (!permits.tryAcquire(50, TimeUnit.MILLISECONDS)) {
+    return unavailable(); // 明确未接纳
+}
+try {
+    return callSupplier(); // 成功、异常都归还许可
+} finally {
+    permits.release();
+}
+~~~
+
+Thread A 获取、Thread B 释放在 API 层是允许的；是否有业务授权转移需要自己建立协议。二元 Semaphore(1) 可以实现互斥，但不自动可重入和校验持有者；线程持有唯一 permit 再 acquire 会卡住，而 ReentrantLock 可由同一线程重入。release 之前的写与另一个线程成功 acquire 后的操作有相应 HB，但两个不同许可的持有者可同时写同一对象，信号量不是多字段并发更新的替代。
+
+如果许可数20、线程数100，20个实际占用依赖、80个仍可能等许可；如果入口无限接纳，等待队列/虚拟线程对象仍会堆积。所有实例各有20许可时，4实例的全局最大是80，不代表共享数据库允许80；必须分配跨实例预算或在权威连接层限制。限流如 100次/秒和并发20是不同维度：20个请求各持续10ms时理想可达2000次/秒，并发上限不自动限制频率。
+
+### 8.2 CountDownLatch：一次性的完成门闩
+
+门闩由计数器和等待者集合组成；表示还有多少次必要的完成事件，而非还有多少线程。OpenJDK 21 用 AQS 共享模式，以 count 表示 state；countDown 原子递减，到零时释放共享等待者。计数不能复位。CountDownLatch(0) 创建即开放；负数构造抛 IllegalArgumentException；到0之后再 countDown 不会变负，也不抛异常。
+
+| 调用 | count > 0 | count = 0 |
+|---|---|---|
+| await() | 等待；中断抛 InterruptedException | 正常情况下立即返回；中断规则仍适用 |
+| await(time,unit) | 计数到零 true；时间耗尽 false；中断抛异常 | 通常直接 true |
+| countDown() | 减1，到0开放等待者 | 无效果 |
+| getCount() | 当前计数快照 | 0 |
+
+**Scenario：两个任务分别填不同槽，主线程汇总。** 初始 int[] values={0,0}、done=2。T1 写 values[0]=100，再 countDown（2→1）；T2 写 values[1]=200，再 countDown（1→0）。主线程仅在 done.await 成功后读两个槽，必为100、200，和为300，因为两次有效 countDown 前的写 HB 成功 await 后的读。两个任务写独立数组索引，无共享增量竞态；不需要把数组元素改为 volatile。若 T2 先 countDown 再写，主线程可能读到0；若 await(timeout) 返回 false，则不能用门闩证明尚未发布值可见。超时不减计数，也不会取消另一线程。
+
+**为什么以下两个结果不可能都是0？** 初始 x=y=0（普通 int）；T1: x=100; done.countDown(); done.await(); resultA=y; T2: y=200; done.countDown(); done.await(); resultB=x; done=2，两者均成功 await、无后续修改，则只能 (200,100)。两个 countDown 必须均已发生才开放门闩，故双方写都 HB 对方读。若把 await 放在写之前且没有外部 countDown，两个线程会等待而不会读到两个0；若用限时 await 并忽略 false，则原先证明消失，甚至双方都在未写前超时后读0（取决于更改后的代码顺序）。volatile 不能替代协调计数：它保证访问语义而不保证对方已执行写。
+
+**固定线程池为何可能永远等不到零？** pool size=2；任务 A、B 都执行 gate.await()；第三个任务 C 负责 gate.countDown()，此时 gate=1。
+
+~~~text
+W1: A 等 gate=0 ─┐
+W2: B 等 gate=0 ─┴─ C 才能释放 gate，但 C 在队列
+                      C 等 W1/W2 可用
+~~~
+
+第三个任务不是第三条线程。CachedThreadPool 若可再建线程，会使 C 运行，此例解除等待；但这是没有严格线程上限的代价，不是普遍修复。更好的结构：main 负责打开启动门、先提交所有独立工作再由非工作线程等待；或不要让同池所有 Worker 同时等待必须由同池执行的任务。若用 countDownLatch 等一批完成，计数应等于预期终止的任务数；任务失败也在 finally countDown，并独立保存异常或 Future；拒绝、取消未开始的任务根本不会进入 finally，调用者必须结算这些任务或终止汇总。门闩只保证指定事件发生，不保证每个任务成功，也不是可随时观察“线程池队列清空”的 API。
+
+### 8.3 CyclicBarrier：让同一组参与者重复进入下一阶段
+
+构造 `new CyclicBarrier(3, action)`，三个参与者都调用 await；前两者等待，第三个执行 action（仅当提供了且一轮成功到达），随后大家继续，下一轮自动复用。await 返回到达序号：第一位2、第二位1、最后一位0；线程返回时调度顺序仍不确定。某一轮 A、B 已到，C 未到；若 A 使用限时 await 并超时，A 收到 TimeoutException，B 收到 BrokenBarrierException；C 后来调用也会遇到 broken。若 action 抛异常，执行 action 的线程收到该异常，其余等待者收到 BrokenBarrierException。reset 会破坏正在等待的一轮并建立新的一轮，不应由任意线程在故障后盲目复位。正常 barrier 的阶段到达前操作通过 barrier action 和成功等待返回形成内存一致性关系。
+
+| 机制 | 控制对象 | 失败与复用 |
+|---|---|---|
+| Semaphore(2) | 最多两个当前持有许可者，可重复 acquire/release | 获取方超时不消耗许可，错误多释放会扩大并发 |
+| CountDownLatch(3) | 三次事件到达后放行所有等待者 | 超时只影响等待者；到0不能复位 |
+| CyclicBarrier(3) | 三个参与者每轮互相等齐 | 超时/中断可能破坏本轮；正常自动循环 |
+| Future.get | 单个任务的返回/异常/取消 | 可限时、失败可观察，不自动等待任意其他任务 |
+
+选择：初始化时等三个服务各自准备完成用 latch；固定三分片计算完第1轮才允许第2轮用 barrier；第三方API最多两个并发调用用 semaphore。独立HTTP请求通常不该凑齐才能返回。第十三节提供可运行实验含计数、超时、重复 release、barrier 两轮和破坏状态。
+
+**连续追问：** CountDownLatch(-1) 与 Semaphore(-1) 都会抛异常吗？不，前者非法，后者允许以负计数表达许可欠账。若完成事件是第三个排队任务，它为何不运行？Worker 被两个 await 占用，队列不会主动创建线程（Fixed 配置），需要改变依赖图。若任务被拒绝，finally 是否保证 countDown？不会运行，必须由接纳方单独处理。
+
+### 8.4 ThreadLocal泄漏与跨请求污染
 
 ThreadLocal给每个线程独立值，不是让同一对象自动线程安全。线程池线程活得久，请求结束不remove会让下个任务沿用前个用户/租户身份，这是正确性和安全问题。典型实现中键弱引用不代表值能立刻回收：存活线程内的过期条目可能继续持有值，直到后续清理。
 
@@ -524,6 +651,14 @@ try {
 以上变量为业务示意。若是可嵌套上下文，内层退出可能需要恢复旧值再由最外层清理，而非一律删除。异步任务可能换线程，ThreadLocal不会自动传过去；应显式捕获必要上下文、在任务边界设置和恢复，且避免把整个请求对象长期挂住。
 
 不要把InheritableThreadLocal当线程池请求传播方案：线程创建时的继承与每次任务提交不是一回事。日志MDC、租户身份和追踪需要共同遵守清理规则。代码只清日志却残留授权身份仍可能串租户。
+
+**可推演泄漏：** 使用单线程池，任务 R1 将 tenantContext.set("A") 后正常返回但没有 remove；同一个 Worker 执行 R2 时未设置上下文，get 返回 "A"。R2 可错误访问 A 的记录；故不仅是内存问题。若 R1 throws 而 finally remove，R2 的 get 默认返回 null。ThreadLocalMap 是线程拥有的表，不是 ThreadLocal 对象维护的全局 Map；OpenJDK 21 典型关系：
+~~~text
+worker Thread -> ThreadLocalMap -> Entry
+                                  weak key -> ThreadLocal
+                                  strong value -> tenant/request
+~~~
+键没有其他强引用时可能被GC，value仍由 Entry 强持有，后续 map 操作可能清理过期条目；不能把这当及时销毁协议。get 可能执行 initialValue，remove 使下一次 get 重新初始化。若外层 A 调内层 B，保存 old=A，设置 B，finally 恢复 A，外层 finally remove；直接内层 remove 会让外层失去 A。例子中 null 代表未设置；若 null 是合法业务值，需要独立的存在性约定。InheritableThreadLocal 在创建子线程时复制父值（默认共享值对象引用），固定池复用旧 Worker 不会在每次提交重做继承；显式上下文传递、按调用边界设置/清理。第十三节单线程池实验可复现相同 Worker 读到前一请求值。
 
 ## 九、死锁、饥饿、活锁与竞态：从现象找到等待关系
 

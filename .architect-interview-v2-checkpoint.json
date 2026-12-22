@@ -3,35 +3,43 @@
   "path": "04-Java后端架构/01-Java核心与JVM/02-线程、线程池、锁、CAS与并发容器.md",
   "base_commit_sha": "2fb7c7339321592e0d61ae38eb9ea271a49e3d94",
   "base_blob_sha": "c79838dd366c1c8bd5c2f22d99fb5d087a32085a",
-  "draft_blob_sha": "d87ecf777c99fab471cbc0c1195a29e6bbaad0da",
+  "draft_blob_sha": "8fa26e7b8e5d736a15b5a6d4e1e6a9a00ca85639",
   "run_token": "manual-v2-1797970282230-6xcwie",
   "lease_epoch": 2,
-  "checkpoint_seq": 3,
-  "previous_checkpoint_commit_sha": "a5677c26994ceaee8a38291495ba1dd614f8ee0b",
+  "checkpoint_seq": 4,
+  "previous_checkpoint_commit_sha": "ea277ca7f907fa6b5340bdf0f11347d817b6daf3",
   "knowledge_units": [
     {
       "id": "U01",
       "title": "§1 线程、start/run/join/状态与平台线程",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "逐节检查机制、API、具体场景、反例、边界及原主题；保留正确内容，验证说明见正文。"
+      ]
     },
     {
       "id": "U02",
       "title": "§2 JMM：HB、volatile、原子性、发布和final",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "逐节检查机制、API、具体场景、反例、边界及原主题；保留正确内容，验证说明见正文。"
+      ]
     },
     {
       "id": "U03",
       "title": "§3 监视器/ReentrantLock、条件等待、AQS、读写锁",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "逐节检查机制、API、具体场景、反例、边界及原主题；保留正确内容，验证说明见正文。"
+      ]
     },
     {
       "id": "U04",
       "title": "§4 CAS重试、ABA、原子类和LongAdder",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "逐节检查机制、API、具体场景、反例、边界及原主题；保留正确内容，验证说明见正文。"
+      ]
     },
     {
       "id": "U05",
@@ -59,14 +67,18 @@
     {
       "id": "U08",
       "title": "§8 Semaphore、CountDownLatch、CyclicBarrier",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "具体许可状态、latch的HB/超时/中断/失败、两任务等待第三任务排队、barrier循环/破坏；Java21 API核验，已运行实验待放入第十三节。"
+      ]
     },
     {
       "id": "U09",
       "title": "§8 ThreadLocal、上下文与线程复用",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "任务复用污染与 ThreadLocalMap 引用关系；单线程池实验已运行，待放入第十三节。"
+      ]
     },
     {
       "id": "U10",
@@ -94,10 +106,9 @@
     }
   ],
   "pending_issues": [
-    "其余12单元待逐节复审重写；尤其§8同步工具只有概括，需要精确状态变化，§3等待条件/AQS和§9等待关系需要具体Scenario。",
-    "§13旧验证声明仍称未执行；源码启动器现已可用，待最终复核运行CasStockDemo及可运行示例，更新整章验证范围。",
-    "§14–17需按重写后的知识单元补完整追问、自测、速记和来源检查，整章通过之前不得发布。"
+    "U06/U07/U10/U11/U12/U13待完成。",
+    "本轮 ConcurrencyMechanisms 和 CasStockDemo/PoolAdmissionDemo 已实际执行成功；第十三节需纳入可复制实验及结果。"
   ],
-  "next_action": "复审U08：Semaphore许可计数、CountDownLatch的计数/await/超时/中断/失败及CyclicBarrier可复用/破坏语义，用数字/实际测试推演；关联U06同池父子依赖。",
+  "next_action": "补Future、容器、死锁、虚拟线程、案例与排障；统一实验及面试自测和来源。",
   "final_review": "PENDING"
 }
