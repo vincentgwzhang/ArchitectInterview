@@ -1,0 +1,79 @@
+{
+  "quality_standard_id": "mechanism-scenario-v2",
+  "path": "04-Java后端架构/01-Java核心与JVM/04-JVM内存模型、类加载与对象生命周期.md",
+  "base_commit_sha": "92fa8d30765f5648c0babca590b4d8fafe46e45c",
+  "base_blob_sha": "844cb750731212d3bb60def2ed894bcd9d760a2f",
+  "draft_blob_sha": "844cb750731212d3bb60def2ed894bcd9d760a2f",
+  "run_token": "v2-2026-12-22T22:32:25.679Z-c1lw62w2zjk",
+  "lease_epoch": 4,
+  "checkpoint_seq": 1,
+  "previous_checkpoint_commit_sha": null,
+  "knowledge_units": [
+    {
+      "id": "U1",
+      "title": "§1–2 运行时区域、帧、栈、虚拟线程与计量",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U2",
+      "title": "§3 对象初始化、布局、TLAB、分配与逃逸",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U3",
+      "title": "§4 引用图、引用类型、资源和泄漏",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U4",
+      "title": "§5 类加载/链接/初始化触发和类型身份",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U5",
+      "title": "§6–7 类初始化状态机、错误、死锁和卸载",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U6",
+      "title": "§8 JMM与对象发布边界",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U7",
+      "title": "§9–10 容器预算、直接内存与OOM分类",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U8",
+      "title": "§11 诊断证据、Dominator、NMT/jcmd/JFR",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U9",
+      "title": "§12–13 可运行实验、容器场景",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U10",
+      "title": "§14–17 面试、自测、速记、版本及全文验收",
+      "status": "PENDING",
+      "checks": []
+    }
+  ],
+  "pending_issues": [
+    "原文逐节评审与机制案例原位整改",
+    "实验及官方事实核验"
+  ],
+  "next_action": "先完成运行时数据区、帧、对象分配、引用图",
+  "final_review": "PENDING"
+}
