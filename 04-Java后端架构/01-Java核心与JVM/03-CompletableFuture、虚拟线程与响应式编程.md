@@ -18,6 +18,18 @@ Java示例以Java SE 21为基线；虚拟线程正式API要求JDK 21及以上。
 
 先画逻辑依赖，再选执行模型。不能因为方法返回Future就假定它延迟启动，也不能因为返回Mono就假定一定换线程或一定不会阻塞。
 
+### 1.1 从时序推导关键路径
+
+教学假设：入口 t=0，商品 P 的 I/O 100ms、库存 S 的 I/O 150ms，推荐 R 依赖 P 且耗时 80ms，后处理忽略。线程和连接均有余量。
+
+| 模型/依赖 | t=0 | t=100 | t=150 | t=180 | 结果 |
+|---|---|---|---|---|---|
+| 并发发起 P、S；R 依赖 P | 发 P、S | P 完成，发 R | S 完成 | R 完成 | 180ms |
+| 顺序阻塞 P→S→R | 发 P | 发 S | S 未完成 | S 未完成 | 330ms |
+| 单工作线程且均阻塞 | P 占住线程，S 排队 | P 完成 | S 或 R 未完 | 仍有工作 | 无法同时执行两个阻塞调用 |
+
+关键路径（Critical Path）是最长必须完成路径 max(100+80,150)=180ms。增加线程不能消除 P→R 的依赖。如果推荐可选且截止 t=160，P/S 正常、R 降级，入口可在约 160ms 返回；仍应管理未结束 R。如果客户端 get 返回 CompletableFuture 前已阻塞 DNS/连接/读取，则调用点仍然阻塞，不因返回类型改变。
+
 ## 二、CompletableFuture：把控制流变成依赖图
 
 ### 2.1 创建、完成与执行位置
@@ -29,6 +41,21 @@ supplyAsync返回值，runAsync无业务返回值；任务提交后即可运行�
 不带Async的后续操作可能由完成上游的线程执行，也可能在注册时由调用者执行；不要依赖它总在某个业务池。带Async通常把工作调度给Executor；默认异步方法一般使用公共ForkJoinPool，公共池并行度不足时有API规定的替代行为，子类也可改变部分默认执行策略。因此需要资源隔离时显式传Executor。
 
 “传过一次Executor，后面所有Async都继承”是错误推断。每个异步边界要检查其重载与执行策略。短小纯转换可直接thenApply；昂贵CPU或阻塞调用需要明确执行预算，避免占住网络回调或公共池。
+
+**状态和实际 API。** 将 Future 视为一次性完成槽（Completion State），不是线程对象。初始 INCOMPLETE，complete(v)、completeExceptionally(t)、cancel(...) 竞争进入相应终态。OpenJDK 21 实现使用结果槽与依赖栈，以原子操作竞争结果；正常结果为 null 也合法，内部区分 null 与未完成。API 不暴露依赖栈顺序。以下不使用特殊的 obtrudeValue/obtrudeException 强制修改观察结果（异常管理 API，不应作为业务重试）。
+
+| 初始/操作 | 返回或状态 | 后续 |
+|---|---|---|
+| new CompletableFuture() | isDone=false | 可注册依赖 |
+| f.complete(7) | true，正常完成 | f.join()=7 |
+| f.complete(9) | false | f.join() 仍 7 |
+| f.completeExceptionally(e) | false | 不能覆盖已有 7 |
+| g.completeExceptionally(e)（初始未完成） | true | isCompletedExceptionally=true |
+| h.cancel(true)（初始未完成） | 取消 | h.join() 抛 CancellationException；依赖通常异常完成 |
+
+JDK 19+ Future.state()、resultNow()、exceptionNow() 可在已知合适状态时非等待读取；resultNow 对未完成、失败或取消抛 IllegalStateException。isDone 包含正常、失败和取消，不能认定成功。getNow(default) 仅未完成时返回 default，失败/取消仍抛异常。
+
+**线程执行推演**：f 尚未完成，T1 注册 thenApply(x->transform(x))；T2 调用 f.complete(7)，OpenJDK 常在 T2 推进非 Async 转换；若 f 注册前已完成，注册线程可能直接跑 transform。反例：T2 是网络事件循环，transform 阻塞 JDBC 200ms，事件循环被占 200ms。thenApplyAsync(transform,jdbcExecutor) 将其安排到指定域，但仍是阻塞工作。若执行器是 CallerRunsPolicy 或 Runnable::run，Async 也未必换线程；由 Executor 的执行策略决定，不承诺新线程。CompletionStage 只描述依赖，完整 CompletableFuture 暴露可写完成方法；可评估 minimalCompletionStage() 限制调用者操作；copy() 提供独立完成槽，但不隔离底层业务副作用。
 
 ### 2.2 thenApply、thenCompose和thenCombine为什么不同
 
@@ -51,6 +78,27 @@ CompletableFuture<Recommendation> recommendation =
 
 thenAccept消费结果而不产生业务返回值，thenRun只关心正常完成、不读取上游结果。这些操作的名称说明依赖形状，不是线程数或并行度承诺。
 
+**把类型与状态同时画出来**。设 src、next 均未完成：
+
+~~~java
+CompletableFuture<Integer> src = new CompletableFuture<>();
+CompletableFuture<Integer> next = new CompletableFuture<>();
+CompletableFuture<CompletableFuture<Integer>> nested = src.thenApply(x -> next);
+CompletableFuture<Integer> flat = src.thenCompose(x -> next);
+src.complete(3);
+// nested 已完成，nested.join() 是 next；flat 仍未完成
+next.complete(9);
+// nested.join().join()=9，flat.join()=9，src.join()=3
+~~~
+
+| 时序 | src | next | nested | flat |
+|---|---|---|---|---|
+| 初始化 | pending | pending | pending | pending |
+| src.complete(3) | 3 | pending | 正常完成(next句柄) | pending |
+| next.complete(9) | 3 | 9 | 正常完成(next句柄) | 9 |
+
+若 src 失败，映射函数不会正常运行；nested、flat 异常完成。若 src 正常但 next 失败，则 nested 外层仍正常完成，只有取内层结果才遇异常；flat 直接失败。因此错误的嵌套可能在外层 allOf 后误判全部成功。thenCombine 两个输入都正常完成才执行 BiFunction；不依赖两者都失败时的异常选择顺序。
+
 ### 2.3 allOf、anyOf与结果收集
 
 allOf返回CompletableFuture<Void>，表达全部阶段完成，不直接返回结果列表。正常完成后可读取各输入结果，此时join通常不会再等待；任一失败会使聚合异常完成，但不能把allOf当成自动取消其他任务或保证立即失败的工具。
@@ -59,11 +107,24 @@ anyOf返回最先完成阶段的结果，可能是失败；“先完成”不等
 
 循环提交十万个Future后再allOf，即使线程池线程数有限，Future、任务和队列也可能占大量内存。应该按批次、信号量或有界接纳限制在途工作；allOf只是组合器，不是流量控制器。
 
+**确定性竞速**：A/B 初始未完成，同时构造 all=allOf(A,B) 和 any=anyOf(A,B)。A.completeExceptionally(E) 后 any 失败 E，all 仍 pending（OpenJDK 21 实验验证），B 未取消。B.complete(7) 后 all 才失败 E，B 仍可读取 7。若 A 先正常完成 2，则 any=2，即使 B 后来失败，any 不变。空输入 allOf() 已正常完成 null，anyOf() 则未完成；空候选集必须显式处理。正常 allOf 完成后可用输入列表 stream().map(CompletableFuture::join) 取结果，顺序取决于输入列表而非完成顺序。
+
+若目标是首个成功，为每个输入注册 whenComplete：正常则 result.complete(value)；失败则记录原因并将剩余失败候选计数减一（初始=N），降到 0 时 result.completeExceptionally(...)；空候选直接失败。成功和最后失败由同一完成槽竞争；取消输家要另外持有实际任务/客户端句柄。该算法不假定任一个失败或成功就意味着所有源已停止。applyToEither 是二元正常完成依赖，不能把它或 anyOf 当首成功监督器；异常组合规则需按 CompletionStage 契约处理。
+
 ### 2.4 get、join与同池等待陷阱
 
 get可以响应中断，失败通常以ExecutionException包装；join通常用CompletionException表达失败，不提供同样的受检中断接口。两者遇到取消还需按CancellationException处理。保留cause和业务上下文，避免把包装异常误判为唯一错误类别。
 
 在请求线程最外层等待结果可以是明确选择，但不要在事件循环里join。固定池内父任务提交子任务到同池又阻塞join/get，可能所有线程都在等队列中没有执行机会的子任务。改用依赖组合、不同资源域或同步的每任务虚拟线程模型，不能只无限扩大池。
+
+| 操作 | 正常 | 未完成 | 失败 E | 取消 |
+|---|---|---|---|---|
+| get() | 返回值 | 可中断等待 | ExecutionException，cause=E（按包装规则） | CancellationException |
+| get(10,MILLISECONDS) | 返回值 | 到时 TimeoutException，不改变源 | ExecutionException | CancellationException |
+| join() | 返回值 | 等待，不提供受检 InterruptedException | CompletionException | CancellationException |
+| getNow(-1) | 返回值 | -1，不等待 | CompletionException | CancellationException |
+
+**同池饥饿 Scenario**：固定线程池 2，P1/P2 各占一个线程，分别 submit C1/C2 到同池，随后 join 对应子任务。P1/P2 等待，C1/C2 在队列，两条线程都无机会执行它们。不是 monitor 的循环锁死；改为父阶段 thenCompose 子阶段，让父任务返回阶段句柄而非阻塞等结果。若改为 3 线程，两个子任务可能被第三条依次推进，但再次增加父并发仍会重现，根治是取消同资源池的持有-等待依赖。线程池与饥饿的基础实验见 [上一章](02-线程、线程池、锁、CAS与并发容器.md)。
 
 ## 三、异常、降级与重试：放在哪一层改变业务含义
 
@@ -75,6 +136,18 @@ exceptionally在异常时返回替代值，正常时保留原值；handle同时�
 
 对单个可选分支做降级后再合并，与对最终聚合统一降级不同。前者可以保留正常商品和库存；后者可能掩盖必需商品失败。应在能理解失败后果的层处理，底层保留真实原因，上层转换为稳定错误契约。
 
+以 f 正常返回 10、异常 E 为输入，观察新返回阶段，而非只看原 f：
+
+| 操作 | f=10 | f 失败 E |
+|---|---|---|
+| thenApply(x->x+1) | 11 | 异常；函数不执行 |
+| exceptionally(e->-1) | 10 | -1（成功状态） |
+| handle((v,e)->e==null?v*2:-1) | 20 | -1（成功状态） |
+| whenComplete((v,e)->log(...)) | 10 | 同一失败语义 |
+| whenComplete 回调自己抛 X | X 为新阶段异常 | 原 E 优先 |
+
+whenComplete 返回新阶段，原完成槽不被回调改变。不要写 f.exceptionally(...); return f; 然后假定消费者收到替代值：应返回新阶段。handle 正常完成的 null 必须以 e==null 区分，不能以 v==null 判定失败。若 recovery 本身需要异步请求，Java 12+ exceptionallyCompose 可用返回 CompletionStage 的恢复函数，不能误写 exceptionally(e->future) 与所需 T 类型冲突。
+
 ### 3.2 Deadline与Timeout不是同一层概念
 
 Timeout是某次等待或操作的时长限制；Deadline是整个请求不应超过的截止点。入口预算500ms，已排队200ms后，下游不能仍各拿全新的500ms。剩余预算应覆盖连接、读取、重试和结果组装。
@@ -82,6 +155,10 @@ Timeout是某次等待或操作的时长限制；Deadline是整个请求不应�
 本地剩余时间宜用单调时钟System.nanoTime计算；不要把一个进程的nanoTime数值原封不动发给另一个进程比较。跨服务传播要采用约定的剩余预算或时间语义，并处理传输与时钟误差。预算传播需要客户端与服务都参与，Future链条不会自动完成。
 
 orTimeout会在期限到来且未完成时使该CompletableFuture异常完成；completeOnTimeout给默认完成值。它们返回并修改同一个Future，若该对象被多个消费者共享，会影响所有观察者。需要独立消费者预算时，可评估copy等独立阶段，并明确该副本超时仍不停止原工作。
+
+设入口 t=0、deadline=500ms。排队 120ms，连接建立耗时 80ms，当前 t=200；剩余只有 300ms。库存首次读取上限 150ms，到 t=350 超时，再退避 50ms 到 t=400，剩余 100ms；第二次读取不能拿新的 150ms，需把剩余 100ms 分配给它及必要组装。若两次尝试各自用 500ms，一个请求可能拖过 1s。计算本地剩余时间使用 elapsed=System.nanoTime()-started（同一进程 monotonic 时间差），而非 wall clock。
+
+独立观察者 f 是共享商品查询。A 需要 100ms，B 允许 500ms：A 不能对 f.orTimeout(100,...) 后让 B 继续期待 f 正常完成，因为同一个 f 将被异常完成。A 可用 f.copy().orTimeout(100,...)，之后 B 仍观察原 f；但独立超时不取消原请求。completeOnTimeout(-1,...) 让该阶段以正常值 -1 完成，后续 exceptionally 不会执行，所以必须提前说明 -1 是业务可用降级而非正常库存。
 
 ### 3.3 超时完成不等于停止执行
 
@@ -91,15 +168,19 @@ get(timeout)限制等待者等待；orTimeout限制Future完成状态。它们�
 
 原例view.orTimeout(500ms)适合表达聚合结果的期限，但仍需客户端级超时和剩余预算。不能在文档里只加一行orTimeout就宣称Deadline、Cancellation和资源释放已完整实现。
 
+**状态与实际线程分离**：工作线程已进入 gate.await()；f.get(0,NANOSECONDS) 立即超时，f 未完成；对 f.copy() 调 orTimeout(1,MILLISECONDS) 后副本失败，f 与底层线程仍等待；随后 f.cancel(true) 返回 true、f.isCancelled=true，但 CompletableFuture 的 mayInterruptIfRunning 参数不负责中断计算，底层线程仍阻塞。释放 gate 后任务返回 42，f 不能恢复正常状态，晚到结果被丢弃。与 ExecutorService.submit 返回的 Future 不同，后者 cancel(true) 通常尝试中断运行任务；中断仍需代码/驱动协作。下面两个实验分别验证依赖、完成状态与等待者行为，未模拟真实网络。
+
 ### 3.4 重试需要预算与副作用边界
 
 重试要限定可恢复错误、最大次数、总预算及退避抖动；权限错误、参数错误不应盲目重试。多个分支各重试再上层整体重试会放大流量，应计算最坏尝试数，并只重试所需部分。
 
 例如两个必需分支中商品成功、库存暂时失败，重新请求整个聚合会重复商品读取；若其中有写操作，风险更高。先确认业务能否复用已成功结果及数据新鲜度，再选择重试层。重试属于架构与业务语义，不是任意exceptionally里再调一次自身。
 
+重试定量例：P、S、R 各最多 2 次尝试，单层 fan-out 每入口最多 6 次；若外层整体再重试 1 次，最坏 12 次。若 R 可选且剩余 50ms，退避本身需 80ms，则不再尝试。库存 GET 读取通常可重复但会增加压力；库存扣减 POST 超时可能已执行，必须业务幂等键与权威状态查询。不能把不同异常都转换成重试，或为任何错误无上限递归重建 CompletableFuture。
+
 ## 四、完整CompletableFuture实验：验证形状与异常，而非靠sleep猜并行
 
-下面是可保存为FutureCompositionDemo.java的完整JDK 21类。使用手工完成Future，确定性验证嵌套展开、独立合并和可选失败降级。命令为javac FutureCompositionDemo.java，然后java FutureCompositionDemo。
+下面是可保存为FutureCompositionDemo.java的完整JDK 21类。使用手工完成Future，确定性验证嵌套展开、独立合并和可选失败降级。命令为 `java FutureCompositionDemo.java`（JDK 21 源码启动器），也可用 javac 编译后执行。
 
 ~~~java
 import java.util.concurrent.CompletableFuture;
@@ -146,6 +227,113 @@ public class FutureCompositionDemo {
 stock先完成不能让view完成，因为商品未到；商品完成触发一次推荐阶段创建，但推荐尚未完成，最终结果仍未完成；推荐失败被该可选分支转换成unavailable，库存7保留。它没有掩盖必需商品或库存失败。
 
 本实验不创建线程，所以能检验依赖语义，却不能测并行速度、线程池饱和或网络取消。不要把输出的确定性理解成所有业务回调线程都确定。生产还需故障注入、有限Executor及真实客户端取消测试。
+
+### 4.1 完成状态、异常与取消实验
+
+实际环境 OpenJDK 21.0.13.1。本章原 FutureCompositionDemo 已实际执行成功，输出：
+
+~~~text
+View[product=Product[id=p1, category=books], stock=7, recommendation=unavailable]
+~~~
+
+另保存为 FutureStateLab.java，执行 java FutureStateLab.java。通过锁存器明确工作线程进入等待并由 finally 释放，而非靠 sleep 猜任务进度。关于已完成 Future 的非 Async 回调线程断言只验证当前 OpenJDK 实现，不将它作为跨实现线程约定。
+
+~~~java
+import java.util.*;
+import java.util.concurrent.*;
+import java.util.concurrent.atomic.*;
+
+public class FutureStateLab {
+    static void check(boolean ok) {
+        if (!ok) throw new AssertionError();
+    }
+    static Throwable failure(CompletableFuture<?> f) {
+        try { f.join(); throw new AssertionError("expected failure"); }
+        catch (CompletionException e) { return e.getCause(); }
+    }
+    static void waitFor(CountDownLatch latch) {
+        try {
+            if (!latch.await(5, TimeUnit.SECONDS)) throw new AssertionError("gate timeout");
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new CompletionException(e);
+        }
+    }
+    public static void main(String[] args) throws Exception {
+        CompletableFuture<Integer> source = new CompletableFuture<>();
+        CompletableFuture<Integer> inner = new CompletableFuture<>();
+        var nested = source.thenApply(x -> inner);
+        var flat = source.thenCompose(x -> inner);
+        check(source.complete(3) && !source.complete(8));
+        check(nested.isDone() && nested.join() == inner && !flat.isDone());
+        inner.complete(9);
+        check(flat.join() == 9 && source.join() == 3);
+
+        var a = new CompletableFuture<Integer>();
+        var b = new CompletableFuture<Integer>();
+        var all = CompletableFuture.allOf(a, b);
+        var any = CompletableFuture.anyOf(a, b);
+        var boom = new IllegalStateException("A");
+        a.completeExceptionally(boom);
+        check(failure(any) == boom && !all.isDone() && !b.isCancelled());
+        b.complete(7);
+        check(failure(all) == boom && b.join() == 7);
+
+        var bad = CompletableFuture.<Integer>failedFuture(boom);
+        var observed = bad.whenComplete((v,e) -> { throw new IllegalArgumentException("observer"); });
+        check(failure(observed) == boom);
+        check(bad.exceptionally(e -> 0).join() == 0);
+        check(bad.handle((v,e) -> e == null ? v : -1).join() == -1);
+        check(failure(CompletableFuture.completedFuture(2)
+                .whenComplete((v,e)->{throw new IllegalArgumentException("observer");}))
+                instanceof IllegalArgumentException);
+
+        try (var pool = Executors.newSingleThreadExecutor(r -> new Thread(r,"demo-pool"))) {
+            var gate = new CountDownLatch(1);
+            var entered = new CountDownLatch(1);
+            var finished = new AtomicBoolean();
+            var interrupted = new AtomicBoolean();
+            var running = CompletableFuture.supplyAsync(() -> {
+                entered.countDown();
+                try { gate.await(); }
+                catch (InterruptedException e) { interrupted.set(true); Thread.currentThread().interrupt(); }
+                finished.set(true);
+                return 42;
+            }, pool);
+            try {
+                waitFor(entered);
+                try { running.get(0, TimeUnit.NANOSECONDS); throw new AssertionError(); }
+                catch (TimeoutException expected) {}
+                check(!running.isDone());
+                var independent = running.copy();
+                check(independent.orTimeout(1, TimeUnit.MILLISECONDS)==independent);
+                try { independent.get(5, TimeUnit.SECONDS); throw new AssertionError(); }
+                catch (ExecutionException e) { check(e.getCause() instanceof TimeoutException); }
+                check(!running.isDone() && !finished.get());
+                check(running.cancel(true) && running.isCancelled());
+                check(!interrupted.get() && !finished.get());
+            } finally { gate.countDown(); }
+            check(pool.submit(() -> Thread.currentThread().getName()).get(5, TimeUnit.SECONDS)
+                    .equals("demo-pool"));
+            check(finished.get() && !interrupted.get());
+            var caller = Thread.currentThread().getName();
+            check(CompletableFuture.completedFuture(1).thenApply(x -> Thread.currentThread().getName())
+                    .join().equals(caller)); // OpenJDK 21 observed, not universal contract
+            check(CompletableFuture.completedFuture(1).thenApplyAsync(x -> Thread.currentThread().getName(), pool)
+                    .join().equals("demo-pool"));
+        }
+        System.out.println("composition, aggregation, failure, timeout, cancellation, execution: PASS");
+    }
+}
+~~~
+
+实际输出（退出码 0）：
+
+~~~text
+composition, aggregation, failure, timeout, cancellation, execution: PASS
+~~~
+
+未测试真实网络取消、公共池拥塞或性能。测试证实本地结果槽和底层工作分离，不代表生产超时后资源回收已经得到验证。
 
 ## 五、虚拟线程：同步控制流中的廉价等待
 

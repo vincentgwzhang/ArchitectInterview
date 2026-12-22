@@ -3,41 +3,51 @@
   "path": "04-Java后端架构/01-Java核心与JVM/03-CompletableFuture、虚拟线程与响应式编程.md",
   "base_commit_sha": "6d54b3e7430fb211542c6e6e4c2db0b15384bb6d",
   "base_blob_sha": "cee2ac98c647bf36e420938f3f3c28235d00187c",
-  "draft_blob_sha": "cee2ac98c647bf36e420938f3f3c28235d00187c",
+  "draft_blob_sha": "4d2e8425f03c20f4060e6955c6c9bded781aaf4c",
   "run_token": "v2-1797971769268-z6thjf",
   "lease_epoch": 3,
-  "checkpoint_seq": 1,
-  "previous_checkpoint_commit_sha": null,
+  "checkpoint_seq": 2,
+  "previous_checkpoint_commit_sha": "807c1039ab73210e2a816a8e29c758ad0651cb01",
   "knowledge_units": [
     {
       "id": "U01",
       "title": "§1 异步、非阻塞、任务形状",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "具体P/S/R时间线与关键路径；非阻塞与异步的执行边界"
+      ]
     },
     {
       "id": "U02",
       "title": "§2 创建、执行线程、依赖图与组合",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "完成槽、类型与状态、线程执行策略及API版本"
+      ]
     },
     {
       "id": "U03",
       "title": "§2.3–2.4 聚合、竞速、get/join与同池等待",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "allOf/anyOf时序、失败及首成功算法、get/join与同池等待"
+      ]
     },
     {
       "id": "U04",
       "title": "§3 异常传播、超时、取消与重试",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "异常操作符状态表、500ms deadline推演、copy与取消分离、重试倍增"
+      ]
     },
     {
       "id": "U05",
       "title": "§4 Java异步实验",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "OpenJDK 21.0.13.1 源码启动器运行 FutureCompositionDemo 与 FutureStateLab 退出码0；输出入正文；未测真实网络及性能"
+      ]
     },
     {
       "id": "U06",
@@ -71,8 +81,8 @@
     }
   ],
   "pending_issues": [
-    "全章待逐节复审和机制补充"
+    "U06–U10待逐节复审，末尾旧核验说明待统一。"
   ],
-  "next_action": "先完成异步基础、CompletableFuture依赖与异常实验",
+  "next_action": "虚拟线程、Flow需求、Reactor场景及全文验收",
   "final_review": "PENDING"
 }
