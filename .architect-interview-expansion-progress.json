@@ -2156,10 +2156,21 @@
       "completed_at": "2026-12-22 06:30:39 UTC",
       "original_blob_sha": "402f984ccb9c690a6518374a0999c5ed35ecfa1a",
       "content_blob_sha": "149fff950f5080994bb9995b1e72906addaae421",
-      "commit_sha": null,
+      "commit_sha": "0a1ba84d6f485b03eef64602f92c947018ea915d",
       "sha_note": "Resolve own commit via progress-file history; self commit SHA cannot be embedded.",
       "coverage": "原位覆盖RegionAZEdge定义、区域选择延迟服务价格合规驻留、多AZ与多Region灾难边界、跨账户AZID、计算负载均衡网络数据库消息完整故障域、幸存容量、Edge缓存源站压力写入个性化强一致及OriginFailover；补同步异步与幂等失败语义、RTO RPO灾备模式取舍、双活写入权、容量算例、缓存隐私冷启动、排障演练及四组面试追问十题完整自测。",
       "checks": "按AGENTS逐节自足性检查全部正文，原主题覆盖核对；AWS一手核验位置定义AZID与CloudFront方法和故障条件并注明日期；容量算式、示例一致性、标题链接围栏重复检查；CLI未实际运行，案例与容量明确虚构，未开展云故障演练。"
+    },
+    {
+      "path": "07-AWS云架构/01-AWS基础与账户治理/02-AWS-Organizations、Control-Tower与多账户策略.md",
+      "status": "completed",
+      "completed_at": "2026-12-22 12:34:10 UTC",
+      "original_blob_sha": "f93fdc851163da9135abc9d66f5a441f0b9177b1",
+      "content_blob_sha": "31956e20a9ba732c01b59ef57337be1bdb36521b",
+      "commit_sha": null,
+      "sha_note": "Resolve own commit via progress-file history; self commit SHA cannot be embedded.",
+      "coverage": "原位覆盖账户隔离配额账单权限与划分策略、Organizations层级集中账单SCP账户管理、ControlTowerLandingZone账户工厂日志基线升级纳管、ManagementSecurityLogNetworkProdNonprodSandbox、SCPConfigCloudTrailIdentityCenterIaC预防检测及限时例外；补OU路径求值同层Allow父级Deny管理账户服务关联角色外部主体边界、主动型控制覆盖、账户生命周期幂等隔离待修复、漂移所有权与分批策略恢复、AccessDenied排障、四组完整面试追问及十题推理自测。",
+      "checks": "执行AGENTS全正文逐节自足性及原主题覆盖验收；AWS官方核验SCP求值适用主体和ControlTower控制分类，注明2026-12-22在线版本；JSON语法解析通过，检查示例前提和恢复边界、标题链接围栏重复；未部署策略或运行真实组织账户流程，案例明确虚构。"
     }
   ],
   "content_standard": "self-contained-interview-preparation-v2",
