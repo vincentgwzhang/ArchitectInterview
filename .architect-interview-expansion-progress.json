@@ -2145,10 +2145,21 @@
       "completed_at": "2026-12-22 00:34:05 UTC",
       "original_blob_sha": "5b16d7753ca9d2c4c0b097d284e334278f34d006",
       "content_blob_sha": "9513278b53885b7fb7313692486b3eabfe6ae378",
-      "commit_sha": null,
+      "commit_sha": "b241619a467479e56fbd861c9eb51d97bd5eaa1d",
       "sha_note": "Resolve own commit via progress-file history; self commit SHA cannot be embedded.",
       "coverage": "原位覆盖账户区域角色资源隔离、OIDC短期身份与目标信任、BuildOnce签名摘要与RegionalRegistry复制SBOMProvenance、版本化FoundationIaC和GitOps区域参数Secret、InternalNonprodCanarySLOBusinessSecurityWaveGlobalCheck、区域自治回滚数据库兼容Rollforward流量恢复、ControlPlane故障PartialSuccessResumeManualOverrideAudit；补账户区域不同边界与成本、多平台摘要和附属对象就绪、资源所有权、持久目标状态机幂等结果未知fencing与陈旧回调、局部故障和共同缺陷决策、ExpandMigrateContract与外部副作用补偿、接收容量算例DNS缓存零权重边界数据写入隔离、排障演练、五组完整面试追问及十二题推理自测。",
       "checks": "执行AGENTS全正文逐节自足性与原主题覆盖验收；一手核验AWSIAM/ECR/Route53及GitHubOIDC并注明在线文档日期范围；核对身份授权路径、索引子镜像摘要、状态恢复竞态、数据库兼容与容量算式、DNS切换边界、Markdown标题围栏链接及重复；案例明确虚构，YAML仅结构示意未执行，未开展真实云部署或故障切换。"
+    },
+    {
+      "path": "07-AWS云架构/01-AWS基础与账户治理/01-Region、Availability-Zone与Edge-Location.md",
+      "status": "completed",
+      "completed_at": "2026-12-22 06:30:39 UTC",
+      "original_blob_sha": "402f984ccb9c690a6518374a0999c5ed35ecfa1a",
+      "content_blob_sha": "149fff950f5080994bb9995b1e72906addaae421",
+      "commit_sha": null,
+      "sha_note": "Resolve own commit via progress-file history; self commit SHA cannot be embedded.",
+      "coverage": "原位覆盖RegionAZEdge定义、区域选择延迟服务价格合规驻留、多AZ与多Region灾难边界、跨账户AZID、计算负载均衡网络数据库消息完整故障域、幸存容量、Edge缓存源站压力写入个性化强一致及OriginFailover；补同步异步与幂等失败语义、RTO RPO灾备模式取舍、双活写入权、容量算例、缓存隐私冷启动、排障演练及四组面试追问十题完整自测。",
+      "checks": "按AGENTS逐节自足性检查全部正文，原主题覆盖核对；AWS一手核验位置定义AZID与CloudFront方法和故障条件并注明日期；容量算式、示例一致性、标题链接围栏重复检查；CLI未实际运行，案例与容量明确虚构，未开展云故障演练。"
     }
   ],
   "content_standard": "self-contained-interview-preparation-v2",
