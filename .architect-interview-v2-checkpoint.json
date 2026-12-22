@@ -3,11 +3,11 @@
   "path": "04-Java后端架构/01-Java核心与JVM/04-JVM内存模型、类加载与对象生命周期.md",
   "base_commit_sha": "92fa8d30765f5648c0babca590b4d8fafe46e45c",
   "base_blob_sha": "844cb750731212d3bb60def2ed894bcd9d760a2f",
-  "draft_blob_sha": "37394bf6b95503145ef844b26898f66701c06603",
+  "draft_blob_sha": "02e7e64957d8b6b3b9fcdc69c93f3d5fbeaf6566",
   "run_token": "v2-2026-12-22T22:32:25.679Z-c1lw62w2zjk",
   "lease_epoch": 4,
-  "checkpoint_seq": 4,
-  "previous_checkpoint_commit_sha": "fb6d67c3332ba2b4f86964a0682fd7a75f0aec6a",
+  "checkpoint_seq": 5,
+  "previous_checkpoint_commit_sha": "b4361373e9fef279f65065dbf840ee2d4e119d8b",
   "knowledge_units": [
     {
       "id": "U1",
@@ -84,13 +84,15 @@
     {
       "id": "U10",
       "title": "§14–17 面试、自测、速记、版本及全文验收",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "逐节核查原17章及全部小节：机制/初始状态/具体API/推演、边界/多层追问、可选来源；保留原主题，增加5组连续追问和6道有推理自测，原10题保留；原有标题仅面试章改名标明练习。",
+        "38个围栏平衡，3条仓库内相对链接存在，未发现长段重复，实验与正文一致；核验JVMS/JLS21、JDK21 API、版本官方发布资料和Linux cgroup文档。",
+        "OpenJDK21.0.13.1四个独立实验类共5次运行全部退出0，真实输出记录；没有运行attach、GC时机、生产OOMKill、性能、死锁实验，正文明确。"
+      ]
     }
   ],
-  "pending_issues": [
-    "U10面试题、来源、完整自测深度及最终验收待完成"
-  ],
-  "next_action": "补充连续面试推演、自测、来源和审查全文",
-  "final_review": "PENDING"
+  "pending_issues": [],
+  "next_action": "复核默认分支最新HEAD、规则、租约、目标blob与WIP；CAS原子发布正文+进度",
+  "final_review": "PASSED"
 }

@@ -65,7 +65,7 @@ T1 帧：a → A                    T2 帧：b → B
 Code Cache：getId 可能被编译成机器码（也可能被内联）
 ~~~
 
-实例各有 id，不为每个实例复制一份静态字段或方法字节码；同一个运行时类中 count 是共享状态（不保证 count++ 原子）。class 文件 constant_pool 含字面量、类/字段/方法等符号条目；运行时常量池是链接时所用的运行时表示；String.intern() 则返回具有规范化内容的字符串对象引用。三者不是一个表。若执行 new String("vip")，所得实例与字面量的引用身份可不同，但 equals 为 true；intern 后和字面量引用相同。字符串去重等优化不改变这些可观察语义。HotSpot JDK8 以 Metaspace 替代 PermGen（JEP 122），不是 Java 规范删除 Method Area；JDK16 Elastic Metaspace（JEP 387）改进返还未使用元空间内存的能力，仍取决于类卸载及分配粒度。
+实例各有 id，不为每个实例复制一份静态字段或方法字节码；同一个运行时类中 count 是共享状态（不保证 count++ 原子）。class 文件 constant_pool 含字面量、类/字段/方法等符号条目；运行时常量池是链接时所用的运行时表示；String.intern() 则返回具有规范化内容的字符串对象引用。三者不是一个表。若执行 new String("vip")，所得实例与字面量的引用身份不同，但 equals 为 true；intern 后和字面量引用相同。字符串去重等优化不改变这些可观察语义。HotSpot JDK8 以 Metaspace 替代 PermGen（JEP 122），不是 Java 规范删除 Method Area；JDK16 Elastic Metaspace（JEP 387）改进返还未使用元空间内存的能力，仍取决于类卸载及分配粒度。
 
 ### 1.3 reserved、committed、used与RSS
 
@@ -138,7 +138,7 @@ HotSpot常用指针推进等快速分配方式；TLAB（Thread-Local Allocation 
 
 **TLAB 具体推演（简化地址，不是实际 VM 布局）。** T1 TLAB [1000,1128)，top=1000；T2 有独立区域。T1 分配已对齐的32 B 对象 A，top 变1032；分配64 B B 后 top=1096；下一项48 B 需要 top+48=1144 > end，无法走当前缓冲快路径。HotSpot 会根据策略选择重填 TLAB、放弃剩余空间或在 TLAB 外分配等慢路径；未必立刻 GC。线程发布 A 给 T2 后 A 仍是普通共享堆对象，其所有权与分配缓冲归属无关。-XX:-UseTLAB（HotSpot 实验开关）可关闭此类线程本地分配优化，不意味着对象就不能分配或必然每次触发GC。
 
-布局算例：仅以 HotSpot JDK21 64 位、传统对象头、压缩类指针/普通引用均开启、8 字节对齐为假设，byte[10] 的典型头含8字节 mark word、4字节类指针、4字节数组长度，再加10个字节元素，26向上对齐为32 B。byte[17] 则33向上对齐为40 B。这里的 mark word 可承载锁/身份哈希/年龄等实现状态，字段布局可重排；不同 JVM/头部方案不保证这些数值。Object[] 存的是引用槽，不含每个目标对象的完整大小。若1 MiB G1 region，按对象总对齐大小达到半个 region 即 humongous（JDK21 G1），例如 600 KiB 字节数组加头会占至少一个完整 region 的 humongous 分配空间，尾部余量不能分配普通对象；更改 region 到2 MiB 同一数组不达到该阈值。不要只根据数组 payload 判定精确边界。
+布局算例：仅以 HotSpot JDK21 64 位、传统对象头、压缩类指针/普通引用均开启、8 字节对齐为假设，byte[10] 的典型头含8字节 mark word、4字节类指针、4字节数组长度，再加10个字节元素，26向上对齐为32 B。byte[17] 则33向上对齐为40 B。这里的 mark word 可承载锁/身份哈希/年龄等实现状态，字段布局可重排；不同 JVM/头部方案不保证这些数值。Object[] 存的是引用槽，不含每个目标对象的完整大小。若 -XX:G1HeapRegionSize=1m，按对象总对齐大小达到半个 region 即 humongous（JDK21 G1），例如 600 KiB 字节数组加头会占至少一个完整 region 的 humongous 分配空间，尾部余量不能分配普通对象；更改 region 到2 MiB 同一数组不达到该阈值。不要只根据数组 payload 判定精确边界。
 
 ### 3.3 存活、晋升与分配压力
 
@@ -208,7 +208,7 @@ Java SE21 引用 API 的具体使用方式：
 | WeakReference | 不因弱引用规则清除 | GC 确定弱可达后清理相关弱引用；可在之后入队 | get() 可能变 null |
 | PhantomReference | 不因虚引用规则清除 | 到虚可达阶段由 GC 清理并可入队（JDK21） | get() 始终 null；通知不提供对象本身 |
 
-初始 Object o=new Object()，WeakReference<Object> w=new WeakReference<>(o,q)，ReferenceQueue<Object> q。o仍被真实使用时 w.get() 返回对象（假定未显式 clear/enqueue）；断开所有强/软路径后，GC 可能清理 w，此后 get() 为 null；q.poll() 可能暂时仍为 null，因为清除与入队并非同一瞬时。q.remove(timeoutMillis) 可等待通知，可能超时或被中断。需要使用 referent 时只读取一次并存局部变量：Object live=w.get(); if(live!=null) use(live); 不要先判 w.get()!=null 再第二次 get，后者可能已为 null。显式 w.clear() 只清引用，不自动入队；w.enqueue() 是主动操作而非 GC 证据。GC 自动通知前需保持 Reference 对象可达（队列不会替程序强持有所有注册 Reference）。
+初始 Object o=new Object()，WeakReference<Object> w=new WeakReference<>(o,q)，ReferenceQueue<Object> q。o仍被真实使用时 w.get() 返回对象（假定未显式 clear/enqueue）；断开所有强/软路径后，GC 可能清理 w，此后 get() 为 null；q.poll() 可能暂时仍为 null，因为清除与入队并非同一瞬时。q.remove(timeoutMillis) 可等待通知；正超时值到期返回 null，0 表示无限等待，可被中断。需要使用 referent 时只读取一次并存局部变量：Object live=w.get(); if(live!=null) use(live); 不要先判 w.get()!=null 再第二次 get，后者可能已为 null。显式 w.clear() 只清引用，不自动入队；JDK21 w.enqueue() 会清除引用并尝试加入关联队列，是主动操作而非 GC 证据。GC 自动通知前需保持 Reference 对象可达（队列不会替程序强持有所有注册 Reference）。
 
 WeakHashMap 的 key 是弱引用，value 是普通强引用。若 map.put(k,new Value(k)) 且 Value 保存 k，路径 R→map→value→k 仍为强引用，弱键不消失。改为 value 不依赖 k 或只存弱引用才消除该路径，但业务需允许失效。PhantomReference + ReferenceQueue 或 Cleaner 可以通知清理关联 native 资源，清理动作不能强捕获 referent 自身，否则不会进入相应可达状态；显式 close 仍是主路径。涉及 native 句柄、JIT 提前判定不可达的代码必要时使用 Reference.reachabilityFence(owner) 保持 owner 到指定位置（不能代替并发协议）。
 
@@ -235,7 +235,7 @@ Loading找到类的二进制表示并创建对应运行时类型；不要求来�
 
 普通静态字段准备时先有默认值，显式初始化通常在Initialization执行；常量变量的处理有特殊规则，不能说所有static final都等到clinit才赋值。解析可以延迟，规范约束必须保持，但不要把三阶段内部实现说成一次不可拆开的固定时间线。
 
-Initialization执行类初始化方法<clinit>，源自静态字段初始化器和静态代码块，顺序受声明与继承规则约束。构造器<init>初始化实例，不是<clinit>；同类可以有很多实例，但每个运行时类的初始化只会成功完成一次。
+Initialization执行类初始化方法`<clinit>`，源自静态字段初始化器和静态代码块，顺序受声明与继承规则约束。构造器`<init>`初始化实例，不是`<clinit>`；同类可以有很多实例，但每个运行时类的初始化只会成功完成一次。
 
 **从 class 文件到第一次调用：** 假设 A.run() 调用 B.calc(int)，B 中有 static int counter=5，定义加载器均为 L。
 
@@ -245,10 +245,10 @@ Initialization执行类初始化方法<clinit>，源自静态字段初始化器�
 | Verification | 对 class 格式约束、操作数栈与类型等作验证 | 例如指令试图以引用值做整数加法且类型不匹配 → VerifyError；不是业务参数校验 |
 | Preparation | 普通静态字段 counter 具有默认 int 值0，尚未执行 "=5" | 默认值并非业务发布成功；不同 Java class 对象各一份静态状态 |
 | Resolution | A 对 B.calc:(I)I 的符号引用转为目标运行实体并作访问/链接检查 | 运行时 B 版本删除该方法 → NoSuchMethodError；调用方编译成功仍会链接失败。解析可按需进行 |
-| Initialization | 首次主动使用 B 执行其 <clinit>，counter=5，成功后可被其他线程正常使用 | 初始化器异常 → erroneous（第六节） |
+| Initialization | 首次主动使用 B 执行其 `<clinit>`，counter=5，成功后可被其他线程正常使用 | 初始化器异常 → erroneous（第六节） |
 | Execution | invokestatic 进入 B.calc 的方法帧 | 后续调用不重复执行类初始化 |
 
-常量变量与普通字段区分：class 文件中 ConstantValue 属性供 VM 在类初始化早期设定常量字段值（JVMS §5.5，在初始化其父类之前），普通 static int 则通常由 <clinit> 字节码写入。不能依靠观察普通反射读取到“准备阶段的0”来做实验，因为普通静态反射读取本身可能触发初始化。常量池里的 Methodref 含目标类、方法名、描述符；若 B.calc(int) 改为 calc(long)，旧 A class 文件仍寻找 (I)I，不会重新执行 Java 源码重载选择。修复是部署兼容版本或同时重新编译消费者，不是捕获 NoSuchMethodError 循环重试。
+常量变量与普通字段区分：class 文件中 ConstantValue 属性供 VM 在类初始化早期设定常量字段值（JVMS §5.5，在初始化其父类之前），普通 static int 则通常由 `<clinit>` 字节码写入。不能依靠观察普通反射读取到“准备阶段的0”来做实验，因为普通静态反射读取本身可能触发初始化。常量池里的 Methodref 含目标类、方法名、描述符；若 B.calc(int) 改为 calc(long)，旧 A class 文件仍寻找 (I)I，不会重新执行 Java 源码重载选择。修复是部署兼容版本或同时重新编译消费者，不是捕获 NoSuchMethodError 循环重试。
 
 ### 5.2 什么操作触发初始化
 
@@ -375,7 +375,7 @@ final class ClientRegistry {
 
 第一次访问Holder.INSTANCE触发Holder初始化。若构造器连接远端并长期阻塞，所有等待者都受影响；懒加载也把首次成本转嫁到请求，不一定优于受控启动与预热。
 
-初始化是一套每个运行时类独立的状态机（JLS §12.4.2）。不是从 <clinit> 开始到结束一直持有普通 Java synchronized 锁；VM 通过对应的初始化锁与状态协调等待、释放再执行初始化。以下是语义级推演：
+初始化是一套每个运行时类独立的状态机（JLS §12.4.2）。不是从 `<clinit>` 开始到结束一直持有普通 Java synchronized 锁；VM 通过对应的初始化锁与状态协调等待、释放再执行初始化。以下是语义级推演：
 
 ~~~text
 未初始化 --T1获得初始化资格--> INITIALIZING(owner=T1)
@@ -399,7 +399,7 @@ static class B { static int y = A.x + 1; }
 
 静态初始化抛出某些异常时，首次使用可能看到ExceptionInInitializerError，类进入错误状态；后续同一运行时类的主动使用可能收到NoClassDefFoundError。这不一定是jar缺失，而可能是类早前初始化失败，必须找第一次cause。
 
-异常本身属于Error时包装规则有差异，不能说所有失败一律包装。错误状态不意味着下一次调用自动重跑<clinit>。需要可重试连接的业务，应把可失败外部初始化设计成明确状态机或受控组件生命周期，不塞进不可恢复的静态初始化器。
+异常本身属于Error时包装规则有差异，不能说所有失败一律包装。错误状态不意味着下一次调用自动重跑`<clinit>`。需要可重试连接的业务，应把可失败外部初始化设计成明确状态机或受控组件生命周期，不塞进不可恢复的静态初始化器。
 
 失败类型区分（同一运行时类）：
 
@@ -416,9 +416,9 @@ static class B { static int y = A.x + 1; }
 
 线程甲初始化A并等待B，线程乙初始化B并等待A，可能形成类初始化等待环。静态代码块还可能启动新线程并join，而新线程回调该类静态方法，导致新线程等初始化、初始化线程等join。
 
-避免在<clinit>中执行网络调用、复杂锁协议、线程启动与等待。启动依赖用可观察的显式阶段、超时和失败处理管理；加载日志与线程栈可帮助看出谁在初始化谁。类初始化同步不是业务事务，也不替外部副作用提供回滚。
+避免在`<clinit>`中执行网络调用、复杂锁协议、线程启动与等待。启动依赖用可观察的显式阶段、超时和失败处理管理；加载日志与线程栈可帮助看出谁在初始化谁。类初始化同步不是业务事务，也不替外部副作用提供回滚。
 
-精确等待环场景：T1 已取得 A 初始化资格，T2 已取得 B 初始化资格；A.<clinit> 下一条 getstatic B.value，而 B 另一线程未完成 → T1 等 B；B.<clinit> 下一条 getstatic A.value → T2 等 A。双方都无法到达正常/异常完成通知点。若换成单线程先初始化 A，递归请求 A 由同线程进入，则不形成这个两线程环，却可能得到上面默认值结果。此处不运行故意永久挂起的死锁实验；可用两个隔离子进程和外部超时研究，但线上排障应保留线程转储与类初始化日志。jcmd Thread.print 中可见初始化等待线索，不保证普通 Java monitor 死锁自动检测能发现所有类初始化依赖环。带外部超时的启动组件能显式报错退出；类初始化等待不是可由任意调用者设置超时的公开API。
+精确等待环场景：T1 已取得 A 初始化资格，T2 已取得 B 初始化资格；A.`<clinit>` 下一条 getstatic B.value，而 B 另一线程未完成 → T1 等 B；B.`<clinit>` 下一条 getstatic A.value → T2 等 A。双方都无法到达正常/异常完成通知点。若换成单线程先初始化 A，递归请求 A 由同线程进入，则不形成这个两线程环，却可能得到上面默认值结果。此处不运行故意永久挂起的死锁实验；可用两个隔离子进程和外部超时研究，但线上排障应保留线程转储与类初始化日志。jcmd Thread.print 中可见初始化等待线索，不保证普通 Java monitor 死锁自动检测能发现所有类初始化依赖环。带外部超时的启动组件能显式报错退出；类初始化等待不是可由任意调用者设置超时的公开API。
 
 ## 七、卸载与ClassLoader Leak：为什么重部署后内存不回落
 
@@ -712,7 +712,7 @@ public class InitLifecycleDemo {
 
 提高副本数也要考虑流量分摊是否均匀、热点、数据库和成本；长远应建立按每在途请求字节与固定JVM开销计算的容量模型，并演练峰值、恢复及dump时的额外空间。可靠性目标、租户隔离和数据安全与内存调优是同一个交付问题。
 
-## 十四、完整面试回答与深入追问
+## 十四、面试练习：按机制连续追问（非公司官方真题）
 
 **问：JVM内存有哪些区域，和容器limit有什么关系？**
 
@@ -737,6 +737,52 @@ public class InitLifecycleDemo {
 **追问：是否应把Metaspace限制取消来解决故障？**
 
 “先看类和加载器是否合理增长。若是预期动态类量大且稳定，可重新预算；若每次重部署保留旧加载器或无限生成类，放开限制只把故障推向容器。要修生命周期、容量上限，并验证卸载和基线。”
+
+### 14.1 API与字节码推演：加载成功为何仍执行失败？
+
+**题（考察运行时类型/链接/初始化）：** A.java 编译时 B.calc(int) 存在。只将 B.jar 升级为仅有 calc(long)，没有重新编译 A。A 执行 Class.forName("B", false, L) 成功后调用 calc(1)，是否自动匹配 long？
+
+**答案：** 不会。A.class 中符号引用包含 B.calc:(I)I，运行时解析按旧描述符，不会重新跑源码的重载选择。链接失败可见 NoSuchMethodError（解析具体时机按 VM 规范约束）。B 被加载不等于 A 的所有方法引用已成功解析，更不等于初始化。应保留兼容重载或重新编译、部署一致依赖。
+
+- 追问：B 仍有 calc(int)，但改为 private？符号引用存在，访问校验不允许时可抛 IllegalAccessError。修复契约可见性，不是加一次 Class.forName。
+- 追问：两个类加载器分别定义旧版和新版 B，可以强转接口吗？只有共同定义加载器提供的接口才是同一类型；不同 loader 的同名实现不是同类型。检查双方 Class.getClassLoader()，将 SPI 交给共同父级，隔离实现与私有依赖。
+- 追问：为什么不能无条件采用 child-first？可能复制宿主接口/平台依赖而破坏类型一致性；只对明确隔离的包子优先，并遵守平台/模块限制。
+
+### 14.2 并发状态与失败：initialization lock 是否等于业务互斥锁？
+
+**题：** 线程T1初始化 Registry，初始化器先写 count=1，再抛 IllegalStateException。T2此时执行 Registry.get()。两个线程分别可能看到什么？
+
+**答案：** T1 是初始化 owner；T2 主动使用同一运行时类需等待。T1 非 Error 异常由 VM 包装为 ExceptionInInitializerError（资源极端不足等边界另论）；类标为错误状态并通知等待者。T2 收到 NoClassDefFoundError，不会正常执行 get()，也不重新运行初始化。count写入不是事务，其他已经发生的外部副作用不会回滚。
+
+- 追问：T1 初始化时递归调用 Registry.get()？同一线程请求自己的初始化直接通过检查，可能读取已写或仍为默认值的字段；这与 T2 的等待语义不同。
+- 追问：改成初始化成功就能让 count++ 线程安全吗？不能；初始化发布保证不扩展到以后任意修改。对计数用 AtomicInteger.incrementAndGet() 或在同一锁下更新。
+- 追问：Registry 的远端连接时不时失败怎么办？把连接拿到可失败可重试的显式组件生命周期，静态初始化只建配置/工厂；多个调用者共享一次连接尝试的 Future，失败后按重试预算重新创建尝试，不试图重置 Class 状态。
+
+### 14.3 引用与 GC：移除一条根路径有用吗？
+
+**题：** listener 注销以后 100 MiB session 仍在 dump；图中还有正在等待的 Runnable 捕获同一个 session。为什么 retainer 改了但堆没有下降？
+
+**答案：** 原来有总线和任务两条独立强路径，注销只移除其一。待任务结束/取消且队列实际移除引用后再看所有根路径是否消失。GC 处理时间不确定；即使 used 下降，committed/RSS 也未必同步下降。
+
+- 追问：把总线改成 WeakReference 够吗？任务仍强持有 session，弱引用没有改变那条路。WeakHashMap 的 value 若反向引用 key，还能留住 key。
+- 追问：如何区分泄漏与高分配率？同负载下，对比分配采样、GC后基线及持有路径。1000请求/秒×200KiB临时数据约195MiB/s但未必泄漏；每请求4KiB永久保留，10分钟约2.29GiB，即使分配率更低也会耗尽容量。
+- 追问：捕获引用释放是否可以替代 close？不能；资源协议要求及时释放文件、socket等，GC回收时机不确定，使用 try-with-resources。
+
+### 14.4 配置推导：heap 上限为何不能解决 Direct Buffer OOM？
+
+**题：** HotSpot JDK21 设置 -Xmx64m -XX:MaxDirectMemorySize=8m，先保留5MiB direct，再申请5MiB。将 -Xmx 改128m 能避免错误吗？（考察实际 API 和资源边界。）
+
+**答案：** 不能由此推出；显式 direct limit 仍是8MiB，5+5=10MiB超过它。GC 不能清理仍强可达的第一块。改第二块2MiB，在其他 direct 容量允许时总7MiB可成功（实验已验证）。扩大堆反而可能侵蚀容器余量。
+
+- 追问：对 first 调 clear() 呢？只重置 buffer position/limit，不释放 native 区域。
+- 追问：只保留 duplicate()，原 first 设 null 呢？共享底层空间的视图仍可以使区域存活。不能用原变量不再存在推导已释放。
+- 追问：如果是 JNI malloc 呢？MaxDirectMemorySize 不是所有 native 分配的上限；需要库与 OS 指标、NMT 可见边界，不能使用 direct pool 指标代替全部。
+
+### 14.5 架构选型：为何更多线程不是无代价吞吐？
+
+**题：** 2 GiB 固定容器，非上传计费峰值1500MiB，安全余量200MiB，每请求额外7MiB。团队打算用虚拟线程接受100并发。如何决策？
+
+**答案：** 先算 floor((2048-1500-200)/7)=49。虚拟线程减少平台线程资源但不消除 payload，100并发会超过假设上限。许可应在大缓冲分配前获取，失败不无限排队；流式处理若把每请求增量降到4MiB则阈值变87；验证真实峰值与异常请求再调整。若磁盘/下游连接也更少，还需取更小瓶颈上限，不能只按内存允许量接纳。
 
 ## 十五、扫雷自测与完整参考答案
 
@@ -780,6 +826,30 @@ close可释放加载器打开的资源，不强制卸载类；存活线程TCCL�
 
 堆上限占更多预算，使直接内存、元空间、线程和库分配峰值没有空间，外部cgroup上限仍固定。若原故障不在堆，增加Xmx可能恶化。应根据各层证据做整体预算并限制在途量，不能只调一个参数。
 
+### 15.11 帧、字段与调用：read(null) 会不会调用 add？
+
+不会。在第一节 getfield 指令需要有效对象引用；null 使读取字段直接抛 NullPointerException，尚未执行 invokestatic。异常会按处理器规则传播、帧退出，但其他根引用不受该帧删除的直接影响。
+
+### 15.12 初始 A.x=默认0，B.y=默认0，A.x=B.y+1，B.y=A.x+1。先读 B.y 最终两个值是什么？
+
+A.x=1，B.y=2。B先进入 INITIALIZING，求 A.x 时触发 A；A读正在由同线程初始化的B.y时得到0，因此A.x=1，恢复B初始化得到2。改成先读A.x，结果互换；若两线程同时分别拥有A/B初始化资格，可能形成等待环，而非固定数值。
+
+### 15.13 目标对象有弱引用 w 和一个强引用 owner，w.clear() 后 owner 会变 null 吗？
+
+不会；clear 清的是 Reference 对象封装的 referent 槽，不修改其他强引用变量。w.get() 变 null；clear 本身不意味着入队、不意味着 GC 已发生。若需要验证通知，检查 ReferenceQueue 并区分 explicit enqueue 与 GC；owner 仍强可达时不能仅凭 queue 通知证明对象死了。
+
+### 15.14 TLAB剩32B，下一对象48B；是否一定 Full GC？
+
+不一定。当前 TLAB 快路径失败，VM可调整缓冲或在外部区域分配；只有整体分配资源不足、收集器策略等条件满足才可能进入相应收集。TLAB只优化分配竞争，不定义 GC 触发时刻。
+
+### 15.15 两个加载器都 loadClass("java.lang.Object") 为何通常同 Class？分别 define Payload 呢？
+
+Object 经父委派由 bootstrap 定义，两个发起加载器共享同一运行时类型。Payload 若由两个加载器分别 define，即使字节相同也有独立身份，静态状态隔离、跨类型 cast 失败。同一个加载器重复 define 同名类也不是替换，而是链接错误。
+
+### 15.16 一个5MiB direct buffer 创建10个 duplicate()，能否按55MiB计算 native payload？
+
+通常不能。duplicate 创建共享数据视图，各有游标状态，但不复制底层5MiB数据。要统计真实分配池容量与所有持有路径，别重复计量；若改成另外十次 allocateDirect(5MiB)，才是另外十块内容空间（在上限及资源允许时）。
+
 ## 十六、复习连接与速记
 
 对象的生命周期受“分配优化、可达关系、收集器与资源关闭”共同影响；类的生命周期受“定义加载器、初始化状态和外部引用”影响；进程生存则受全部native及容器计费边界限制。三条链连起来，才能解释堆低却被杀、热部署元空间涨、类存在却初始化失败等现象。
@@ -788,7 +858,7 @@ close可释放加载器打开的资源，不强制卸载类；存活线程TCCL�
 
 ## 十七、来源与验证范围
 
-核查日期：2026-11-10。规范部分按Java SE21；HotSpot参数、G1路径和诊断命令限定JDK21，目标环境需核实支持和影响，正文已给出理解与作答所需解释。
+V2 核查日期：2026-12-22。规范部分按Java SE21；HotSpot参数、G1路径和诊断命令限定JDK21，目标环境需核实支持和影响，正文已给出理解与作答所需解释。
 
 - [JVMS21第2章](https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-2.html)：抽象运行时数据区及实现边界。
 - [JVMS21第5章](https://docs.oracle.com/javase/specs/jvms/se21/html/jvms-5.html)与[JLS21第12章](https://docs.oracle.com/javase/specs/jls/se21/html/jls-12.html)：加载、链接、初始化、实例和卸载语义。
@@ -798,4 +868,10 @@ close可释放加载器打开的资源，不强制卸载类；存活线程TCCL�
 - [JDK21 NMT](https://docs.oracle.com/en/java/javase/21/vm/native-memory-tracking.html)：启用、差分与覆盖限制。
 - [JDK21 jcmd](https://docs.oracle.com/en/java/javase/21/docs/specs/man/jcmd.html)和[java命令](https://docs.oracle.com/en/java/javase/21/docs/specs/man/java.html)：诊断命令、启动与日志参数。
 
-已原位覆盖原章Heap/Stack/Metaspace/Code/Native、容器预算、分配与逃逸优化、GC Roots与四类泄漏、类加载与委派、初始化同步、JMM区分、dump支配树/Retained Size、NMT/jcmd/JFR/GC日志/RSS及OOM分类。所有面试与自测附完整解释。Java与诊断命令未实际运行的限制已在实验章说明；没有编造GC行为、容量或生产故障结果。
+- [JDK8永久代移除说明（Oracle迁移指南）](https://docs.oracle.com/en/java/javase/16/migrate/migrating-jdk-8-later-jdk-releases.html)、[JDK16 Elastic Metaspace 发布说明（OpenJDK 团队）](https://inside.java/2021/03/16/the-arrival-of-java16/)：版本边界。
+- [Java SE21 ByteBuffer](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/ByteBuffer.html)、[BufferPoolMXBean](https://docs.oracle.com/en/java/javase/21/docs/api/java.management/java/lang/management/BufferPoolMXBean.html)：缓冲区视图、计量。
+- [Java SE21 ServiceLoader](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/ServiceLoader.html)、[MethodHandles.Lookup](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/invoke/MethodHandles.Lookup.html)：服务发现和 hidden class 的边界。
+- [Java SE21 SoftReference](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/ref/SoftReference.html)、[Reference](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/ref/Reference.html)：强弱可达、enqueue 与 reachabilityFence。
+- [Linux cgroup v2 文档](https://docs.kernel.org/admin-guide/cgroup-v2.html)：内存计费、限制和事件（非 cgroup v1 参数说明）。
+
+已原位覆盖原章Heap/Stack/Metaspace/Code/Native、容器预算、分配与逃逸优化、GC Roots与四类泄漏、类加载与委派、初始化同步、JMM区分、dump支配树/Retained Size、NMT/jcmd/JFR/GC日志/RSS及OOM分类。所有面试与自测附完整解释。V2 已在原单元中加入栈帧和字段状态、构造器、TLAB、引用图、加载与初始化状态机、类型隔离、三版本卸载、实际 direct buffer 实验及容量/证据推演。第十二节记录五次实际运行，其余推演和未执行诊断的边界；没有编造 GC 时机、容量实测或生产故障结果。
