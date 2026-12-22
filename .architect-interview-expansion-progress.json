@@ -2174,5 +2174,98 @@
     }
   ],
   "content_standard": "self-contained-interview-preparation-v2",
-  "priority_rule": "【2026-11-09 顺序调整】优先处理 04-Java后端架构/ 内全部未完成学习Markdown，内部仍按Unicode路径排序；排除参考文件 04-Java后端架构/01-Java核心与JVM/01-集合、泛型、反射、注解与异常体系.md。Java部分完成后，按原Unicode路径顺序继续其他未完成章节。每次仍只处理一个学习文件，保留已有完成记录。此优先级覆盖原步骤3的全局路径排序。"
+  "priority_rule": "【2026-11-09 顺序调整】优先处理 04-Java后端架构/ 内全部未完成学习Markdown，内部仍按Unicode路径排序；排除参考文件 04-Java后端架构/01-Java核心与JVM/01-集合、泛型、反射、注解与异常体系.md。Java部分完成后，按原Unicode路径顺序继续其他未完成章节。每次仍只处理一个学习文件，保留已有完成记录。此优先级覆盖原步骤3的全局路径排序。",
+  "v2_pilot": {
+    "quality_standard_version": 2,
+    "quality_standard_id": "mechanism-scenario-v2",
+    "approval_state": "awaiting_user_acceptance",
+    "automation_gate": "paused_do_not_resume_until_explicit_user_approval",
+    "path": "06-CICD与DevOps/01-持续集成/01-Git-Flow、Trunk-based-Development与分支策略.md",
+    "status": "PILOT_REWRITTEN_AWAITING_ACCEPTANCE",
+    "previous_content_blob_sha": "8239e589c7b8c6c689f969d113eea5427ca39c85",
+    "content_blob_sha": "292d33cf37a1ee8e5682c18ffb7f6462a22124b8",
+    "base_commit_sha": "6fcf74c47eb4d37a94826f7cff859db8e8a8ac9e",
+    "prepared_at": "2026-12-22T17:54:23.200Z",
+    "final_review": "AGENT_CHECKS_PASSED_USER_ACCEPTANCE_PENDING",
+    "commit_sha": null,
+    "sha_note": "Pilot commit is the commit adding this record and content_blob_sha; cannot embed its own SHA. Resolve via file history.",
+    "knowledge_units": [
+      {
+        "id": "git_objects_refs_head_index_worktree_remote",
+        "section": "1",
+        "status": "COMPLETED_AGENT_REVIEW"
+      },
+      {
+        "id": "tag_objects_commands_detached_head",
+        "section": "2",
+        "status": "COMPLETED_AGENT_REVIEW"
+      },
+      {
+        "id": "merge_rebase_reachability_gc_reflog_squash_cherry_pick_revert",
+        "section": "3",
+        "status": "COMPLETED_AGENT_REVIEW"
+      },
+      {
+        "id": "git_flow_feature_release_hotfix_support_propagation",
+        "section": "4",
+        "status": "COMPLETED_AGENT_REVIEW"
+      },
+      {
+        "id": "trunk_based_delivery_release_and_backport",
+        "section": "5",
+        "status": "COMPLETED_AGENT_REVIEW"
+      },
+      {
+        "id": "pr_ci_merge_queue_branch_protection",
+        "section": "6",
+        "status": "COMPLETED_AGENT_REVIEW"
+      },
+      {
+        "id": "feature_flag",
+        "section": "7",
+        "status": "COMPLETED_AGENT_REVIEW"
+      },
+      {
+        "id": "release_artifact_rollback",
+        "section": "8",
+        "status": "COMPLETED_AGENT_REVIEW"
+      },
+      {
+        "id": "monorepo_impact",
+        "section": "9",
+        "status": "COMPLETED_AGENT_REVIEW"
+      },
+      {
+        "id": "strategy_and_metrics",
+        "section": "10",
+        "status": "COMPLETED_AGENT_REVIEW"
+      },
+      {
+        "id": "interview_followups_self_test_sources",
+        "section": "11–13",
+        "status": "COMPLETED_AGENT_REVIEW"
+      }
+    ],
+    "coverage": "保留原主题：分支策略与集成/部署/发布、Git Flow和TBD、Merge/Rebase/Squash/Cherry-pick、PR与保护/合并竞态、旗标、制品和回退、Monorepo、指标及选型；机制驱动重构，增加对象/ref/Tag/Detached HEAD、C1-C5重写可达性、2.3/2.4/2.5修复传播、远端同步、回退合并与队列的可执行实验、逐层追问与自测。",
+    "checks": "完整读取原章、根AGENTS与参考、检查实际仓库相关标题，逐节自足性/核心知识点/场景/反例/面试题/章节边界审查；7个相对链接均存在；Git 2.56.1 Python 3.12.16 本地实验 A–E 与 quote 三组输入断言通过；未实测 GitHub 队列、真实部署、签名或 GC 真正清理；用户验收尚未完成。",
+    "pending_units": [],
+    "unresolved": [
+      "等待用户学习后反馈和明确验收；正式标准、恢复协议、并发验证、调度变更均未启用"
+    ],
+    "next_action": "等待用户审核试验章；获验收后按反馈调整，再完成 AGENTS、持久化 Prompt、正式进度迁移和断点/并发验证；经明确批准才恢复任务。",
+    "proposed_checkpoint_resume": {
+      "status": "DRAFT_NOT_ENABLED",
+      "source_of_truth": "默认分支进度记录 + 当前任务指定 WIP 分支 Git commit/tree/blob；旧 schema_version/content_standard/completed 及 queue 保留为历史，正式迁移待用户批准。用户称新标准V2，使用独立ID mechanism-scenario-v2，不把旧 self-contained-interview-preparation-v2 视作新标准。",
+      "review_order": "先恢复 IN_PROGRESS；再按原优先级（Java 优先、组内 Unicode 路径序）复审旧 completed 中未达新标准的学习文件；最后以同样顺序处理尚未扩写。参考文件排除。仅一个学习文件活跃。",
+      "fields": "默认分支新增独立 v2 区：approval_gate、active(path,base_commit_sha,base_blob_sha,wip_branch,run_token,lease_epoch,lease_until)、reviews 按 path 唯一键，记录 passed_unchanged/rewritten/completed_new、验证、时间、blob；WIP 同一 JSON 记录 knowledge_units 每项 PENDING/IN_PROGRESS/COMPLETED、对应稳定章节ID/检查证据、未解决问题、next_action、final_review、draft_blob_sha、checkpoint_seq、上个 checkpoint commit SHA。当前 commit 通过远端 ref/history 获得，不能自引用。",
+      "checkpoints": "每完成一个或一组相互依赖的知识单元即在 WIP 分支提交正文草稿与 checkpoint JSON 同一 tree/commit，以 nonforce+expected_sha 更新并回读 HEAD、文件 blob 与 checkpoint。编号、路径和内容核对通过后才汇报。WIP 的正文未通过整体验收不得向默认分支发布。",
+      "branch_scheme": "每个文件一个稳定的 WIP 分支 architect-interview/v2-wip/<path UTF-8 SHA-256 前16位>；冲突或废弃尝试保留历史，用新 generation 后缀，默认分支 active 记录实际名称。避免强推、重置或把过期 progress 整体 merge 回默认分支。",
+      "lease": "在默认分支进度以当前 HEAD 为 parent，expected_sha CAS 原子认领/续租唯一 active 记录；run_token 唯一、lease_epoch 单调递增、lease_until 明确 UTC（建议15分钟、每5分钟或每单元续租，最终验收后配置验证）。出现活动未过期 lease 则本次跳过。新 owner 先 CAS 认领并推进 WIP owner epoch checkpoint 进行 fencing，旧 owner 在任一提交前重新核对 token、epoch、有效期及远端 HEAD，所有更新使用 nonforce expected_sha；过期/失配安全停止。WIP 和 master 双 CAS 保证旧 run 无法覆盖已推进的分支，最终写 master 必须从包含自己现行 lease 的最新 HEAD CAS；若过期接管发生在旧 WIP 写入之前，重新读取校验已远程落盘内容；不信任文字报告。",
+      "recovery": "先读默认分支 active/reviews 和 WIP ref/commit/正文/checkpoint；对比 base_blob/draft_blob、章节证据、lease_epoch；若 WIP 已写而默认记录未更新，从已核验 WIP 最新 checkpoint 恢复、只重做未提交或不一致知识单元。若默认已有最终正文及唯一完成记录，验证后不重复写；若外部改动目标正文，暂停并人工/三方整合，不能覆盖。若 tool 调用结果不明，先读远端 ref 和树，不盲重试。",
+      "final_publish": "完整逐节验收后用默认分支最新树构建仅一个学习文档和最新进度的原子提交，检验未覆盖并发改动；原子完成 v2 review、清 active/lease；nonforce+expected_sha 更新，回读 ref/blob/progress。只在已确认完成或可恢复持久状态时报告；WIP 历史保留，不把整个过期树 merge 回默认分支。",
+      "validation_plan": "批准后先在临时本地 bare repo/独立测试分支演练：两次并发认领必须只成功一个；同一 WIP head 双更新只有一个成功；中断后续作从已保存 unit 开始；过期 lease 接管后原 owner 不得更新最终目标；故障恢复若发现 final commit 已生效则不重复计数；检查实际 GitHub expected_sha/ref 工具行为并验证无真实学习文件被测试改写。通过前不启动 Automation。工具能力已发现，尚未实测此协议。",
+      "frequency": "用户批准后由现有6小时改2小时；保持现有任务ID，未经明确批准不改频率、不恢复、不创建第二个任务。",
+      "counts": "旧 completed 是历史快照；正式 v2 reviews 按唯一 path 计算，复审未改/复审重写/新扩写分别记录。同一文件不重复计数；试验文件在用户验收前不计 V2 正式完成，单列候选。尚未扩写=队列减去旧已完成路径及新扩写完成路径。"
+    }
+  }
 }
