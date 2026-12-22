@@ -3,29 +3,35 @@
   "path": "04-Java后端架构/01-Java核心与JVM/04-JVM内存模型、类加载与对象生命周期.md",
   "base_commit_sha": "92fa8d30765f5648c0babca590b4d8fafe46e45c",
   "base_blob_sha": "844cb750731212d3bb60def2ed894bcd9d760a2f",
-  "draft_blob_sha": "844cb750731212d3bb60def2ed894bcd9d760a2f",
+  "draft_blob_sha": "7122004498aa8836571015a24d625cea9743c095",
   "run_token": "v2-2026-12-22T22:32:25.679Z-c1lw62w2zjk",
   "lease_epoch": 4,
-  "checkpoint_seq": 1,
-  "previous_checkpoint_commit_sha": null,
+  "checkpoint_seq": 2,
+  "previous_checkpoint_commit_sha": "1547635fc28fcd58f040c4ce848aef2f82fb1c5d",
   "knowledge_units": [
     {
       "id": "U1",
       "title": "§1–2 运行时区域、帧、栈、虚拟线程与计量",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "帧指令与操作数栈逐步推演、Class/常量池关系、RSS数值、平台/虚拟线程预算；JVMS21和JDK21资料核对。"
+      ]
     },
     {
       "id": "U2",
       "title": "§3 对象初始化、布局、TLAB、分配与逃逸",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "构造器覆盖调用、TLAB指针、对象布局、G1阈值及分配率和标量替换；完整ConstructionDemo待实验。"
+      ]
     },
     {
       "id": "U3",
       "title": "§4 引用图、引用类型、资源和泄漏",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "可达图双根路径、Reference/Queue API状态、WeakHashMap反例及四类泄漏定量；JDK21引用规范核对。"
+      ]
     },
     {
       "id": "U4",
@@ -71,9 +77,9 @@
     }
   ],
   "pending_issues": [
-    "原文逐节评审与机制案例原位整改",
-    "实验及官方事实核验"
+    "U4–U10待整改",
+    "完整代码需实际验证"
   ],
-  "next_action": "先完成运行时数据区、帧、对象分配、引用图",
+  "next_action": "类加载/初始化/卸载及发布机制",
   "final_review": "PENDING"
 }

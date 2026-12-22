@@ -18,6 +18,29 @@ Native Method Stack（本地方法栈）服务于实现所需的native调用，�
 
 局部变量表可以保存基本值或对象引用。引用位于某帧，不代表它指向的对象也必定位于栈。HotSpot可以优化掉部分对象分配，规范上的对象语义与最终机器码布局应分开理解。
 
+**推演：一次方法调用如何在帧中工作？** 假设线程 T1 执行以下片段，Counter 初始 n=10，T2 也持有同一个 Counter 引用（此处不并发修改）。这是教学方法片段。
+
+~~~java
+static class Counter { int n = 10; }
+static int add(int a, int b) { return a + b; }
+static int read(Counter c) { return add(c.n, 2); }
+~~~
+
+解释器视角的简化指令序列（不是特定编译器反汇编；栈顶在右）：
+
+| 位置 | 当前帧局部变量 | 操作数栈变化 | 动作 |
+|---|---|---|---|
+| read(c) 入口 | slot0=c | [] | c 引用同一个堆对象 C |
+| aload_0; getfield n | slot0=c | [] → [c] → [10] | 通过字段符号引用定位 C.n，取基本值 |
+| iconst_2 | slot0=c | [10,2] | 压入常量 |
+| invokestatic add | read 暂停，add 的 slot0=10, slot1=2 | add: [] | 参数出调用方操作数栈，进入被调用帧 |
+| iload_0; iload_1; iadd | add: 10,2 | [] → [10] → [10,2] → [12] | 整数加法 |
+| ireturn | add 出帧，恢复 read | read: [12] | 返回结果交给调用方；read 再返回 12 |
+
+每个线程有自己的当前帧，执行到哪里由自己的 pc 维护。局部变量和操作数栈有 class 文件方法元数据（max_locals、max_stack，单位是 slot）；long/double 在局部变量表占两个 slot，不能把 slot 直接解释成机器地址或固定字节。非 static 方法 slot0 是 this，static 方法 slot0 可是第一个参数。每帧持有其当前方法所属类的运行时常量池引用，用于动态链接。JIT 可把值放入寄存器、内联 add、消除实际帧，结果仍须遵守语义。
+
+改变条件：read(null) 执行 getfield 时抛 NullPointerException，add 未被调用；若 read 无匹配处理器，该帧异常退出，向调用者传播，不会凭空产生返回值。两线程同时执行 read 时帧隔离，但 c 所指对象可能共享；若 T2 修改 n，读取保证需靠 JMM（第八节）。Java 传参始终按值：传 c 是复制引用值，给 read 内的 c 重新赋值不会修改调用者变量，而修改 c.n 会修改双方指向的对象。
+
 ### 1.2 规范区域和HotSpot实现如何对应
 
 | 区域/资源 | 主要内容与寿命 | 关键边界 |
@@ -31,6 +54,19 @@ Native Method Stack（本地方法栈）服务于实现所需的native调用，�
 
 运行时常量池是每类/接口的符号和常量信息，不等于把所有String对象都放进Metaspace。Class镜像对象、静态字段引用所指对象等与类有关的数据也不意味着全部物理位于元空间。面试应先讲规范职责，再说明实现映射，而非把方法区、元空间、常量池混成同一个词。
 
+**类、实例、常量池的关系。** 以 Account 类含 static int count、static final String LABEL="vip"、实例字段 long id、方法 getId() 为例：
+
+~~~text
+HotSpot 类元数据 Account（类名/方法描述符/字段信息/运行时常量池…）
+  ↔ 堆上的 java.lang.Class<Account> 镜像（反射所见）
+    └─ 静态状态（count；LABEL 引用 → 堆中的 String "vip"）
+堆：A {id=1, 类型关联 Account}    B {id=2, 类型关联 Account}
+T1 帧：a → A                    T2 帧：b → B
+Code Cache：getId 可能被编译成机器码（也可能被内联）
+~~~
+
+实例各有 id，不为每个实例复制一份静态字段或方法字节码；同一个运行时类中 count 是共享状态（不保证 count++ 原子）。class 文件 constant_pool 含字面量、类/字段/方法等符号条目；运行时常量池是链接时所用的运行时表示；String.intern() 则返回具有规范化内容的字符串对象引用。三者不是一个表。若执行 new String("vip")，所得实例与字面量的引用身份可不同，但 equals 为 true；intern 后和字面量引用相同。字符串去重等优化不改变这些可观察语义。HotSpot JDK8 以 Metaspace 替代 PermGen（JEP 122），不是 Java 规范删除 Method Area；JDK16 Elastic Metaspace（JEP 387）改进返还未使用元空间内存的能力，仍取决于类卸载及分配粒度。
+
 ### 1.3 reserved、committed、used与RSS
 
 Reserved是保留虚拟地址范围；Committed是JVM已提交可供使用的内存口径；Used是某区域已用量。RSS（Resident Set Size）反映进程当前驻留物理页，并不等于所有reserved的总和。不同工具对共享页、文件映射、堆内空闲页的统计也有差异。
@@ -38,6 +74,8 @@ Reserved是保留虚拟地址范围；Committed是JVM已提交可供使用的内
 因此看到预留32GB不等于容器消耗32GB物理内存，堆used降了也不保证RSS立即降。GC回收对象、收集器归还内存、操作系统回收页是不同过程；是否及何时归还依实现、配置和负载而定。
 
 容器cgroup的内存计量又不等于单个JVM RSS：可能含同容器其他进程、文件缓存与内核相关计费项。应按实际cgroup版本与监控口径对齐，不能用“容器减堆used”就精确推断native泄漏。
+
+**数值场景（MiB、假设同一时点）：** Heap reserved=1024，committed=512，used=300；进程 RSS=780。发生收集后 used=180、committed=512、RSS=770。回收了约120 MiB 的堆空间给 JVM 再用，但并没有从 OS 释放120 MiB。下一波再分配100 MiB 可利用已有空闲空间，未必增加 committed。若收集器后续 uncommit 到384 MiB，也不能断言 RSS 精确减少128 MiB（原页面是否驻留、其他分配均会影响差值）。RSS 不是 committed 的简单总和；cgroup 的 memory.current 也可能高于 RSS。
 
 ## 二、堆与栈：生命周期和故障方式怎样不同
 
@@ -47,11 +85,17 @@ Reserved是保留虚拟地址范围；Committed是JVM已提交可供使用的内
 
 递归时每次调用都需帧，过深可能StackOverflowError。增大-Xss可以容纳更深调用，但会提高大量平台线程下的栈预算，也不能修复无终止递归。线程数量过多导致无法创建native线程，可能涉及内存、OS线程或进程数限制，并不是“堆再加大就能解决”。
 
+**栈预算推演：** 假设 Linux HotSpot 平台线程 400 个且 -Xss1m，则仅按配置估算的 Java 栈地址空间就约400 MiB（忽略 guard page、OS及JVM内部线程）。实际触碰的页平均若为128 KiB，则这400个线程的相关栈驻留量仅约50 MiB，不是400 MiB。把 -Xss 改为2m，地址空间预算约800 MiB，驻留量取决于调用深度；线程创建限额也仍在。若深度不断增长最终栈溢出，捕获错误后再原样递归仍会失败。更合理的是修递归终止条件、改用迭代，或限制输入深度（显式栈本身也占堆）。不能用固定“最多 N 层”跨机器推断，解释器和优化代码帧大小、平台和参数均不同。
+
+局部引用出帧的具体例子：T1 执行 f() 创建 8 MiB byte[] B；若 f 仅用它计算长度后返回 int，且无外部引用，则 B 不再需要时具备回收条件；若 f 返回 B 并由调用方存入队列，f 出帧只是删除一条根路径，队列路径仍活着；若 f 仍在执行但 B 最后一次使用已经结束，JIT 的活性分析可使其更早具备回收条件。这里没有规定回收时刻。
+
 ### 2.2 虚拟线程不要套平台线程栈乘法
 
 在HotSpot虚拟线程实现中，挂起状态的栈可由堆中的栈块承载，载体平台线程仍有自己的栈。不能把每个虚拟线程都机械按完整-Xss承诺量乘一遍，也不能说虚拟线程没有栈或没有堆成本。
 
 大量等待请求会保留参数、上下文和缓冲，虚拟线程降低OS线程成本，却可能让更多对象同时存活。内存预算仍须看在途任务与真实对象，而不只看平台线程数。
+
+例如 5000 个虚拟线程等待，每个请求仍强引用 32 KiB 输入，则仅请求输入就有 5000×32 KiB≈156.25 MiB（另计栈块、对象头、上下文与其他缓冲）。把等待数增加10倍，输入存量也增加10倍，不能称为“线程免费”。用信号量限制跨 I/O 待处理请求或限制输入大小时，才实际约束活对象数；线程模型比较详见 [03 异步与虚拟线程](03-CompletableFuture、虚拟线程与响应式编程.md)。
 
 ## 三、对象从new到可回收：机制、优化与观察边界
 
@@ -61,6 +105,29 @@ Reserved是保留虚拟地址范围；Committed是JVM已提交可供使用的内
 
 构造器调用可重写方法，子类字段可能尚未初始化；构造期间把this注册到其他线程可使外部观察到未完整状态。构造完成后的安全发布与final字段初始化语义都需要尊重边界，不能把new返回的引用随意无同步共享。
 
+**实例初始化顺序实验（完整可运行，见第十二节验证记录）：**
+
+~~~java
+class ConstructionDemo {
+    static class Base {
+        Base() { System.out.println("base sees " + value()); }
+        int value() { return -1; }
+    }
+    static class Child extends Base {
+        final int answer = 42;
+        int n = 7;
+        Child() { System.out.println("child sees " + n); }
+        @Override int value() { return n; }
+    }
+    public static void main(String[] args) {
+        Child c = new Child();
+        System.out.println("done=" + c.value() + ", final=" + c.answer);
+    }
+}
+~~~
+
+推演：为 Child 分配整个实例（含 Base 字段），所有实例字段默认值；Child 构造器隐式 super()，执行 Base 初始化与构造器；Base.value 的调用按实际接收者动态派发到 Child.value，所以返回 n 的默认值0；Base 返回后才执行 Child 的字段初始化与构造器体，n=7。输出 base sees 0 → child sees 7 → done=7, final=42。若 Base 改调 private 或 final 方法并使用自己的已初始化字段，就消除了这个覆盖调用路径。final 也不意味着在超类构造器执行时子类所有字段已经初始化。若构造器抛出异常，调用者的 new 表达式不正常返回；若此前把 this 放入全局容器，则部分构造对象仍可被引用，不能把失败构造等同于自动撤销副作用。
+
 ### 3.2 分配快路径、TLAB与大对象
 
 HotSpot常用指针推进等快速分配方式；TLAB（Thread-Local Allocation Buffer）是从堆中划给线程的分配缓冲，减少多个线程争同一分配指针。TLAB仍是堆，不是线程私有的GC免管区，也不使对象只能被该线程访问。
@@ -69,11 +136,17 @@ HotSpot常用指针推进等快速分配方式；TLAB（Thread-Local Allocation 
 
 “对象通常在Eden分配”是对某些分代收集器正常路径的概括。以JDK21 G1为例，堆按Region组织，年轻代和老年代是角色集合；较大Humongous对象有特殊分配路径，不能承诺每个对象都走Eden→Survivor→Old。其他收集器的布局与晋升语义也可能不同。
 
+**TLAB 具体推演（简化地址，不是实际 VM 布局）。** T1 TLAB [1000,1128)，top=1000；T2 有独立区域。T1 分配已对齐的32 B 对象 A，top 变1032；分配64 B B 后 top=1096；下一项48 B 需要 top+48=1144 > end，无法走当前缓冲快路径。HotSpot 会根据策略选择重填 TLAB、放弃剩余空间或在 TLAB 外分配等慢路径；未必立刻 GC。线程发布 A 给 T2 后 A 仍是普通共享堆对象，其所有权与分配缓冲归属无关。-XX:-UseTLAB（HotSpot 实验开关）可关闭此类线程本地分配优化，不意味着对象就不能分配或必然每次触发GC。
+
+布局算例：仅以 HotSpot JDK21 64 位、传统对象头、压缩类指针/普通引用均开启、8 字节对齐为假设，byte[10] 的典型头含8字节 mark word、4字节类指针、4字节数组长度，再加10个字节元素，26向上对齐为32 B。byte[17] 则33向上对齐为40 B。这里的 mark word 可承载锁/身份哈希/年龄等实现状态，字段布局可重排；不同 JVM/头部方案不保证这些数值。Object[] 存的是引用槽，不含每个目标对象的完整大小。若1 MiB G1 region，按对象总对齐大小达到半个 region 即 humongous（JDK21 G1），例如 600 KiB 字节数组加头会占至少一个完整 region 的 humongous 分配空间，尾部余量不能分配普通对象；更改 region 到2 MiB 同一数组不达到该阈值。不要只根据数组 payload 判定精确边界。
+
 ### 3.3 存活、晋升与分配压力
 
 分代思想利用许多对象寿命短这一常见分布。年轻对象经过收集后仍可达，可能复制到Survivor或晋升老年代；年龄、空间与收集器策略影响路径，晋升阈值不应当语言规范背诵。
 
 大量短命对象可能让GC频繁、CPU升高但存活基线稳定；少量长寿命对象持续被保留可能造成存活基线增长。两者都表现“分配很多”，修复方向却不同：前者看不必要中间对象和缓冲复制，后者看持有者与生命周期。换收集器不能让仍被强引用的无用业务对象自动消失。
+
+假设稳态每秒 1000 请求，每请求创建 200 KiB 临时对象，分配率约195.3 MiB/s。若每次年轻代可容纳约256 MiB新分配（只作粗略模型），约1.31秒就填满；实际触发由 GC策略、TLAB余量等决定。若每请求还有 4 KiB 写入永不移除的历史 Map，每秒净保留约3.91 MiB，10分钟约2.29 GiB；增大年轻代只能降低前一种频次，不能解决后一种保留。反例：若历史 Map 容量上限10000且值不共享，保留值载荷上限约39.1 MiB，仍有 Map 与对象管理开销。GC算法和日志深入见 [05 GC与调优](05-GC算法、内存泄漏、性能分析与JVM调优.md)。
 
 ### 3.4 Escape Analysis与标量替换
 
@@ -91,6 +164,8 @@ static int distanceLike(int x, int y) {
 
 若把Point存进共享集合、作为身份对象同步或通过复杂调用暴露，优化条件会改变。性能测试应防常量折叠和无用代码消除，用目标负载的分配事件/Profiler验证，不为凑基准捏造分配次数。
 
+对上例输入 x=3,y=4，未优化版本创建 Point(3,4) 再读取字段，结果25；标量替换后只需 3×3+4×4→25，不再需要可观察实例。返回 Point 给另一方法并不一定阻止优化（若该方法被内联且整体不逃逸）；把 Point 放入会逃出方法的全局集合则会实际保留其引用，除非更大范围优化可证明无可观察效果。-XX:-DoEscapeAnalysis 是 HotSpot 对比实验的开关，不是生产默认建议。上述 Point 片段未作 JIT/性能实验，不能据此断言实际机器码无分配。
+
 ## 四、GC Roots与泄漏：业务不再需要不等于不可达
 
 ### 4.1 引用图比引用计数更重要
@@ -98,6 +173,23 @@ static int distanceLike(int x, int y) {
 追踪GC从根出发标记可达对象。根的具体集合依实现和时点，常见有线程栈中的活引用、活跃类静态状态关联引用、JNI全局引用等。两个对象互相引用但不从任何根可达，仍可回收；“循环引用必泄漏”是把引用计数直觉错误套用。
 
 通常强可达对象不能作为垃圾回收。这里不能泛化成“任何Reference语义的可达都不会回收”，软/弱/虚引用有专门处理规则。可达性还可能在并发标记与程序运行中变化，不要把一次dump视为整个历史。
+
+**引用图推演：** 假设只考虑强引用，根 R（静态注册表）与根 S（活线程帧）：
+
+~~~text
+R → Map → A → B → A
+S → C → B
+D ↔ E （无根路径）
+~~~
+
+| 操作 | 强可达集合（省略根自身） | 结论 |
+|---|---|---|
+| 初始 | Map,A,B,C | D/E 即使互指也符合回收条件 |
+| Map.remove(A) | Map,C,B,A | S→C→B→A 仍在，A/B 不可回收 |
+| C.b=null | Map,C | A/B 成环但无根路径，具备回收条件 |
+| S出帧，无其他路径 | Map | C也具备条件 |
+
+“具备回收条件”不表示操作当场释放，可能等后续适当收集。反过来如果 R 释放 Map，但 S 还持有 C→B→A，A/B 仍活。找到所有独立根路径是修泄漏的关键。
 
 ### 4.2 Strong、Soft、Weak、Phantom与资源关闭
 
@@ -107,11 +199,33 @@ static int distanceLike(int x, int y) {
 
 GC释放内存不等于及时关闭文件、套接字、事务或native句柄。优先AutoCloseable和try-with-resources，按协议显式释放。Cleaner等清理机制只适合作兜底，时机无确定保证；finalize已被弃用并朝移除方向演进，不应用来承担业务资源正确性。
 
+Java SE21 引用 API 的具体使用方式：
+
+| 类型 | 仍有更强引用时 | 只有该等级路径时 | 应用观察 |
+|---|---|---|---|
+| 普通强引用 | 保留对象 | 仍强可达 | 断开所有强路径才可能进一步处理 |
+| SoftReference | 不因软引用规则清除 | 收集器可选择清除；抛 OOME 前对软可达对象的软引用有清理保证（不等于避免 OOM） | get() 可返回对象或 null，不能设定淘汰时刻 |
+| WeakReference | 不因弱引用规则清除 | GC 确定弱可达后清理相关弱引用；可在之后入队 | get() 可能变 null |
+| PhantomReference | 不因虚引用规则清除 | 到虚可达阶段由 GC 清理并可入队（JDK21） | get() 始终 null；通知不提供对象本身 |
+
+初始 Object o=new Object()，WeakReference<Object> w=new WeakReference<>(o,q)，ReferenceQueue<Object> q。o仍被真实使用时 w.get() 返回对象（假定未显式 clear/enqueue）；断开所有强/软路径后，GC 可能清理 w，此后 get() 为 null；q.poll() 可能暂时仍为 null，因为清除与入队并非同一瞬时。q.remove(timeoutMillis) 可等待通知，可能超时或被中断。需要使用 referent 时只读取一次并存局部变量：Object live=w.get(); if(live!=null) use(live); 不要先判 w.get()!=null 再第二次 get，后者可能已为 null。显式 w.clear() 只清引用，不自动入队；w.enqueue() 是主动操作而非 GC 证据。GC 自动通知前需保持 Reference 对象可达（队列不会替程序强持有所有注册 Reference）。
+
+WeakHashMap 的 key 是弱引用，value 是普通强引用。若 map.put(k,new Value(k)) 且 Value 保存 k，路径 R→map→value→k 仍为强引用，弱键不消失。改为 value 不依赖 k 或只存弱引用才消除该路径，但业务需允许失效。PhantomReference + ReferenceQueue 或 Cleaner 可以通知清理关联 native 资源，清理动作不能强捕获 referent 自身，否则不会进入相应可达状态；显式 close 仍是主路径。涉及 native 句柄、JIT 提前判定不可达的代码必要时使用 Reference.reachabilityFence(owner) 保持 owner 到指定位置（不能代替并发协议）。
+
 ### 4.3 常见泄漏链如何成立
 
 无界缓存：存活类的static Map持有每个键和值，访问结束也不删除；监听器：长寿命事件总线持有短寿命页面/会话；ThreadLocal：池线程复用而任务不remove，值可能跨请求保留并串身份；排队任务：队列持有请求体、Future和上下文，过载把临时对象变成长寿命对象。
 
 每条链都要回答谁是owner、何时应释放、上限是什么。把值设null但其他集合仍有引用无效；强制System.gc也无效。修复可能是有界缓存、取消注册、任务finally清理、有限排队或缩小捕获对象，而不是简单调大-Xmx。
+
+| 初始状态及操作 | 仍活的对象/根路径 | 原位修复及反例 |
+|---|---|---|
+| static Map 无上限；每请求 put 唯一 ID→128 KiB payload，10k请求 | 活类→Map→各值，仅 payload 约1.22 GiB | 上限1000时约125 MiB，不等于总堆；必须实际移除而非仅设置TTL配置 |
+| 事件总线注册 listener L，L 捕获 session S（10 MiB），会话结束未注销 | root→总线→L→S | unregister 对应实例并处理已排队回调，否则另一任务仍可能持有 S |
+| 池中64个线程，各 ThreadLocal 保存最后处理的 1 MiB 对象 | thread→ThreadLocalMap→Entry.value，约64 MiB | try/finally remove；弱 key 被回收也不保证 value 立即消失，跨请求还可能读到旧上下文 |
+| executor 队列 2000 个任务，每个闭包捕获256 KiB | queue→Runnable/Future→payload，约500 MiB | 队列限200个时约50 MiB（另计运行任务、节点等）；拒绝/取消策略必须确实减少持有 |
+
+不是所有长寿命对象都是泄漏；业务要求保留的数据应从容量规划上消化。调 GC 只能回收已经不再需要保留的对象，不能替业务决定缓存淘汰和任务结束。
 
 ## 五、类加载：同名不一定是同一个类型
 
