@@ -2134,10 +2134,21 @@
       "completed_at": "2026-12-21 18:33:47 UTC",
       "original_blob_sha": "bfb0e490d4c02cd4153a225831640dd38dfd74d8",
       "content_blob_sha": "69bf46754190ee40b4f21dfd7563b1447f53bc3e",
-      "commit_sha": null,
+      "commit_sha": "f34dc7297f2d28b0aaf8e0b563d088de334c86fd",
       "sha_note": "Resolve own commit via progress-file history; self commit SHA cannot be embedded.",
       "coverage": "原位覆盖Tier变更类型数据敏感BlastRadius可逆性风险分级与低风险自动高风险Evidence审批、编译测试ContractSASTSCAIaCPolicy签名Canary自动护栏、人工ContextualRisk业务时点例外DiffArtifactTestScanCanary影响Rollback与ReviewSLADecider、Trunk小PR频繁发布FeatureFlagProgressiveDelivery、ErrorBudget健康实验消耗限制高风险稳定性共同Policy非永久冻结、DORASLO漏洞年龄审批等待例外FlakeBusinessOutcome与局部指标误导；补事实分级矩阵重大项升级、门禁未知和证据绑定执行前竞态、审批旁路真实产品语义、预算一万次与10倍推导独立安全边界、例外模板虚构补丁冲突、幂等状态机和审查容量、规则影子分批推广、五组完整面试追问及十二题推理自测。",
       "checks": "执行AGENTS全正文逐节自足性与原主题覆盖验收；一手核验GoogleSRE示例政策/DORA当前五项/GitHubEnvironments并注明日期范围；核对风险评分边界、预算与审批容量算式、候选时序Canary分阶段和未知语义、Markdown围栏标题链接及重复；教学政策场景明确虚构，伪代码未运行，未配置实际门禁或发布演练。"
+    },
+    {
+      "path": "06-CICD与DevOps/06-CICD架构面试题/05-如何设计跨账户、跨区域的发布和回滚流程.md",
+      "status": "completed",
+      "completed_at": "2026-12-22 00:34:05 UTC",
+      "original_blob_sha": "5b16d7753ca9d2c4c0b097d284e334278f34d006",
+      "content_blob_sha": "9513278b53885b7fb7313692486b3eabfe6ae378",
+      "commit_sha": null,
+      "sha_note": "Resolve own commit via progress-file history; self commit SHA cannot be embedded.",
+      "coverage": "原位覆盖账户区域角色资源隔离、OIDC短期身份与目标信任、BuildOnce签名摘要与RegionalRegistry复制SBOMProvenance、版本化FoundationIaC和GitOps区域参数Secret、InternalNonprodCanarySLOBusinessSecurityWaveGlobalCheck、区域自治回滚数据库兼容Rollforward流量恢复、ControlPlane故障PartialSuccessResumeManualOverrideAudit；补账户区域不同边界与成本、多平台摘要和附属对象就绪、资源所有权、持久目标状态机幂等结果未知fencing与陈旧回调、局部故障和共同缺陷决策、ExpandMigrateContract与外部副作用补偿、接收容量算例DNS缓存零权重边界数据写入隔离、排障演练、五组完整面试追问及十二题推理自测。",
+      "checks": "执行AGENTS全正文逐节自足性与原主题覆盖验收；一手核验AWSIAM/ECR/Route53及GitHubOIDC并注明在线文档日期范围；核对身份授权路径、索引子镜像摘要、状态恢复竞态、数据库兼容与容量算式、DNS切换边界、Markdown标题围栏链接及重复；案例明确虚构，YAML仅结构示意未执行，未开展真实云部署或故障切换。"
     }
   ],
   "content_standard": "self-contained-interview-preparation-v2",
