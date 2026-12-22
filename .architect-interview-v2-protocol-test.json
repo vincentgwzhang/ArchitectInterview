@@ -1,0 +1,8 @@
+{
+  "lease_epoch": 1,
+  "token": "A",
+  "units": {
+    "u1": "PENDING",
+    "u2": "PENDING"
+  }
+}
