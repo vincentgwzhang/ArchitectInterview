@@ -2562,17 +2562,7 @@
       "10-面试冲刺与检查清单/04-面试前最终检查/04-准备简洁、量化且诚实的项目答案.md",
       "10-面试冲刺与检查清单/04-面试前最终检查/05-保留时间反问架构挑战、团队职责与成功标准.md"
     ],
-    "active": {
-      "path": "04-Java后端架构/03-API设计/01-REST资源建模、HTTP语义与状态码.md",
-      "base_commit_sha": "b6e0b9a4c258e398e9e05c4ab302cf01121549eb",
-      "base_blob_sha": "72dd8c14fbaf88b751bf33610af221a7753a05d6",
-      "wip_branch": "architect-interview/v2-wip/8a5e46e72a8d1f64",
-      "run_token": "v2-2026-12-23T12:35:23.708Z-tpr40en1oz",
-      "lease_epoch": 11,
-      "lease_until": "2026-12-23T13:02:10.342Z",
-      "last_checkpoint_commit_sha": "ef52ef0711c53868856bc9252776cfcd6a6e6c31",
-      "last_checkpoint_seq": 5
-    },
+    "active": null,
     "lease_epoch": 11,
     "lease_duration_seconds": 900,
     "lease_renew_interval_seconds": 300,
@@ -2885,6 +2875,34 @@
         ],
         "commit_sha": null,
         "checkpoint_commit_sha": "68f3a0f2deafbae5b6449e5c480c418fa1f9b47b"
+      },
+      "04-Java后端架构/03-API设计/01-REST资源建模、HTTP语义与状态码.md": {
+        "path": "04-Java后端架构/03-API设计/01-REST资源建模、HTTP语义与状态码.md",
+        "status": "REWRITTEN",
+        "quality_standard_id": "mechanism-scenario-v2",
+        "reviewed_at": "2026-12-23T12:47:46.582Z",
+        "base_blob_sha": "72dd8c14fbaf88b751bf33610af221a7753a05d6",
+        "content_blob_sha": "162a8c65741fa618459d9805d0659e57211d7084",
+        "coverage": [
+          "REST 约束、资源身份、表述、URI 与命令",
+          "方法、安全/幂等、PUT/PATCH 操作推演",
+          "HTTP 状态与创建/取消状态机",
+          "条件请求与并发写、缓存求值",
+          "错误契约、安全、未知结果与重试",
+          "面试、逐节验收、实验、来源与速记"
+        ],
+        "checks": [
+          "REST 六约束/URI/表述/协商、租户归属和 DTO、订单状态机具体场景；Fielding ch5、RFC9110 核验",
+          "逐个方法及 Safe/Idempotent；PUT/Merge Patch/JSON Patch 同初始状态、反例、原子失败、章节交叉引用；RFC9110/5789/7396/6902 核验（待实验部分将在末节记录）",
+          "保留原状态码，补请求层级、具体 Header、1xx/3xx、订单创建/取消/退款时序和失败分支；RFC9110/6585 核验",
+          "强弱比较表、If-Match/If-None-Match/*、条件优先级、CAS SQL、Age/Vary/s-maxage 逐秒推演、失效与负缓存；RFC9110 §13 和 RFC9111 §3–5 核验",
+          "RFC9457 状态/type/扩展与 SDK 输入输出；对象授权 SQL、缓存隔离、真实状态指标例；未知结果/同键事务重放、并发键、过期与失败顺序",
+          "完整面试练习9题与15题扫雷（逐题答案/推理/追问），覆盖方法、状态、媒体协商、并发条件、缓存、失败与选择",
+          "隔离 Python 3.12.16 本地 HTTP 服务10断言、SQLite 3.55.0 顺序条件更新3断言实测通过；明确未执行真实并发/CDN/Spring/生产端到端",
+          "逐节核对原有15节主题、所有标题/围栏、5处相对引用（4个目标）存在、9个一手来源核验、无重复完整段落；确认代码与实际运行一致，原主题保留；实验更正权限拒绝不泄露 ETag"
+        ],
+        "commit_sha": null,
+        "checkpoint_commit_sha": "ef52ef0711c53868856bc9252776cfcd6a6e6c31"
       }
     },
     "checkpoint_protocol": {
