@@ -3,11 +3,11 @@
   "path": "04-Java后端架构/02-Spring生态/04-Spring-Data-JPA、事务传播与连接池.md",
   "base_commit_sha": "7e9775c9bcc7a83983525a48790b84adf2dc9a00",
   "base_blob_sha": "3b6583f9e7a92559706c14fae1dbe74f63298b94",
-  "draft_blob_sha": "81b682902533b5121f0f088a7fc7ecda390f7e1b",
+  "draft_blob_sha": "f2fb713b203f8f1fd05be8b811f66b16c45844bf",
   "run_token": "v2-2026-12-23T08:36:17.914Z-ehjkca7wqjk",
   "lease_epoch": 9,
-  "checkpoint_seq": 4,
-  "previous_checkpoint_commit_sha": "06f1db033d3326f9863f677615d85c0b35f82eb6",
+  "checkpoint_seq": 5,
+  "previous_checkpoint_commit_sha": "123c259b8b2b353546addeda2eda981ef9d2e9aa",
   "knowledge_units": [
     {
       "id": "U1",
@@ -60,20 +60,26 @@
     {
       "id": "U7",
       "title": "隔离级别、并发异常、悲观锁/死锁、失败策略",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "PG16 transaction-iso/MVCC官方文档与源码：RC/RR/SSI、SQL快照、write skew、版本/条件更新、@Modifying/锁/死锁、完整新事务重试及SQLSTATE；具体T1/T2与单行容量"
+      ]
     },
     {
       "id": "U8",
       "title": "连接生命周期、HikariCP 参数、容量与诊断",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "Boot BOM Hikari6.3.0 Config/Pool/ProxyConnection/README源码，borrow/reset/evict、8参数范围、预算滚动群体144/160、小池等待与监控锁/idle in tx等诊断流程"
+      ]
     },
     {
       "id": "U9",
       "title": "OSIV/DTO、实体批处理与缓存一致性",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "Boot JpaBaseConfiguration、Hibernate 6.6.15 batch guide；OSIV真实请求查询、DTO与PC/flush/clear/commit/分批checkpoint、JPQL bulk与版本/回调边界"
+      ]
     },
     {
       "id": "U10",
@@ -83,9 +89,8 @@
     }
   ],
   "pending_issues": [
-    "U7–U10 待整改",
-    "实际实验及全文验收尚未完成"
+    "U10 面试、自测、可运行实验和复现方案、链接与全文验收尚待处理"
   ],
-  "next_action": "U7/U8 PostgreSQL隔离、锁与Hikari连接池",
+  "next_action": "U10 完整面试与运行验证、来源、全章验收",
   "final_review": "PENDING"
 }

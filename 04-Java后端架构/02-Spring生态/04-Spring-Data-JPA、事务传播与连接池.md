@@ -530,79 +530,182 @@ Spring Framework 6.2.7 DataSourceTransactionManager 默认允许 JDBC nested，�
 
 ### 7.1 先把并发异常讲成时间线
 
-丢失更新（Lost Update）：两个事务读相同旧值，各自计算并覆盖，后写吞掉前写。不可重复读（Non-repeatable Read）：同一事务再次读某行，发现已被别的提交修改。幻读（Phantom）：按条件再次查询，匹配的行集合变化。写偏差（Write Skew）：两个事务分别检查跨行约束，各自写不同的行，单行更新无冲突但共同破坏约束。
+ACID 的 Isolation 规定并发事务的可观察结果；MVCC（Multi-Version Concurrency Control，多版本并发控制）让读取者可依据事务或语句快照选择已提交版本，并不消除写写竞争。以下专用 PostgreSQL 16（默认 RC）。每个 T1/T2 都是独立连接，先关闭 auto-commit/BEGIN；普通 SELECT 非锁定读。区别 Java PC：以下是 SQL 层，不经过可能返回旧实例的 EntityManager.find。更完整数据库实现见本章开头交叉链接。
 
-隔离级别给出的保证与数据库实现有关。例如可重复读下是否通过快照避免某类幻象、是否仍可能写偏差，不能把数据库 A 的行为当作所有 JDBC 数据库的承诺。串行化可能通过阻塞或检测冲突中止实现，应用仍要准备事务级有限重试。
+| PG16 隔离模式 | 普通 SELECT 的快照 | 不可重复读/幻读 | 其他边界 |
+|---|---|---|---|
+| READ UNCOMMITTED | PostgreSQL 按 READ COMMITTED 实现 | 可能 | 不会读其他事务未提交数据，与某些 DB 不同 |
+| READ COMMITTED（RC） | 每条语句取得新快照 | 可能 | UPDATE 冲突等待后可重评 WHERE；旧绝对值覆盖仍可能丢失业务更新 |
+| REPEATABLE READ（RR） | 第一次非事务控制语句建立事务快照 | 普通读不出现重复读差异/幻读 | 写同一行若快照后别人成功修改，可能 40001；仍可能 write skew |
+| SERIALIZABLE | 快照+SSI（Serializable Snapshot Isolation）检查依赖 | 不出现成功提交的序列化异常 | 可中止某事务 SQLSTATE 40001，调用方必须重试完整事务 |
 
-应先定义不变量：库存非负可用单行版本/条件更新；“至少一名医生值班”跨多行，单行 @Version 不自动保护所有相关行。可选择锁住共同协调行、数据库约束/可串行化事务等，按并发与成本取舍。
+SQL 标准的最低保证与 PostgreSQL 实现不同：标准 RR 可以允许幻读，不能据此否定 PG16 RR 实测的快照行为。Spring Isolation.DEFAULT 使用 DB 默认；READ_COMMITTED、REPEATABLE_READ、SERIALIZABLE 等在新事务开始请求 JDBC 隔离属性，是否支持及如何实现由 driver/manager/DB 决定。
+
+**不可重复读与幻读：** 初始化 stock(42,10,0)，不存在43；T1 在 RC BEGIN, SELECT available FROM stock WHERE id=42 →10, SELECT count(*) FROM stock WHERE available>=5 →1。T2 同一事务修改42为7/v1并插入43=8/v0，commit；T1 再次执行两 query →7与2。若将 T1 改 RR，且两个初始 SELECT 已建立快照，第二轮仍10与1（不提交写，直到 T1 结束）。若 T2 未提交，T1 RC 的普通 SELECT 也不能看到 T2 未提交的7/43，隔离不是「顺序读到谁取决于运气」。如果 T1 用 JPA find 两次且 PC 未清空，第二次可能仍返回旧 managed 10，即使 DB RC 已可见7；用原生 SQL、新 PC 或明确 refresh 测量数据库行为。
+
+**丢失更新**：T1/T2 均读10，分别计算7/6，随后 SQL UPDATE stock SET available=7/6 WHERE id=42，RC 中第二条可能在第一条释放行锁之后仍满足 WHERE id=42，覆盖第一条，最终6而非3。这与 DB 行锁实际存在不矛盾；DB 不知道 Java 计算依据过时。版本条件或数据库原子扣减解决这个具体问题。PG16 RR 中第二个 UPDATE 若行已被快照后并发事务改动并提交，可能得到 40001 而不是覆盖；仍需完整事务重试，不可只捕获异常重发 SQL。
+
+**写偏差（Write Skew）**：假设 duty 表两个医生 A/B，on_call=true,true；业务约束至少1人在岗。两个事务均用 RR，T1 SELECT count on_call=2，T2 同样2，T1 UPDATE doctor A=false，T2 UPDATE B=false，各行 @Version 独立且无写写竞争；两者可提交，最终 false,false，违反跨行不变量。把两者改 SERIALIZABLE（所有参与者遵守），PG SSI 观察读写依赖环，至少一个事务中止；成功的一方使在岗仅1个，失败方新事务再查 count=1，不执行下班。另一方案是让所有参与者先锁同一个 duty_group 行，再在 RC 下重新查 count，或用单个汇总状态/DB 约束建模；每个医生行仅有自己的版本无法表达整组约束。若在 RR 中先取协调行锁但快照已建立，锁后读未必是刷新后的最新快照，需根据 DB 选择正确事务与重试策略。
 
 ### 7.2 乐观锁如何处理失败
 
-@Version 让更新验证读到的版本，适合冲突相对少、业务可重新判断的场景。冲突后应在新事务重新加载、重新校验，不是在已失败的事务里反复 save 同一个实体。
+@Version 是实体乐观并发检查；JPA 允许具体版本更新/异常时点依 provider（第4节）。LockModeType.OPTIMISTIC 可要求版本检查，即便只是读取实体作业务判断；OPTIMISTIC_FORCE_INCREMENT 可以请求推进版本以协调参与该版本协议的其它事务，通常不要求立刻取得数据库悲观锁，具体增量时点看 provider。单实体 version 不自动随所有子行变化推进（关系拥有方、版本参与的状态和 provider 有关），跨聚合不变量必须明确协调对象。
 
-重试必须有上限和退避，并确认没有重复外部副作用。若用户编辑基于旧页面，常应返回冲突让用户确认，自动覆盖重试反而违反用户意图。对库存热点，大量乐观冲突可能浪费查询与计算，应比较原子条件更新或短时悲观锁。
-
-原子条件更新可表达：
-
-~~~sql
-UPDATE stock
-SET available = available - :quantity, version = version + 1
-WHERE id = :id AND available >= :quantity;
+对于热点更新，用数据库单条条件更新而非 Java 读-改-写，可使冲突者等待后重评余额。以下 Repository 方法在已有应用 service 写事务中执行（Spring Data 3.5）：
+~~~java
+@Modifying(flushAutomatically=true, clearAutomatically=true)
+@Query("""
+   update Stock s set s.available=s.available-:quantity,
+       s.version=s.version+1
+   where s.id=:id and s.available>=:quantity
+   """)
+int reserveAtomically(@Param("id") Long id, @Param("quantity") long quantity);
 ~~~
+声明需要 @Transactional（在 service 或显式 repository），@Modifying 本身不会创建事务，调用前验证 quantity>0。Spring Data 的 @Modifying 默认 clearAutomatically 和 flushAutomatically 均为 false；设 true 会先 em.flush()（所有 pending 变更可能同步），再 executeUpdate()，最后清空整个 PC，不只 Stock。若 unrelated managed 实体被 clear，后续修改它不再跟踪。这样写用例最好短且独立，避免从有未完成对象图的上下文突然进入 bulk。
 
-必须先验证 quantity > 0，再检查受影响行数。0 行需要区分不存在与不足；批量/原生更新可能绕开上下文快照，之后要清理/刷新相关实体，且所有写路径需保持版本策略一致。这是 SQL 语义示意，非跨数据库通用的完整 Repository 实现。
+具体 RC：库存10/v0，T1 原子扣7返回1行，在 commit 前 T2 扣6等待。T1 commit 后 T2 重评 available>=6，3不足→返回0，最终3/v1；若 T2 扣2则1行最终1/v2；若 T1 rollback，T2 可按原始10扣6，最终4/v1。没有两个 SELECT+绝对值覆盖窗口。0 行可能不存在或不足；需要精确同一时点错误分类时可先锁定记录或设计返回协议，不用事后 SELECT 猜绝对原因。若换 RR/SERIALIZABLE，发生冲突时不保证返回0，可能 40001，需要完整重试。
+
+批量 JPQL 更新本身不自动检查每个实体旧 @Version 或增加版本（这里显式 +1），不会像普通 managed 实例 update 一样触发所有实体回调。它保护余额约束，不代表用户编辑要求的 expectedVersion；需严格版本 API 可以另加 WHERE s.version=:expected。若执行 bulk 前 PC 已有42=10/v0，bulk 直接改至7/v1，未 clear 时 find 可能仍10，随后普通修改可能基于旧快照 flush 失败或在无版本时覆盖；clear/refresh/隔离写用例才是机制性解决，清空前要决定未同步修改怎么处理。独立任务或原生写也遵循同一协议。
+
+**重新尝试单位是事务，而非 SQL。** 版本失败/40001/40P01（deadlock_detected）在 DB/ORM 上已可能令旧事务无法提交。外层协调器处于无事务入口，调用另一个 Bean TransactionalStockService.reserve，每次失败等代理结束，再重试新事务、重读、检查余量/幂等键。最多例如3次、退避（20ms、40ms 加抖动，受总 deadline），仍失败则返回可重试冲突/错误；不要在同一个 @Transactional 方法内部循环 save。对于 SQLSTATE 23505 唯一键错误，可能是业务重复键，按明确协议在新事务查已有记录，不将所有约束错误视为暂态。对于乐观用户编辑，expectedVersion 的业务语义通常禁止自动覆盖，返回409/412按契约，由用户确认。对未知 commit 状态先查业务 key，不无条件重试非幂等付款/通知。
 
 ### 7.3 悲观锁适合短临界区，不适合长业务流程
 
-悲观写锁通常让数据库协调冲突访问，如基于 SELECT ... FOR UPDATE 的机制，实际 SQL 依方言。适合冲突较高且临界区短的资源扣减，但锁持有到事务结束，慢外部调用会延长所有竞争者等待。
+JPA 的 LockModeType.PESSIMISTIC_WRITE 要求 provider 对实体取得排他式数据库锁语义（不一定阻止 MVCC 普通快照读）。Spring Data JPA 可用：
 
-死锁可能来自两个事务按不同顺序锁 A/B。统一访问顺序、缩短事务、为过滤条件建立合适索引，可减少锁范围和冲突。数据库检测死锁后可能中止某一事务；应用要识别可重试错误，在新事务中重新执行，不把任意 SQL 异常都当可重试。
+~~~java
+@Lock(LockModeType.PESSIMISTIC_WRITE)
+@Query("select s from Stock s where s.id=:id")
+Optional<Stock> findForUpdate(@Param("id") Long id);
+~~~
 
-锁只保护共同遵循数据库协议的访问。多实例 Java synchronized 不能代替数据库并发控制；悲观锁也不保证 HTTP 请求不重复，更不会让外部支付参加本地事务。
+imports jakarta.persistence.LockModeType、org.springframework.data.jpa.repository.Lock、@Query、@Param。调用时必须有活动事务；否则可能 TransactionRequiredException。PostgreSQL 16 典型 SQL 为 SELECT ... FOR UPDATE（Hibernate 方言可能选择相应变体）；T1 取得 stock42 锁后读10、扣7、flush/commit，T2 SELECT FOR UPDATE 等待（普通 SELECT 仍可读旧已提交10）；RC 下锁取得后 T2 可以看到更新后的3，再判断 reserve(6) 不足。PESSIMISTIC_READ 通常共享锁语义、实际 DB 如 FOR SHARE 变体，PESSIMISTIC_FORCE_INCREMENT 还推进 version；只有写业务并发需要才持锁，不能对所有读取默认锁定。
+
+JPA lock timeout 提示 jakarta.persistence.lock.timeout（毫秒）是否生效、0（无等待）到具体 SQL 解释依 provider/DB；LockTimeoutException 表示特定锁等待问题、PessimisticLockException 可意味着事务级回滚，具体数据库失败语义必须检查，不能仅按 Java 异常名继续当前事务。PG16 NOWAIT 会使锁冲突立即报 55P03（lock_not_available）；SKIP LOCKED 可跳过竞争行用于队列领取任务，不能用于必须找到目标库存的普通业务读取，否则会把「锁住」误判为不存在。锁一般持有至事务结束；长 HTTP 等待会放大串行队列。
+
+**死锁时序（PostgreSQL，A=42/B=43 都存在）：**
+~~~text
+T1 BEGIN; SELECT ... WHERE id=42 FOR UPDATE;  -- locks A
+T2 BEGIN; SELECT ... WHERE id=43 FOR UPDATE;  -- locks B
+T1 SELECT ... WHERE id=43 FOR UPDATE;         -- waits B -> T2
+T2 SELECT ... WHERE id=42 FOR UPDATE;         -- waits A -> T1
+DB detects cycle -> abort one (SQLSTATE 40P01), release victim locks;
+other transaction continues, caller of victim must restart entire tx.
+~~~
+不要假定 T2 必是受害者。将所有业务按主键升序锁 [42,43]，T2 会先等 A 就不会持 B 等 A，消除这个具体循环（不能证明系统无任何其它死锁）。精确主键访问可减少无关扫描，但具体锁范围还涉及计划、表约束、触发器、产品实现；PG16 的 SELECT FOR UPDATE row locks 与其他 DB 的 gap/next-key lock 不等价。Java synchronized 仅保护该 JVM 的参与者，另一个实例仍能更新数据库。并发正确性依数据库约束/协议，幂等请求仍需独立保证。
+
+**选择的数字条件：** 冲突低、同一 row 更新每100次只有少量重试且不涉及外部副作用，可用 @Version 保留对象模型。若100请求/s全打同一库存行，每个持写锁平均20ms，单行串行上界约50/s，无论 pooled connections 增至多少都不能稳定承载100/s；短条件更新若将持锁缩至5ms，理想上界约200/s（仍需实测）。若每个请求需多个互相依赖的库存/订单行，短悲观锁、顺序锁定或事务级 SERIALIZABLE 更适合；必要时按业务拆分争用热点，但不能拆散必须原子的约束。
 
 ## 8. 连接池：容量、等待与超时预算
 
 ### 8.1 连接是有限工作许可
 
-连接池维护可借用连接，复用建连、认证与会话成本。借连接不等于执行 SQL，持有连接也可能在等锁、传输结果或等待应用。close 对池包装连接通常表示归还池，不是每次断开物理连接；手写 JDBC 仍需 try-with-resources 正确归还。
+DataSource 是连接工厂，HikariCP 持有已建立的物理 JDBC connection 与 PoolEntry（对应某个服务端会话）。业务拿到 Hikari ProxyConnection；close() 通常回收至池（实际连接可能因 broken/evicted 而关闭），并非每次 TCP disconnect。Hikari 6.3.0 getConnection：从内部 ConcurrentBag 借 entry，检查是否已驱逐或连接失活，必要时关闭丢弃并在剩余获取预算内重试，成功发包装连接并记录借用/泄漏任务。它不是 SQL executor，不保证 FIFO 公平或每次都访问相同 PostgreSQL session。ProxyConnection.close 会清 statement、处理未提交 dirty transaction 的 rollback、重置已知 connection 状态（autoCommit、readOnly、isolation 等）并 recycle；不要用池归还替代显式 commit/rollback。任意 session-level SQL（SET search_path、临时表/未解锁 session advisory lock）并不保证池自动清除，事务级设置优先 SET LOCAL，保证正确权限/隔离。
 
-总预算要计算所有实例、每实例多个 DataSource、批处理、迁移工具、监控和滚动发布时新旧实例重叠。教学假设数据库安全应用预算 160，10 个实例各最多 12 条连接，滚动发布额外 2 个实例则可到 144，剩余空间还要留给其他使用者。数据库配置最大连接 200 不代表同时运行 200 条重查询仍安全。
+~~~text
+IDLE (pool) -> borrow -> IN_USE (proxy)
+     ^                    | SELECT / pending lock / wait in application
+     |                    | COMMIT/ROLLBACK + proxy.close
+     +------- reset/recycle (unless evicted/broken)
+                            -> physical close -> new entry as needed
+~~~
 
-平均并发可粗估为到达率乘平均持有时间：每秒 100 次事务、每次平均持连接 0.1 秒，平均约需 10 条在用连接。这不是建议池大小等于 10，因为峰值、长尾和故障会改变等待；它帮助定位“为什么慢查询让连接需求突然上升”。加池可能把应用排队变成数据库排队。
+JDBC 独立任务正确资源关闭：try(Connection c=ds.getConnection(); PreparedStatement ps=c.prepareStatement("select available from stock where id=?")) { ps.setLong(1,42L); try(ResultSet rs=ps.executeQuery()){...} }。在 Spring 管理的 JDBC 事务内优先 JdbcTemplate，它通过 DataSourceUtils 等获取/释放事务绑定资源；若手写 DataSourceUtils.getConnection，必须用对应 releaseConnection 而不是直接 close 可能仍属当前事务的物理连接。不要将连接返回给 Controller 后长时间持有；Streaming ResultSet 必须保持可消费的连接，并在正常/异常/提前结束路径关闭。
+
+**容量预算从 DB 倒推。** 假定数据库 max_connections=200，保留管理/维护等40，应用安全会话上限160（假设已测），10实例各最多12，滚动升级最多12实例，则12×12=144，剩16留给批处理/其他池。若每实例再加一个 reporting pool 6，则12×(12+6)=216>160，不能用「每个池都只有12」来辩解。若同时运行4批任务各占2、监控4条，合计156仍小于160但余量4；数据库 CPU/IO 实际可接受并行 SQL 可能远小于160，不应直接令所有会话都运行重查询。
+
+Little's Law 在稳态 L=λ×W。100 SQL事务/s、平均借连接持有100ms => 平均在用10（而非池必须等于10）；若慢锁使平均持有500ms，则需50个在用才能同速，pool size12 的理想吞吐仅12/0.5=24/s，入口仍100/s，缺口76/s 最终超时/拒绝。将应用从10扩容为20实例但 DB预算固定，实例连接份额必须下降，总容量不会凭实例数翻倍。线程池/虚拟线程可让更多调用者等待池，不改变连接供给；需要业务 admission/有界队列，避免每个 request 持连接同时等另一个池（第6节）。
 
 ### 8.2 HikariCP 参数各管哪一段
+
+Boot 3.5.0 管理 HikariCP 6.3.0。教学 properties（单位毫秒，与生产值无关；若选固定池12而非弹性，minimum-idle=12，idle-timeout 不用于缩池）：
 
 ~~~properties
 spring.jpa.open-in-view=false
 spring.datasource.hikari.maximum-pool-size=12
+spring.datasource.hikari.minimum-idle=4
 spring.datasource.hikari.connection-timeout=1000
 spring.datasource.hikari.validation-timeout=500
+spring.datasource.hikari.idle-timeout=600000
 spring.datasource.hikari.max-lifetime=1500000
+spring.datasource.hikari.keepalive-time=120000
+spring.datasource.hikari.leak-detection-threshold=5000
 ~~~
 
-这里只演示 Boot 3.5 使用 HikariCP 时的属性，时间数值单位按对应属性文档为毫秒，不是通用生产推荐。connection-timeout 限制等待从池借连接的时间，不是 SQL 超时；validation-timeout 限制存活校验；max-lifetime 影响物理连接生命周期，不是强制取消长事务。应让生命周期与数据库/代理关闭空闲或老连接的策略协调，且不要期待它自动中断正在使用的连接。
+| 参数 | HikariCP 6.3.0 行为 | 错误理解 |
+|---|---|---|
+| maximumPoolSize=12 | 物理 pool size 上限（含借出/空闲） | 不是每秒12 SQL，也不是限制所有应用实例 |
+| minimumIdle=4 | 尽力维护4空闲，繁忙时扩至12；未设通常等于 maximum | 并非仅允许4活跃；不保证任意时刻已建好4条 |
+| connectionTimeout=1000 | 申请池连接超过获取预算抛 SQLTransientConnectionException 等，不是 SQL 超时（最低250ms） | 不是物理 TCP connectTimeout；不取消已借连接的 SQL |
+| validationTimeout=500 | 连接存活检测预算，需小于 connectionTimeout、最低250ms | 不是每次 query 强制校验，更不验证业务正确 |
+| idleTimeout=600000 | 超过 minimumIdle 的闲置连接可在约10min后回收；后台调度带偏差 | 固定池时不收缩；active 不被当 idle |
+| maxLifetime=1500000 | 单物理连接寿命约25min，带负向抖动；in-use 标记退休、归还时关闭 | 不是事务或语句超时，不能杀死长查询 |
+| keepaliveTime=120000 | 只对 idle 连接做存活检测（reserve/check/return）；非0 须小于 maxLifetime，最小30s | 不给正在执行查询的连接做 keepalive，不保证穿过任何 proxy |
+| leakDetectionThreshold=5000 | 借出超过约5s 记录疑似泄漏调用栈；归还可记录 recovered | 不强制回收，也可能是合法长事务/锁等待 |
 
-还需分别配置驱动连接/网络超时、SQL/锁等待上限和整体请求预算，确保连接等待不会吃掉全部 deadline。minimum-idle 影响预备空闲连接与扩容行为；是否使用固定规模应看负载和数据库总预算，不必为省几条空闲连接引入突发建连延迟。
+最小/默认值仅以指定版本，实际 Boot/driver 默认可能覆盖。HikariCP 6.3.0 内置 connectionTimeout=30s, validationTimeout=5s, maxLifetime=30min, keepaliveTime=2min，max pool 默认10（未配置时），不是建议照搬。若数据库 proxy 对连接硬寿命30min，设置25min使常态轮换早于硬切断，但 active 连接仍可能超过25min直至业务结束，驱动/DB 超时仍需配置；若基础设施 idle kill=90s，keepalive=120s 不足以避免，选择小于该 idle threshold 的策略或允许清理并监控重建。不要无视 DBA 的 idle 策略。
 
-泄漏检测阈值用于报告长时间未归还的连接线索，不会替业务修复泄漏，也不能把每条告警都认定为忘了 close。合法长事务、锁等待和慢结果消费也会触发，应沿借出堆栈与归还时间调查。
+**小池确定性推演：** maxPool=2，C1/C2 均已借，任务 A t=0 持 C1 100ms，B持 C2 300ms，任务 C t=20 请求、connectionTimeout=250ms。如果无其它竞争且归还有效，t=100 C 得 C1（等80ms）；D t=30 请求，若 C 再持250ms，D 等到 t=280超时，虽 B t=300将归还也无济于事。改 D timeout=500ms 可 t≈300获 C2，但 HTTP deadline 若是200ms则请求早已失败，应控制剩余预算。Hikari 实际不承诺等待者 FIFO、这里假定 C 先得到 C1；如果调度使 D先得到 C1，C可能超时，容量与超时机制不变。不要将瞬时活跃度低当作过去排队不存在。
 
 ### 8.3 连接池耗尽的排查顺序
 
-先看 active、idle、pending/wait、获取超时、借出持续时间与事务时长；再关联数据库会话状态、运行 SQL、锁等待、CPU 和 I/O。active 高但数据库 CPU 低，可能在等锁、等应用或等网络，不应立即增连接。
+教学故障：服务10实例、每实例 max12，p95 获取连接从2ms变900ms，HTTP timeout 增加；Actuator/Micrometer（已正确接入）观察其中实例 active=12 idle=0 pending=40，数据库CPU仅20%。从下列互相区分的观测推断：
 
-检查发布是否增加实例或新建了额外池，排除全局连接预算被突破。再查慢 SQL、长事务、REQUIRES_NEW 嵌套、流式结果未关闭与手写 JDBC 泄漏。如果查询本身很快而事务持续很久，重点检查事务内 HTTP、文件处理和循环。
+| 观测 | 验证路径/反证 | 具体处理 |
+|---|---|---|
+| 获取超时、pending 上升，PG 大量 wait_event_type=Lock | pg_blocking_pids 查阻塞者，事务开始时间和 SQL；若 blocker 持锁等外部 API，SQL很短也保持锁 | 缩短事务、统一锁顺序、取消/终止需按运维授权，限制请求；增池只增加竞争 |
+| 数据库大量 idle in transaction、长 xact_start | Java thread dump 看持连接时在 HTTP/CPU/文件；追踪 service boundary | 移远端等待出事务，用短状态转换或 outbox |
+| Java 大量 getConnection() 等，外层在 requiresNew begin 等内层 | 检查 trace 中 suspend、同批外层连接池占满；PG可能只是各会话空闲 | 减少嵌套、入口并发与池配额，修相互依赖 |
+| active 长时间不降且高 leak log | 借出栈、归还日志、stream/result close；合法慢事务也会告警 | finally/TWR/事务清理，测试异常路径 |
+| total < max，创建物理连接失败 | 驱动认证/DNS/TCP/数据库 max_connections；Hikari 获取超时可能是无法填池 | 修配置/网络/数据库会话预算，不盲加 max |
+| DB 执行计划错误，大量 I/O | 活跃查询、EXPLAIN ANALYZE 仅在受控只读/测试条件；不能对生产写随意执行 | 索引/SQL/分页、限制扇出，先缩短 service time |
 
-恢复时先限制流量/并发并缩短无效占用，修复慢查询或锁依赖；单纯把池翻倍可能压垮数据库。修复后用同样故障条件复测，确认等待和事务持有时间下降，不能只看超时暂时少了。
+在授权的 PostgreSQL 测试环境使用只读诊断（实际字段查询结果受权限影响，避免在日志泄漏 SQL/个人数据）：
+~~~sql
+SELECT pid, state, wait_event_type, wait_event,
+       now()-xact_start AS tx_age, pg_blocking_pids(pid) AS blockers
+FROM pg_stat_activity
+WHERE datname=current_database() AND pid<>pg_backend_pid()
+ORDER BY xact_start NULLS LAST;
+~~~
+Micrometer 常见 hikaricp.connections.active/idle/pending/max、hikaricp.connections.acquire、hikaricp.connections.usage、hikaricp.connections.timeout（命名随监控后端转换）；不能把 acquire duration 与 usage duration 混淆。使用 request trace 与 pool name、SQL duration、实际事务时长做关联，所有实例聚合查看预算；滚动发布若创建额外两个实例也需算。修复后在等到达率下重放慢锁、长事务、异常取消，比较等待时长、持有时间、p99、错误率、DB并发和积压是否收敛，不以仅「超时没发生」为成功。
 
 ## 9. Open Session in View、DTO 与批处理
 
-Open Session/EntityManager in View 让持久化上下文延伸到 Web 渲染/序列化阶段，可能在业务事务结束后继续懒加载。它方便简单页面，却把查询藏进输出过程，造成 N+1、不明确的读取快照和额外连接需求。开放上下文不等于整个 HTTP 请求都在同一个数据库事务里。
+OSIV（Open Session/EntityManager in View）在 Web 请求渲染期间保持 PC 可用，Boot 3.5.0 Servlet JPA 自动配置在未明确设置时通常默认开启（OpenEntityManagerInViewInterceptor，有限条件）；设置 spring.jpa.open-in-view=false 关闭，不代表 WebFlux 有相同自动配置。它不是把业务事务延长到整个 HTTP 请求，也不能保证业务读取一致快照。
 
-显式关闭后，在服务事务内根据用例抓取、映射为 DTO，再返回 Web 层。这样边界更清楚，但必须补齐抓取设计；不能只关闭后把 LazyInitializationException 当成框架不稳定。API DTO 只包含允许对外展示字段，避免序列化意外访问巨大图、双向循环或敏感字段。
+**状态演示：** T0 service 查订单10（lines lazy），commit 并返回实体。在 OSIV=true 下，仍有请求级 PC，Jackson 序列化访问 lines 可能发 SELECT（常见事务外自动提交读），此时另一个事务可能已增加明细——返回 order snapshot 与 lines 读取时点不同。50订单、各不同 customer：序列化时出现 N+1，并额外占用/借用连接，service metrics 可能只有一次 SQL，而请求实际51次。关 OSIV，service PC 关闭，未初始化关系序列化将 LazyInitializationException。正确修复不是盲开 OSIV 或在 entity 上全局 EAGER，而是在 service @Transactional(readOnly=true) 内按用例 fetch/projection 并映射 DTO：
+~~~java
+@Transactional(readOnly=true)
+public List<OrderSummary> list() {
+    return repo.listSummaries(); // 第3节 DTO query，无需要额外 LAZY 加载
+}
+~~~
+需要完整编辑对象时先按 graph/两段查询抓取再映射，DTO 只允许字段、避免双向递归和敏感属性泄漏。事务结束后序列化 DTO 不会触发实体 SQL（除非 DTO 自己持 Entity/proxy 等，设计上避免）。判断一致性需问 DB 隔离；关闭 OSIV 自身不会使多个 RC 语句共享快照。
 
-批处理也要避免一个事务加载百万实体：上下文会保留实体和跟踪状态。可按可恢复批次处理，周期性 flush/clear，并注意 clear 会使实体 detached；不要在 clear 后继续假设此前对象受跟踪。分批提交改变原子性，需记录批次游标与幂等进度，失败后能够重启。
+**批处理两个不同的边界：** flush 发送 pending SQL，clear 释放 PC 对实体跟踪引用，commit 决定事务原子性/锁与资源释放。假设要插入10000条 import row，每条跟踪实体+快照估算1KiB，单事务不 clear 将仅对象跟踪留存约9.77MiB，实际还包括集合/字符串等；百万行则仅这一项约977MiB。每50条 flush/clear 可令 PC 管理约50个新实体（仍需释放应用自身保留的 list 引用），但 DB 事务如果整个批次不 commit，WAL/锁/连接仍持续占用，失败全部回滚。分批 commit（每1000）缩短事务、改变业务原子性：第3批失败，前两批2000条已存在，需要从已提交 checkpoint 恢复、以稳定业务键去重，不能把重启当全量无副作用。
 
-批量 JPQL/SQL 更新直接作用数据库，可能绕过逐实体回调、版本检查和上下文同步。它适合明确的大规模操作，但要核对审计、并发策略与缓存失效，不能把批量方法视作逐个 save 的等价加速版本。
+示例（Boot Hibernate 6.6，实体 ImportRow 以业务键为主键且无其他图，服务外层 coordinator 无事务）：
+~~~java
+// 每次外部调用只处理最多1000条，checkpoint 与数据同事务提交
+@Transactional
+public void importChunk(List<InputRow> chunk, long nextOffset) {
+    for (int i=0; i<chunk.size(); i++) {
+        em.persist(new ImportRow(chunk.get(i)));
+        if ((i+1)%50==0) {
+            em.flush();
+            em.clear();  // 之前对象 detached，不再靠它们的 dirty checking
+        }
+    }
+    em.flush();
+    em.clear();
+    // 重新加载当前 checkpoint，校验 expectedOffset，更新进度
+    advanceCheckpoint(nextOffset);
+}
+~~~
+约束是相同批次只由一持有者推进（DB唯一/版本 checkpoint CAS），若重跑要先查持久 checkpoint、幂等导入；上段省略 DTO 和 checksum/校验细节，非可直接生产程序。em.clear 没有释放数据库已经取得的锁，也不结束事务；未 flush 就 clear 可能丢失插入/更新。saveAll 可创建一个返回 list 保存所有对象引用，不自动保持固定内存。JDBC batch 是减少网络往返的机制，Hibernate 的 spring.jpa.properties.hibernate.jdbc.batch_size=50、hibernate.order_inserts=true、hibernate.order_updates=true 等可帮助相同 SQL 分组；实际批次受生成策略、实体类型、驱动、SQL shape 等限制。IDENTITY 主键 Hibernate 6.6 通常禁用 insert batching（需要立即获得 id）；用 SEQUENCE/分配策略可评估 batching，但需数据库支持和正确序列配置，不能以最少 SQL 条数代替吞吐测量。
+
+**批量 JPQL/SQL：** 第7.2节 @Modifying 直接更新数据库，不同步已有 PC snapshot，不逐一调用 @PreUpdate/@PreRemove/cascade（DB 触发器另论），版本也须显式维护。JPA 规范规定 bulk 更新后的 PC 不自动同步；二级缓存/查询缓存的失效由 provider 针对其所知的查询空间处理，原生 SQL/外部写数据库的路径不能认为自动正确失效。一个 million-row 状态更新若必须执行逐实体审计回调，不能单独换 bulk；可用明确审计表/数据库约束/事件处理改变实现并验证一致性。对于大报表/导出可用 projection, JDBC fetchSize/游标（PG驱动的服务器游标依事务等设置），避免把一个无限 Stream 暴露给 Web：消费期连接被持有，必须 close，按有界批与恢复协议设计。
 
 ## 10. 完整面试回答与追问
 
