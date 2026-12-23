@@ -1,0 +1,55 @@
+{
+  "quality_standard_id": "mechanism-scenario-v2",
+  "path": "04-Java后端架构/03-API设计/01-REST资源建模、HTTP语义与状态码.md",
+  "base_commit_sha": "b6e0b9a4c258e398e9e05c4ab302cf01121549eb",
+  "base_blob_sha": "72dd8c14fbaf88b751bf33610af221a7753a05d6",
+  "draft_blob_sha": "72dd8c14fbaf88b751bf33610af221a7753a05d6",
+  "run_token": "v2-2026-12-23T12:35:23.708Z-tpr40en1oz",
+  "lease_epoch": 11,
+  "checkpoint_seq": 1,
+  "previous_checkpoint_commit_sha": null,
+  "knowledge_units": [
+    {
+      "id": "U1",
+      "title": "REST 约束、资源身份、表述、URI 与命令",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U2",
+      "title": "方法、安全/幂等、PUT/PATCH 操作推演",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U3",
+      "title": "HTTP 状态与创建/取消状态机",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U4",
+      "title": "条件请求与并发写、缓存求值",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U5",
+      "title": "错误契约、安全、未知结果与重试",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U6",
+      "title": "面试、逐节验收、实验、来源与速记",
+      "status": "PENDING",
+      "checks": []
+    }
+  ],
+  "pending_issues": [
+    "原文定义准确但多个核心知识单元缺具体输入与状态变化；需强化方法、状态、协议交互、条件/缓存与失败推演",
+    "需补实际隔离实验与完整面试追问、核验来源"
+  ],
+  "next_action": "先整改 §§1–3",
+  "final_review": "PENDING"
+}
