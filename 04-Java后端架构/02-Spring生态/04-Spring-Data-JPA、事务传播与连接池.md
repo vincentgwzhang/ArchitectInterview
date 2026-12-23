@@ -1,44 +1,123 @@
 # 04. Spring Data JPA、事务传播与连接池
 
-> 基线：Java 17+、Spring Boot 3.5.x、Spring Framework 6.2.x、Spring Data JPA 3.5.x、Hibernate ORM 6.6.x。JPA 指 Jakarta Persistence，本文使用 jakarta.persistence 包。数据库隔离、锁和超时必须结合实际数据库/驱动验证；Hibernate 的优化不是 JPA 标准保证。所有场景、参数与数字都是教学示例。
+> 基线：Java 17+（实验采用 21），Spring Boot 3.5.0 BOM：Spring Framework 6.2.7、Spring Data JPA 3.5.0、Jakarta Persistence 3.1、Hibernate ORM 6.6.15.Final、HikariCP 6.3.0。数据库并发实例明确使用 PostgreSQL 16 语义；其他数据库/驱动不可直接套用。所有容量、数据和时序为教学假设，不是基准测试。本文从 Java 对象到数据库事务和连接解释执行链；数据库索引和锁实现另见[索引、执行计划、锁与隔离](../04-数据与持久化/02-索引、执行计划、锁、隔离级别与死锁.md)。
 
 ## 1. 先分清五个角色与业务边界
 
-JPA 是对象持久化规范；Hibernate 是其常见实现；Spring Data JPA 提供 Repository 抽象和查询方法；Spring 事务管理协调提交/回滚；连接池复用数据库物理连接。它们解决不同问题，不能用“Repository.save 成功”推断整个业务已经持久提交，也不能用“连接池没满”证明 SQL 没有锁等待。
+| 角色 | 主要对象/API | 负责什么、不负责什么 |
+|---|---|---|
+| Jakarta Persistence (JPA) | Entity、EntityManager、EntityManagerFactory、JPQL、@Version | 规定对象持久化契约；不规定每条 SQL 的生成时机和 JDBC 池算法 |
+| Hibernate ORM | Session、SessionFactory、ActionQueue、SQL dialect | 实现 JPA、维护上下文、生成 SQL、绑定参数；优化是实现细节 |
+| Spring Data JPA | JpaRepository<T,ID>、@Query、@Modifying、@EntityGraph | 根据 Repository 接口创建实现/代理；不是独立数据库，也不替代应用用例事务 |
+| Spring Transaction | @Transactional、TransactionInterceptor、JpaTransactionManager、TransactionSynchronizationManager | 以调用边界创建或参与事务、绑定资源、提交/回滚；不是数据库锁管理器 |
+| HikariCP / JDBC driver | DataSource、Connection、PreparedStatement、ResultSet | 前者分配及回收物理数据库连接，后者将 SQL/参数与事务协议送到数据库；不维护 Entity 的 dirty state |
 
-贯穿案例：库存服务扣减某商品库存，并记录一条库存变更。业务不变量是库存不得为负、重复业务请求不得重复扣减、扣减与变更记录要么同时提交要么同时回滚。单个数据库事务可以保护后两张表的原子写入，但不能自动保护发到外部支付系统的 HTTP 操作。选用 JPA 的理由是对象状态和关系处理方便；代价是 SQL 时机、抓取与刷新行为更隐式，需要开发者理解并观测。
+贯穿案例：库存表初始为 id=42、available=10、version=0，库存变更记录初始为空。业务保证：(a) 库存不得为负；(b) 同一预留请求 R123 不能扣减两次；(c) 本次扣减与库存变更记录同时提交或回滚。这三条约束各需要不同机制：版本/条件更新，唯一业务请求键，同一物理事务。SQL 执行成功和对象值变化不是可交付的已提交结果。
 
-事务边界应围绕应用用例，例如“预留库存”，而不是让每个 Repository 方法各自完成一段业务事务。若查询库存和保存变更分别提交，中间出现竞争或失败就可能破坏不变量。另一方面，也不能把整个 Web 请求、用户思考和外部 API 等待都圈进事务，因为持有的连接、锁和快照会持续占资源。
+~~~text
+HTTP 调用 -> StockService Spring proxy
+                 | TransactionInterceptor: 开始/加入事务
+                 | JpaTransactionManager: 取 EntityManager
+                 v
+             Service.reserve -> Repository proxy -> SimpleJpaRepository
+                                  | EntityManager (当前上下文)
+                                  v
+                        Hibernate Session (identity map / dirty state)
+                                  | SQL + bind / flush
+                                  v
+                         JDBC Connection (池借出) -> PostgreSQL session/transaction
+                 | Service 返回业务值
+                 | proxy -> flush (如有) -> DB commit -> unbind/close/归还连接
+                 v
+              返回调用者；commit 失败则抛错而不是正常业务值
+~~~
 
-对复杂报表、批量更新和强 SQL 控制需求，JdbcTemplate、原生 SQL 或 SQL 映射工具可能更直接。一个服务可按用途组合它们，但要明确是否由同一个事务管理器、同一个 DataSource 和兼容的资源访问方式协调；引入两种访问库不自动获得跨库原子性。
+假定 OSIV 关闭、单库、资源本地事务。EntityManagerFactory 通常是应用级、重型、线程安全工厂；实际 EntityManager/Session 是短生命周期上下文，不线程安全。Spring 注入的 EntityManager 通常是可共享的委托代理：它通过当前线程绑定的 factory resource 找到实际 EntityManager；这使多个 Service 注入同一代理可在同一事务看到相同 managed 实例，却不会把 T1 的上下文共享给 T2。工厂不等于连接；上下文可在未借物理连接时存在（实际取连接时机由 provider、事务模式和连接准备决定）。同理，池 Active 不是「正在跑 SQL 的数量」，还包括持连接的空闲事务。
+
+**边界推演：** 先扣3再插日志。没有应用服务事务时，假设在 Controller 中调用两个 Repository 写方法，每个独立提交。第一步提交后 stock=7，第二步因唯一键冲突失败，日志仍为空，违反 (c)。如果在同一个 service @Transactional 里执行，两 repository 参与同一物理事务，第二步出错且事务回滚，stock 恢复10。把 POST 支付接口也放在本地事务内却不能自动撤销远端扣款；而且增加持锁时间。第5节给出可靠发布窗口。
+
+只有在同一事务管理器、同一 DataSource 和事务感知访问（例如 JdbcTemplate 经 DataSourceUtils 取得绑定连接，且 JpaTransactionManager 配置兼容）时，JPA 与 JDBC 可以共同参加本地事务。直接调用另一 DataSource.getConnection() 创建独立连接不自动加入；多个数据库更不能仅靠注解完成原子事务。需要复杂聚合、窗口函数、精确 SQL 或批量写时，用 DTO/JPQL、JdbcTemplate/native SQL 或 SQL mapper 选择可控程度；不必用对象图表达所有报表。
 
 ## 2. Entity、Persistence Context 与 SQL 的真实时机
 
 ### 2.1 Entity 生命周期不是 Java 对象生命周期
 
-Entity 是带持久化身份的对象。新建但尚未关联上下文的对象是 transient/new；由持久化上下文管理的是 managed；脱离上下文后是 detached；被标记删除的是 removed。对象仍在堆中不代表 ORM 仍追踪它，更不代表修改一定写数据库。
+Entity 的持久化身份由实体类型与主键决定，不是 JVM 对象地址。Persistence Context（PC）维护身份映射、托管对象以及把变化同步到数据库所需的状态。在同一个 PC 内查同一实体身份通常是同一个对象实例（代理初始化不改变这个身份契约）。PC 不等于二级缓存（跨上下文共享、可选）或数据库快照。
 
-Persistence Context（持久化上下文）维护身份映射和托管状态：在同一个上下文中，同一实体类型与主键通常对应同一个托管实例。它帮助保持对象身份一致，常被称为一级缓存；它不是跨请求共享缓存，也不保证查询列表不会访问数据库。
+| 状态 | EntityManager API / 事件 | 结果与陷阱 |
+|---|---|---|
+| new/transient | new Stock(42L,10) | 普通 Java 对象，未受追踪，赋 id 不代表 DB 已存在 |
+| managed | persist(new)、find、query 或 merge 返回实例 | 更改字段可被 dirty checking；contains(entity)=true |
+| detached | detach(entity)、clear()、关闭 PC | 仍是原 Java 对象；更改不再自动同步，需重读或 merge |
+| removed | remove(managed) | 标记待删除，通常在 flush 发 DELETE；contains 返回 false；在提交前 rollback 可使 DB 行仍在 |
 
-EntityManager 是操作上下文的接口。Spring 常注入一个按当前事务等上下文委托的代理，不应因此把实际 EntityManager 或实体图当作线程安全对象。不要把托管实体交给多个并行任务共同修改；异步线程也不能假设自动继承原线程的事务。
+假设独立事务，关闭二级缓存，stock(42,10,0) 已存在，初始 PC 空：
+
+~~~java
+Stock a = em.find(Stock.class, 42L);   // SELECT（此前未加载）
+Stock b = em.find(Stock.class, 42L);   // 同一 PC；不需要再查这行
+assert a == b;
+a.reserve(2);                         // a、b.available 都是 8
+assert em.contains(a);
+em.detach(a);                         // 丢失该实体未 flush 的改动
+assert !em.contains(a);
+Stock c = em.find(Stock.class, 42L);   // 再读数据库，仍是 10
+assert c != a;
+~~~
+
+该片段假定 reserve 后不曾 flush，也无其他并发。将 detach 改成 flush(); detach(a); 则在当前数据库事务内 c 读8；若整个事务 rollback，数据库回到10。clear() 与逐个 detach 不同——全 PC 管理对象均分离，未同步修改不保留；refresh(managed) 重读数据库并覆盖内存状态，也可能丢掉希望保留的修改。不要为了修正偶然陈旧状态就无条件 refresh。
+
+再追问：执行两次 JPQL "select s from Stock s where s.id=42" 为什么可能仍有两条 SELECT？因为数据库需计算查询结果满足条件的身份集合；即使返回的是 PC 中同一个 a，查询本身仍可访问 DB。query cache 与二级缓存是独立优化，不能从一级缓存推出所有查询零 SQL。即使 DB 被 T2 更新，同一 PC 的 find 仍可能返回早先的 a；PC identity map 与数据库 READ COMMITTED 的每条语句快照不是同一个概念。需要一致刷新时应明确 refresh/clear 或新事务的语义，而不是以 find 次数猜快照。
+
+getReference(Stock.class,42L) / Repository.getReferenceById(42L) 可能返回未初始化代理，用于只需外键身份的场景。访问非标识字段才可能发 SELECT；若 id 根本不存在，可能在访问时抛 EntityNotFoundException，provider 也允许更早抛出。不要用它替代存在性验证。find 不存在返回 null，findById 把它封装 Optional.empty。实体 @Id 在字段上通常采用 field access；标在 getter 上采用 property access；混用需明确 @Access。无参构造（public/protected）、非 final 可代理类等 JPA 要求与 Hibernate 各实现边界分开理解。
 
 ### 2.2 Dirty Checking、flush、commit 各做什么
 
-脏检查（Dirty Checking）检测托管对象相对于已知状态的变化，决定要同步哪些更新。Hibernate 可用状态快照或增强机制辅助检测，具体方式依实现与配置。业务在写事务里加载 managed Entity 并调用业务方法修改后，通常无需再次 save 才能触发更新。
+Hibernate Session 对已加载实体维护已知快照（或使用字节码增强等辅助），在 flush 识别待同步修改。ActionQueue 可组织 INSERT/UPDATE/DELETE 等操作；SQL 顺序不保证与 Java 调用顺序相同。固定 Hibernate 6.6 中 SQL 形状受版本字段、动态更新、生成策略、映射和 dialect 影响。业务在写事务内修改 managed 对象不需要再 save 才生效。
 
-flush 把上下文待同步变更转成 SQL 发送给数据库。它不等于 commit：SQL 已执行但事务仍可能回滚，别的事务能看见什么取决于隔离规则。commit 是结束事务并请求提交；某些约束、网络失败或并发检查可能在 flush/commit 才暴露，因此“方法最后一行没报错”仍不等于调用代理已完成提交。
+| 阶段（T1 使用 PostgreSQL 16 RC） | Java managed Stock | T1 数据库读 | 另一个事务 T2 读 |
+|---|---|---|---|
+| 初始并 find | 10/v0 | 10/v0 | 10/v0 |
+| reserve(3)，假定尚未 flush | 7/v0 | SQL 还未 UPDATE | 10/v0 |
+| em.flush() 成功 | 7/v1（Hibernate 数值版本） | 7/v1 未提交，持写锁 | 普通 SELECT 仍见旧已提交 10/v0 |
+| T1 commit | PC 随事务结束（OSIV 关闭） | 7/v1 已提交 | 新 RC 语句可见 7/v1 |
+| 如果改为 rollback | a 字段可能仍是7、版本已在内存推进 | DB 回到10/v0 | 10/v0 |
 
-默认自动刷新模式下，某些查询前也可能 flush，以避免查询读不到自身待写变更。不要假设 SQL 严格按 save 调用顺序立即执行；主键生成策略等也会改变插入时机。saveAndFlush 只是尽早同步，不是“更强的保存”，不能用它替代正确事务边界。
+事务中 flush 只是同步数据库，仍可能因唯一约束、FK、版本冲突抛错；commit 才结束物理事务。数据库 deferrable constraint 可能到 commit 才检查，连接中断还可能造成提交结果未知。若 service 方法内部 return 了 DTO，外面 proxy 提交失败，会向调用者抛异常；内部 try/catch 包住 reserve 不一定捕获 commit 错误。回滚后不要期望内存对象恢复，也不要继续用已回滚的 PC 重试。
 
-回滚数据库后，内存对象不一定自动恢复成原字段值，持久化上下文也可能不适合继续使用。失败后应结束当前事务，重新加载并在新事务中重新判断业务，不要拿旧 Entity 继续循环保存。
+FlushModeType.AUTO：事务内执行查询需要能反映可能影响该查询的 pending 状态；provider 可 flush 或采取其它方式。Hibernate 6.6 典型 JPQL 查询表空间与待更新表重叠时 flush：
+~~~java
+Stock s = em.find(Stock.class,42L);
+s.reserve(3);
+Long n = em.createQuery(
+    "select count(s) from Stock s where s.available < 8", Long.class)
+    .getSingleResult(); // 若只有这一行，AUTO 下预期 1，而不是旧值造成的0
+~~~
+换查完全无关的表可能不 flush；COMMIT 模式中对中间查询是否反映 pending 修改没有相同保证，但仍不能承诺 SQL 永不提前执行。native SQL 的自动刷新与 EntityManager/Session API、同步表空间和 flush mode 有关，应查实现。persist 使用 IDENTITY 主键策略时，在需要立即获得数据库生成 id 的事务中通常必须提前 INSERT；SEQUENCE 可先拿序列值而将 INSERT 延迟。不要依赖 save 调用次数推断 SQL 次数。
+
+**唯一约束排序反例：** 表 code 唯一，原行 id1/code="A"；同一 PC 中 remove(id1) 再 persist(id2/code="A")，Hibernate 常先执行 insert 后执行 delete（ActionQueue 顺序），可能唯一冲突。Java 调用顺序不是 DB 操作顺序。需要替换时直接更新原行，或在确实要求先删的事务中显式 flush 删除再插入，测试 FK/触发器/约束；不能用随意多 flush 规避错误设计。
 
 ### 2.3 persist、merge 与 Spring Data save
 
-persist 用于使新实体成为托管对象；merge 将传入对象状态合并到托管实例并返回那个实例，传入的 detached 对象本身不因此变成 managed。忽略 merge/save 返回值后继续修改旧实例，可能产生“为什么后续修改没有保存”的问题。
+- persist(new x)：使 x 本身 managed；正常返回 void。对 detached 实体调用可能立即或刷新/提交时抛 EntityExistsException 等 PersistenceException；不是「新旧都可」的 upsert。
+- merge(x)：复制 x 当前可合并状态到具有同一身份的 managed 实体 y（如果 x 已 managed，可返回本身）；新对象也可能复制成新 managed 实例。detached 参数 x 不会重新成为 managed。它不是只更新 diff，不是 SQL MERGE/ON CONFLICT。
+- save(x)：Spring Data JPA 3.5.0 的 SimpleJpaRepository 先调用 entityInformation.isNew(x)，若 true → em.persist(x); return x；否则 return em.merge(x)。saveAndFlush 先 save 再 flush；saveAll 内循环 save 并返回列表，并不保证单 SQL 或 JDBC batch。
 
-Spring Data save 根据新实体判断走 persist 或 merge；默认判断与版本、主键等有关，手工分配主键时尤其要核对，可通过 Persistable 明确新对象语义。不要把“id 不为空”当作所有实体都已存在的通用证明。
+默认新实体判定（Spring Data JPA 3.5.0）优先非 primitive @Version 是否为 null；无这样的字段则根据 id 是否为 null（primitive id 有 0 语义）。使用 long version=0 时不会以它判断新旧，因为版本0对已存在实体也是合法值。Persistable 实现可覆盖 isNew；常见手分 id 且无 version 的新实体 id=42 不为空，会进入 merge 路径，可能先查 DB。实现 Persistable 时 new flag 应在 @PostLoad/@PostPersist 后翻转，不把它映射为持久列；错误返回 true 对已有行 persist 会出错。这里 Stock 使用 Long version，因此 new Stock(42L,10) 的 version=null → persist；DB 非 null version 由 provider 初始化。
 
-更安全的更新流程是按授权范围加载当前实体、显式应用允许修改的字段、执行业务校验，再交由事务刷新。直接把客户端 JSON 反序列化为 Entity 然后 save，可能把未传字段覆盖为空、修改版本/归属、覆盖并发写入，甚至通过级联扩大影响范围。Public API DTO 应独立于持久化模型。
+~~~text
+初始 DB: stock(42, available=10, version=0)
+T1: x=em.find(42); commit/close -> x detached
+离线 x.reserve(2) -> x=8
+T2: y=em.merge(x) -> managed y=8, x 仍 detached
+    x.reserve(1) -> x=7, y=8
+    commit -> DB=8/version1，不是7
+~~~
+如果在第2阶段对 y.reserve(1)，正常提交为7/version1。如果 T0 在离线期间已经提交 stock=9/version1，则 detached x 的旧 @Version=0 可在 merge 或 flush/commit 发生 OptimisticLockException；不能用 merge 擅自覆盖别人的更新。若没有版本字段，merge 可能把完整旧状态覆盖新值。对于未抓取的 LAZY 属性，JPA 要求 merge 忽略未加载的 LAZY 字段；这也不是对客户端反序列化 null 的自动 PATCH 规则。
+
+**反例：** Product entity 包含 tenantId="T1"、name="X"、price=50。客户端 PATCH 只传 name="Y"；若直接反序列化为空缺字段的 entity 并 save/merge，则可能覆盖 price/tenantId，且绕过字段授权。应从授权范围内加载当前 managed entity，应用 DTO 显式允许的修改，并验证版本/业务约束；HTTP 语义详见[API 幂等与错误模型](../03-API设计/03-API版本、向后兼容、幂等性与错误模型.md)。Repository.findById 不会凭 id 自动判断租户授权，查询条件本身应包含访问边界。
+
+事务外直接调用 Repository.save：默认该方法事务通常在返回时已结束，返回实例可能已 detached；处于外层 service 事务时它参与外层，返回后仍可能 managed。判断状态要问 PC 和事务真正在哪里，而不是问 Java 方法名叫不叫 save。
 
 ## 3. 关系映射、抓取计划与 N+1
 

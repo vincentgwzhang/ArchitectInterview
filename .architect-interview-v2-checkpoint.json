@@ -3,23 +3,27 @@
   "path": "04-Java后端架构/02-Spring生态/04-Spring-Data-JPA、事务传播与连接池.md",
   "base_commit_sha": "7e9775c9bcc7a83983525a48790b84adf2dc9a00",
   "base_blob_sha": "3b6583f9e7a92559706c14fae1dbe74f63298b94",
-  "draft_blob_sha": "3b6583f9e7a92559706c14fae1dbe74f63298b94",
+  "draft_blob_sha": "bb5064f9a25cdd5f5015ba105b452f9f047d09b1",
   "run_token": "v2-2026-12-23T08:36:17.914Z-ehjkca7wqjk",
   "lease_epoch": 9,
-  "checkpoint_seq": 1,
-  "previous_checkpoint_commit_sha": null,
+  "checkpoint_seq": 2,
+  "previous_checkpoint_commit_sha": "78392c9e0c39ddc455625c1d0459846d26a78d79",
   "knowledge_units": [
     {
       "id": "U1",
       "title": "Repository/JPA/Hibernate/事务/连接所有权及实体状态",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "固定Boot版本BOM、SharedEntityManagerCreator、JpaTransactionManager及Repository源码；五层资源关系、两写分别提交/同事务失败推演，区分PC/连接/数据库事务"
+      ]
     },
     {
       "id": "U2",
       "title": "persist/merge/save、脏检查、flush/commit 与批量更新时序",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "JPA3.1规范、Spring Data JPA 3.5.0 save/isNew源码和Hibernate6.6.15 ActionQueue/dirty-check源码；managed/detached/removed、身份/refresh/clear、flush/commit/rollback状态矩阵、AUTO/COMMIT/主键策略、merge返回对象与版本、DTO反例；框架代码未运行"
+      ]
     },
     {
       "id": "U3",
@@ -71,8 +75,9 @@
     }
   ],
   "pending_issues": [
-    "U1–U10 待逐单元整改、验证"
+    "U3–U10 待整改",
+    "需补完整可运行/未运行验证与固定版本来源"
   ],
-  "next_action": "U1/U2 实体状态与 SQL 同步机制",
+  "next_action": "U3 关系拥有方、抓取计划与分页",
   "final_review": "PENDING"
 }
