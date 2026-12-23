@@ -2562,17 +2562,7 @@
       "10-面试冲刺与检查清单/04-面试前最终检查/04-准备简洁、量化且诚实的项目答案.md",
       "10-面试冲刺与检查清单/04-面试前最终检查/05-保留时间反问架构挑战、团队职责与成功标准.md"
     ],
-    "active": {
-      "path": "04-Java后端架构/02-Spring生态/03-Spring-MVC、WebFlux与请求处理模型.md",
-      "base_commit_sha": "91566b8ebb878a596aa50f4c03c8f226d22481ba",
-      "base_blob_sha": "fc3cf2cfa87c39f3e5aa1c5e3deb2e80e3eb2226",
-      "wip_branch": "architect-interview/v2-wip/02fd2fc54917795a",
-      "run_token": "v2-2026-12-23T06:30:38.919Z-ie2jd1zw55a",
-      "lease_epoch": 8,
-      "lease_until": "2026-12-23T07:03:03.317Z",
-      "last_checkpoint_commit_sha": "029e7354995d24a15524b737318a56b5b2ff5a15",
-      "last_checkpoint_seq": 5
-    },
+    "active": null,
     "lease_epoch": 8,
     "lease_duration_seconds": 900,
     "lease_renew_interval_seconds": 300,
@@ -2780,6 +2770,42 @@
         ],
         "commit_sha": null,
         "checkpoint_commit_sha": "c0e4fd9e68eff6fd14be02267e5ac54424a9aad5"
+      },
+      "04-Java后端架构/02-Spring生态/03-Spring-MVC、WebFlux与请求处理模型.md": {
+        "path": "04-Java后端架构/02-Spring生态/03-Spring-MVC、WebFlux与请求处理模型.md",
+        "status": "REWRITTEN",
+        "quality_standard_id": "mechanism-scenario-v2",
+        "reviewed_at": "2026-12-23T06:50:57.797Z",
+        "base_blob_sha": "fc3cf2cfa87c39f3e5aa1c5e3deb2e80e3eb2226",
+        "content_blob_sha": "147890c17dc117476f54ba96a8dd3113a7c76cc4",
+        "coverage": [
+          "阻塞/异步/非阻塞及资源占用模型",
+          "Servlet MVC 分派链、参数/返回值/异常和过滤拦截",
+          "Servlet 异步分派、Callable/DeferredResult、虚拟线程",
+          "WebFlux 请求链、EventLoop和订阅调度、阻塞桥接",
+          "端到端 WebClient 聚合、zip、错误/空/超时与取消",
+          "输入限制、Deadline、提交状态、断连与副作用",
+          "背压、prefetch、并发与流式协议、资源释放",
+          "ThreadLocal/Reactor Context、事务和日志",
+          "选型、容量与事故排障",
+          "完整面试与自测、可运行实验、官方来源、全文验收"
+        ],
+        "checks": [
+          "具体两请求/单worker/event-loop时序、资源占用与Little's Law假设；区分异步/真正非阻塞/虚拟线程",
+          "v6.2.7 DispatcherServlet 源码核对；分派/绑定/校验/返回值/异常/Filter与Interceptor顺序，具体请求与状态；Spring代码未执行",
+          "WebAsyncManager/DeferredResult固定版本源码及官方异步文档；REQUEST/ASYNC及结果竞争、固定队列容量场景与虚拟线程版本边界；未执行Spring样例",
+          "v6.2.7 DispatcherHandler/RequestMappingHandlerAdapter/HttpWebHandlerAdapter 与 Boot WebApplicationType、Reactor 3.7.6 Schedulers/Mono/Flux 源码核对；对象链、两 event loop 阻塞场景、惰性源/线程/保序推演与有界隔离",
+          "保留 ProductController，补 zip 值/空/错误/取消对照、Reactor Netty 1.2.6 pool/responseTimeout 官方源码、可控 localhost stub 和四阶段 timeout；框架测试未运行",
+          "Boot3.5.0 HttpCodecsProperties、v6.2.7 response状态源码；四类输入限制、deadline 逐步扣除、响应提交和业务提交窗口推演，引用后续API章节",
+          "具体 demand/预取/flatMap容量、hot source及SSE重连场景，Flux/Mono usingWhen差异与DataBuffer所有权、引用计数及discard；官方6.2 DataBuffer文档与固定源码核验",
+          "Reactor immutable Context写入方向及两订阅隔离、Servlet thread-bound与R2DBC transaction 状态，v6.2.7 TransactionalOperatorImpl cancel rollback源码；未运行 Spring/Reactor 实验",
+          "保留原选型与排障主题；具体CRUD/聚合/SSE、CPU与连接容量推演，event-loop 阻塞事故需求6线程>4，隔离后4下游并发仅20/s，指标和故障复测",
+          "逐节验收U1–U10：原39个标题/14节及原始学习主题均有对应解释、具体状态/调参/失败与追问，保留正确细节，压缩选型和排障冗余；8组面试练习及13道带推理答案自测；检查全部Markdown围栏、标题无重复、5个相对链接存在，官方固定版本源与规范核验",
+          "OpenJDK 21.0.13.1 实际执行 java -Xmx128m RequestModelLab.java 退出0：单worker阻塞/隔离、虚拟线程Semaphore 2许可、CompletableFuture取消但副作用继续、JDK Flow需求与取消四项通过；准确嵌入源码与实际输出",
+          "Spring/Netty/Reactor/Maven实验未运行（无依赖及构建工具），明确注明静态核验、提供独立复现工程与测试，未声称网络/驱动/生产性能通过"
+        ],
+        "commit_sha": null,
+        "checkpoint_commit_sha": "49a9a7d187e26f907268d7b0a6ce2a2ee3565828"
       }
     },
     "checkpoint_protocol": {
