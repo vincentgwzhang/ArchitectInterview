@@ -237,6 +237,22 @@ A构造时必须有B，B构造时必须有A，容器无法先造出完整任一�
 
 普通初始化回调的常见顺序是@PostConstruct、InitializingBean.afterPropertiesSet、自定义initMethod；同方法重复配置的处理与去重受机制约束，不应故意把同一副作用配置三遍。优先选择一种适合的回调方式，并测试真实Bean行为。
 
+**实际Bean状态机与回调顺序。** 对一个普通singleton Client（非lazy、无特殊实例化替代），设构造器接收final Config conf；字段@Autowired Meter meter；BeanNameAware保存名字；三种不同init回调仅打印事件。容器中的初始化路径可按下表推演。
+
+| 阶段 | 目标状态 | 本阶段能安全假定什么 |
+|---|---|---|
+| 构造器解析与执行 | conf有值，meter=null | 可检查构造参数；不应读尚未注入字段 |
+| populateBean | meter被解析并赋值 | 依赖注入完成；但若依赖是允许循环的早期引用，则其生命周期可能未完成 |
+| invokeAwareMethods | BeanNameAware、BeanClassLoaderAware、BeanFactoryAware相关回调 | 已知容器身份；ApplicationContextAware等其它接口通常经处理器 |
+| beforeInitialization处理链 | 某个处理器发现@PostConstruct并调用 | 不是全部before之后才PostConstruct |
+| invokeInitMethods | afterPropertiesSet、指定initMethod（不同方法时） | 校验目标对象局部状态、建立资源 |
+| afterInitialization处理链 | AutoProxyCreator等可把Client T包装为P | 对外可能获得P；不能仅从T内部调用推断经过Advice |
+| singleton发布 | getBean取得最终对象 | 非lazy常规单例通常在refresh预创建 |
+
+若 `@PostConstruct` 中抛IllegalStateException（例如端口配置非法），该Bean创建失败，依赖它的普通eager singleton也可能失败，refresh将取消启动并尝试清理已创建的singleton；不保证当前失败对象的构造器内临时资源会被自动关闭（应由创建路径本身在失败时清理）。如果标@Bean @Lazy且无eager依赖迫使其创建，错误可能延后到首次getBean；如果OrderService非lazy且构造需要该Client，常规lazy定义仍会被解析创建。延迟初始化可缩短启动路径，但把部分故障移到首个请求，不能只比较启动日志。
+
+例如配置类声明 `@Bean(initMethod="open", destroyMethod="close") Client client()`，Client同时实现InitializingBean、DisposableBean并有不同@PostConstruct/@PreDestroy方法；在无特殊处理器改变轨迹时，初始化期先PostConstruct、再afterPropertiesSet、再open；关闭阶段先PreDestroy、再DisposableBean.destroy、再close。Boot3/Framework6应用用 `jakarta.annotation.PostConstruct`、`jakarta.annotation.PreDestroy`，不是旧javax命名空间。若回调重复指向同一方法，容器可能去重，不能依赖重复执行副作用。
+
 ### 4.2 初始化不等于完整业务代理已生效
 
 初始化回调作用在目标对象生命周期，通常不能依赖该对象最终对外AOP代理拦截自身调用。@PostConstruct里this.saveTransactional()即使方法有@Transactional，也不能据此认定事务已开启。
@@ -245,6 +261,14 @@ A构造时必须有B，B构造时必须有A，容器无法先造出完整任一�
 
 Boot ApplicationRunner/CommandLineRunner可用于容器刷新后的启动工作，但它们也会影响启动与ready时机，不是天然后台。Lifecycle/SmartLifecycle适合管理可启动/停止的长期组件，需定义phase、停止协议与超时；这些机制不能承诺在强制杀进程时仍有回调。
 
+**Boot启动顺序与可用性例。** 假定refresh创建数据库Client和OrderService，预加载本地规则耗时2秒，远端缓存同步耗时3秒（均教学假设）：
+
+1. 如果远端同步放Client的@PostConstruct，则该Bean创建未完成，依赖也被阻塞；远端连接没有超时可能拖死启动。
+2. 移到ApplicationRunner：Context已经刷新，Web服务器可能已开始监听；Boot在runner完成后才到应用ready相关阶段、切换接受流量的readiness状态（默认生命周期）。TCP监听不证明业务数据就绪；入口流量还需遵守readiness。
+3. 如果runner只提交线程池任务立即return，ready并不等后台同步完成。业务必需规则未就绪时，应显式保留未ready状态并限制接流或在业务检查状态，或以有界同步启动直接失败；可选规则可用明确降级策略。若同步可能失败且无限重试，容器反复启动会伤害下游；限时与退避才有边界。
+
+这里不替代Actuator readiness配置细节，参见[Spring Boot配置和Actuator](02-Spring-Boot配置、Starter、Profile与Actuator.md)。核心机制是bean已创建、Context已刷新、应用可接业务、外部依赖已达成业务状态，是不同条件。
+
 ### 4.3 销毁顺序与清理责任
 
 受管理singleton关闭时可执行@PreDestroy、DisposableBean.destroy、自定义destroyMethod等销毁逻辑，依赖关系影响销毁顺序。正常关闭不是业务事务，回调抛错或超时可能留下未完成工作，需要设计幂等关闭与日志。
@@ -252,6 +276,16 @@ Boot ApplicationRunner/CommandLineRunner可用于容器刷新后的启动工作�
 prototype通常只负责创建、装配与初始化，不自动追踪所有实例以执行销毁；谁取得、谁管理后续资源责任。应用手动new的对象也不因类上有@PreDestroy就获得容器销毁待遇。
 
 关闭网络客户端或线程池之前，应停止新接纳、等待/取消在途并按业务保存未完成状态。只写close而不控制顺序，可能让消费者仍在用已关闭依赖。容器/OS强制终止和崩溃不保证钩子运行，关键数据必须在正常处理路径持久化。
+
+**启动/停止与资源顺序。** 假定ResourceClient和Consumer分别实现SmartLifecycle，phase=0、100，Consumer依赖Client。生命周期处理器按依赖关系及phase启动（较小phase先）并反向停止（较大phase先）；显式依赖关系优先于phase排序。
+
+~~~text
+refresh / start: Client.start -> Consumer.start (开始接任务)
+close / stop:    Consumer.stop -> Client.stop
+destroy Beans:  Consumer销毁 -> Client销毁（已登记依赖关系）
+~~~
+
+Consumer.stop(Runnable callback)应停止接纳，并在受控时间内完成/处理任务后调用callback告知完成，否则LifecycleProcessor可能等待该phase超时；Boot3.5可配置 `spring.lifecycle.timeout-per-shutdown-phase`（常见默认30s，具体环境核实），不是无限等待保证。假设待处理任务3个，每个最长5秒串行，停止预算10秒：第三个可能未完成，必须有持久化任务状态/重新交付，不能依赖关闭钩子强制发送。若系统直接SIGKILL，两个停止动作都可能不执行；必须从已提交持久状态恢复。在Bean销毁回调抛错时通常记录异常并继续尝试其它销毁，但资源关闭函数仍需幂等且业务状态不能只依靠它。Prototype型临时文件/流由使用者try-with-resources管理。
 
 ## 五、Scope与并发：共享实例不等于安全实例
 
@@ -270,6 +304,23 @@ prototype通常只负责创建、装配与初始化，不自动追踪所有实�
 
 request与session属于Web作用域，普通非Web Context可能不支持。测试若用简化容器，要明确没有模拟真实HTTP Scope，不把单次getBean成功当成跨请求隔离已验证。
 
+### 5.1 用对象身份和并发时序验证Scope
+
+假设Controller及OrderService均为单例，两个并发请求R1、R2，其中R1租户A、R2租户B。若在单例字段写入临时值 `currentTenant` 并稍后读取：
+
+| 时序 | 线程 | 操作 | 字段值 |
+|---|---|---|---|
+| 1 | T1 | currentTenant="A" | A |
+| 2 | T2 | currentTenant="B" | B |
+| 3 | T1 | 发送订单时读字段 | 可能B，串租户 |
+| 4 | T2 | 发送订单 | B |
+
+即使改为volatile（保证可见性，不保证多步操作原子性）上述结果仍可能发生；把两个方法都加锁也不能保证一个跨方法业务流程的原子性。更好做法是 `submit(orderId, tenantId)` 用局部值贯穿调用链，并校验租户权限；共享可变计数器需另外使用合适同步/并发结构。
+
+对于request scope，假定存在 `@RequestScope` 的RequestInfo，在常见Servlet场景默认是类作用域代理。singleton注入的是长期代理P，不是永久保存第一个请求实例。T1在R1内调用P.getTenant()→目标Q1，T2在R2内调用→Q2；R1生命周期内重复取同一逻辑request对象，另一请求不相同。请求结束Q1清理，随后无活动请求的后台线程调用P，无法解析当前scope（常见ScopeNotActiveException包装底层原因），并不自动继承R1。用ObjectProvider按需取对象也要活跃scope。若将后台消息保存为不可变 `new NotificationCommand(orderId, tenantId)`，工作线程使用明确传递、重新校验的业务身份，而不是保留RequestInfo代理。切忌简单复制整个ServletRequest/安全上下文就认为权限或生命周期无限延长。
+
+Session S同时有浏览器两个标签页，R1/R2同S时session bean可能同一个实例，仍需并发控制；session不同才隔离同一作用域实例。Application scope按ServletContext而非任意父子ApplicationContext；websocket scope随对应WebSocket会话。没有注册相应web scope的裸AnnotationConfigApplicationContext不会模拟这些语义，测试需要真实适配web上下文。
+
 ## 六、AOP：代理边界、匹配规则和副作用
 
 ### 6.1 Aspect、Pointcut、Advice、Join Point
@@ -280,6 +331,32 @@ Before在调用前，After Returning仅正常返回，After Throwing匹配异常
 
 日志、事务、安全、指标适合集中治理，但核心审批、付款顺序和补偿决策应显式出现在应用流程。切面过多时同一方法发生什么难以发现，必须控制范围、文档和测试。
 
+**从匹配到调用链。** 假设 `OrderService.submit(long)` 返回订单号或抛业务异常，监测切面只应覆盖该模块public方法，使用 `execution(* demo.order..*.*(..))`（示意，匹配demo.order及子包中的方法；若严格只public应写 `execution(public * demo.order..*.*(..))`），或者 `@annotation(demo.order.Timed)` 选择标注的方法。Pointcut不是权限本身；范围越宽，越可能意外拦截基础设施或健康检查。Advisor可理解为Pointcut+Advice；自动代理创建器在Bean生命周期中寻找适用Advisor、包装Bean。外部调用时匹配目标类/方法与动态参数条件，建立/复用相关拦截链。
+
+~~~text
+caller -> Proxy
+           -> timing interceptor: start
+              -> authorization interceptor: check
+                 -> target OrderService.submit(42)
+              <- return 或 throw
+           <- timing interceptor: finally
+       <- result 或原异常
+~~~
+
+Spring AOP的MethodInvocation.proceed概念上沿适用的MethodInterceptor逐个推进，最终调用target。@AspectJ风格使用ProceedingJoinPoint.proceed()可控制是否进入后面链。不同Advice的行为（假定它就在本次调用有效链上，附近其它Advice没有改变结果）：
+
+| Advice | target正常return "OK" | target抛IllegalStateException |
+|---|---|---|
+| Before | 调用前执行 | 调用前执行；若Before自身抛错，target根本没执行 |
+| AfterReturning | 正常返回后执行，可读取返回结果（不能靠它换掉返回引用） | 不触发正常返回逻辑 |
+| AfterThrowing | 不触发 | 匹配异常类型才触发 |
+| After | finally式退出时执行 | 同样执行 |
+| Around | 调用proceed并返回结果，或主动短路/替换 | 可以catch/rethrow；吞异常会改变上层看到的失败 |
+
+例如订单写入计数初始0；Around不调用proceed且直接返回OK，计数仍0，调用方却收到成功；调用proceed两次且目标每次写一次，计数可能2。幂等/重试策略必须由真实业务约束决定，不允许在日志Around中无意重复调用。若需求只是记录参数，优先使用更窄的Advice。
+
+注解匹配与拦截链来源不同：在普通Java类上写@Timed只有元数据；必须将Aspect作为Bean注册（@Aspect本身不是Component）、启用自动代理基础设施（如Framework `@EnableAspectJAutoProxy` 与所需AspectJ类库），并通过代理进入匹配方法。若使用Boot3.5的AOP自动配置且AspectJ在类路径满足条件，可自动注册。注解保留策略和代理查找方式需要对应框架约定。
+
 ### 6.2 JDK代理与类代理：final的结论要带条件
 
 JDK动态代理通过接口实现调用转发，消费者应按暴露接口使用，不可随意强转为目标实现类。类代理（Spring中的CGLIB机制）通过生成目标子类实现拦截，final类无法被继承，final方法不能被覆盖，private方法也不能通过这种覆盖被拦截。
@@ -287,6 +364,17 @@ JDK动态代理通过接口实现调用转发，消费者应按暴露接口使�
 不能把“final方法永远不能被任何Spring AOP拦截”作为无条件结论：JDK接口代理接收接口调用后转发到目标，目标实现方法是否final与子类覆盖是不同问题。另一方面，不在接口暴露范围内的方法也不能借JDK代理随意调用。
 
 框架通常依据接口和配置决定代理方式，Boot及显式设置可能改变选择，应该检查运行时代理而非只背默认。即使类代理可覆盖某些非public方法，具体@Transactional或方法安全功能的可见性约束仍按目标版本与机制验证，不把代理能力等同每个注解的全部规则。
+
+| Scenario（目标声明接口Work） | JDK接口代理 | Spring CGLIB子类代理 |
+|---|---|---|
+| 调用Work接口声明的public方法 | 可拦截 | 可拦截（方法可覆盖且匹配） |
+| 目标实现方法final | 仍可从接口代理转发并拦截 | 不可覆盖，无法靠类代理拦截该方法 |
+| 实现独有public方法、不在暴露接口 | 代理不暴露该方法 | 可以拦截（可覆盖且匹配） |
+| private/static方法 | 不经接口实例代理 | 不可通过覆盖拦截 |
+| 目标类本身final | 可通过接口代理 | 无法正常创建类代理 |
+| 通过代理强制转换目标实现类 | ClassCastException（JDK代理不是该类子类） | 通常可赋值为目标类，但仍不是原对象身份 |
+
+这里的“可”不是必然执行Advice，还取决于匹配、基础设施及真实调用边界。原生Framework根据接口和配置选代理；Boot3.5 AOP自动配置默认倾向CGLIB，可设 `spring.aop.proxy-target-class=false` 采用接口代理（缺少合适接口时仍可能采用类代理）。不要只看配置猜类型；用 `AopUtils.isAopProxy(bean)`、`isJdkDynamicProxy`、`isCglibProxy`、`getTargetClass`诊断。若需要接口代理，依赖声明使用接口，而非要求它能强转private实现。不能在生产为绕开安全/事务直接解包target。
 
 ### 6.3 自调用为什么绕过
 
@@ -296,6 +384,26 @@ JDK动态代理通过接口实现调用转发，消费者应按暴露接口使�
 
 自注入或AopContext取当前代理会把业务耦合到代理配置，可能涉及循环/线程上下文并降低测试性，作为特殊选择要说明代价。new Service绕过容器获得的是普通目标对象，注解不会自动注入拦截行为。
 
+**两个调用边界，四次具体调用。** 目标实现如下（片段，假定Outer/Inner均为public）：
+
+~~~java
+public void outer() { this.inner(); }
+public void inner() { writes++; }
+~~~
+
+令切面匹配两个方法、计数hits=0，target.writes=0：
+
+| 操作 | hits累计 | writes累计 |
+|---|---:|---:|
+| proxy.outer() | 1 | 1 |
+| proxy.inner() | 2 | 2 |
+| target.inner()（直接引用） | 2 | 3 |
+| proxy.outer() | 3 | 4 |
+
+这是代理边界与业务实际执行次数的区别，@Transactional放inner只意味着从代理调用inner且事务匹配时才进入事务拦截器。若outer本身由外部代理进入且已有事务，内部inner仍在该上下文里运行；但inner注解自己的传播、只读或回滚配置未通过独立拦截器应用。不要把“自调用未拦截”误说成“必定无事务”。将inner拆成另一个Bean，outer注入其代理并调用，就会重新进入对应链；若想使用编程式TransactionTemplate，可明确回调边界，事务条件和传播细节见[Spring Data JPA、事务传播与连接池](04-Spring-Data-JPA、事务传播与连接池.md)。
+
+配置类@Configuration增强的自调用用于@Bean语义（第二节）；这与普通Spring AOP目标实例的this.outer/inner不同。若启用AopContext.currentProxy，需要exposeProxy且仅在相应代理调用上下文中可取；换线程或直接调用可能失败。不要因AOP修复而引入容器级循环依赖。
+
 ### 6.4 顺序、异常与异步边界
 
 多个切面顺序会改变行为：重试包事务表示每次尝试可能新事务，事务包重试可能在一个已失败事务中继续。安全校验应在副作用之前，指标需说明包含排队、重试还是单次方法耗时。用@Order等明确相对顺序后仍要以集成测试验证，不靠扫描偶然顺序。
@@ -303,6 +411,38 @@ JDK动态代理通过接口实现调用转发，消费者应按暴露接口使�
 Around应在finally记录结束和耗时，异常按原契约传播；捕获Exception后返回null会掩盖失败、破坏事务判断和监控。日志避免写密码、令牌和完整请求体。指标Tag若把每个用户ID当维度，会形成高基数成本与内存问题。
 
 若方法返回CompletableFuture或Publisher，普通Around计时到方法返回只测到提交/组装，不是异步业务完成。要通过返回类型对应的完成/终止信号记录，区分成功、异常和取消；也要避免装饰时重复订阅或改变线程和上下文。
+
+**顺序是嵌套，不是简单“先后一列”。** 令TimingAspect @Order(0)，RetryAspect @Order(10)，两个匹配同一目标；数值较小优先进入、最后退出。假设Retry为可安全重试的操作，第一尝试抛临时错误，第二成功：
+
+~~~text
+Timing start
+  Retry start
+    attempt 1 -> target throws
+    attempt 2 -> target returns OK
+  Retry end
+Timing end (结果OK，包含两次尝试)
+~~~
+
+如果把Retry优先级调到更高（例如-10），则Timing在每次尝试内部执行两次，第一条失败、第二条成功。若两Aspect未指定相对顺序，不能凭方法声明先后做契约。对于事务拦截，每次尝试在外层重试中重新进入事务边界较容易形成独立尝试；若外部已存在事务且传播加入同一事务，也不一定新建。回调吞异常导致事务拦截看到正常返回或已经被标记rollback-only，结果并不等同业务成功；真正事务需以数据库状态验证。只在有幂等性/重试预算的情况下做重试，不把此教学推演当生产重试实现。
+
+普通同步Around可使用以下片段，假定 `recordOutcome` 不抛异常且不写敏感内容，生产监控失败不得覆盖原业务异常：
+
+~~~java
+@Around("execution(public * demo.order..*.*(..))")
+public Object time(ProceedingJoinPoint pjp) throws Throwable {
+    long start = System.nanoTime();
+    boolean success = false;
+    try {
+        Object result = pjp.proceed();
+        success = true;
+        return result;
+    } finally {
+        recordOutcome(success, System.nanoTime() - start);
+    }
+}
+~~~
+
+给定t=0进入，t=2ms返回未完成Future，t=55ms异步处理成功，finally看到2ms及“正常返回”，不是55ms及真实成功。若Future在t=55ms异常完成，计时器仍误记成功。需要按返回类型绑定完成信号，例如 `future.whenComplete((v,e) -> record(...))`；如果不希望改变原业务Future，挂载观察回调后返回原Future，观察回调应隔离异常与开销。对冷Publisher，方法返回只构建Pipeline，真正执行从订阅开始，需在订阅生命周期内计时并在完成/错误/取消终止时记录，不能由切面擅自subscribe造成第二次副作用。CompletableFuture与响应式细节详见[异步与响应式章节](../01-Java核心与JVM/03-CompletableFuture、虚拟线程与响应式编程.md)。
 
 ## 七、自动配置：默认装配是一套有条件的规则
 

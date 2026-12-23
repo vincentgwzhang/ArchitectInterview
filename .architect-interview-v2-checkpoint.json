@@ -3,11 +3,11 @@
   "path": "04-Java后端架构/02-Spring生态/01-IoC、DI、AOP、Bean生命周期与自动配置.md",
   "base_commit_sha": "4d1f5be9e2cb12d761f18544b75fb436c283c699",
   "base_blob_sha": "03274021847b8545b8fc8294720ee58a9007444e",
-  "draft_blob_sha": "0cfcc07cb415295cae6df1d903d9094b1fbbf417",
+  "draft_blob_sha": "23a58d29ee0b3dc88d4ce105d4d657dcc3074b1a",
   "run_token": "v2-2026-12-23T02:33:49.003Z-uj4mk1ix7s",
   "lease_epoch": 6,
-  "checkpoint_seq": 2,
-  "previous_checkpoint_commit_sha": "95030431b9ef730760008b3e23aa00e3d41dec3f",
+  "checkpoint_seq": 3,
+  "previous_checkpoint_commit_sha": "1e4435e4f5283b2d0b57a82bea95c9b3423f0382",
   "knowledge_units": [
     {
       "id": "U1",
@@ -36,20 +36,26 @@
     {
       "id": "U4",
       "title": "Bean创建、初始化、销毁与启动时序",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "对象状态、Aware/BPP与三个初始化/销毁回调、lazy失败边界，Boot3.5 runner/readiness与SmartLifecycle相位停止预算；官方源码/文档核验"
+      ]
     },
     {
       "id": "U5",
       "title": "Scope、并发与短作用域注入",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "单例跨租户并发时序、volatile反例、request代理目标、session并发和请求终止；与相邻Web章节边界"
+      ]
     },
     {
       "id": "U6",
       "title": "AOP调用链、代理选择、自调用、Advice顺序与异步",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "Pointcut、Advisor、Advice状态矩阵，JDK/CGLIB final与方法边界、调用计数及事务自调用反例、嵌套顺序和Future终止；Boot3.5代理默认核验；JDK独立实验已执行，待写入正文"
+      ]
     },
     {
       "id": "U7",
@@ -77,8 +83,8 @@
     }
   ],
   "pending_issues": [
-    "U4–U10待整改；来源章节需补源码链接；Java独立实验待验证"
+    "U7–U10待整改；Spring运行依赖缺失，源码及独立JDK实验需要明确区分；来源链接待补"
   ],
-  "next_action": "生命周期、Scope、AOP链",
+  "next_action": "Boot条件决策、完整消费测试、JDK实验与排障、面试及全章复核",
   "final_review": "PENDING"
 }
