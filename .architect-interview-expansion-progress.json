@@ -2562,17 +2562,7 @@
       "10-面试冲刺与检查清单/04-面试前最终检查/04-准备简洁、量化且诚实的项目答案.md",
       "10-面试冲刺与检查清单/04-面试前最终检查/05-保留时间反问架构挑战、团队职责与成功标准.md"
     ],
-    "active": {
-      "path": "04-Java后端架构/04-数据与持久化/01-关系型数据库建模、范式与反范式.md",
-      "base_commit_sha": "29c63445f4a09c79c8edd2aa80360353efb978a8",
-      "base_blob_sha": "aa8532ad8bf9b014de1180cc8690a637904614b2",
-      "wip_branch": "architect-interview/v2-wip/d5f1e732852b131e",
-      "run_token": "v2-2026-12-23T22:29:03.841Z-2wkt897lc06",
-      "lease_epoch": 16,
-      "lease_until": "2026-12-23T22:57:08.682Z",
-      "last_checkpoint_commit_sha": "710247f95abf0c5fc5b357b41e898d12afe7255b",
-      "last_checkpoint_seq": 4
-    },
+    "active": null,
     "lease_epoch": 16,
     "lease_duration_seconds": 900,
     "lease_renew_interval_seconds": 300,
@@ -3043,6 +3033,42 @@
         ],
         "commit_sha": null,
         "checkpoint_commit_sha": "eb5e1212d03acf3bccf19ea5b30deca8b03714b6"
+      },
+      "04-Java后端架构/04-数据与持久化/01-关系型数据库建模、范式与反范式.md": {
+        "path": "04-Java后端架构/04-数据与持久化/01-关系型数据库建模、范式与反范式.md",
+        "status": "REWRITTEN",
+        "quality_standard_id": "mechanism-scenario-v2",
+        "reviewed_at": "2026-12-23T22:45:51.137Z",
+        "base_blob_sha": "aa8532ad8bf9b014de1180cc8690a637904614b2",
+        "content_blob_sha": "0ccc43f4a4cce911feada348a2cdf05e96d40dde",
+        "coverage": [
+          "业务事实、ER基数、约束与所有权（一）",
+          "候选键/函数依赖/1NF–BCNF、无损与依赖保持（二）",
+          "PostgreSQL订单DDL、约束、并发与SQL操作（三）",
+          "历史快照/反范式/投影状态与重建（四）",
+          "自然键、代理键、UUID、精确金额/时间/审计（五–六）",
+          "版本迁移并发、实际选型与故障定位（七–八）",
+          "面试与答案、验证结果、来源及全文逐节验收（九–十二）"
+        ],
+        "checks": [
+          "一节新场景：租户1/2重复本地ID、订单/明细事务、唯一作用域、历史快照；概念/逻辑/物理模型",
+          "实体、值对象、基数和所有权保持；ER和PK/FK/UNIQUE/NULL落地，FK不能保证父至少一子；与JPA交叉引用",
+          "四条明细实际FD、闭包、候选键最小性，租户范围，异常/1NF/2NF/3NF按输入拆分",
+          "二元无损判据、错误拆分虚假元组、BCNF/依赖保持反例、独立多值依赖；数据库教材第7版核验",
+          "Python3.12.16穷举OL与SC/ST候选键、集合join两条虚假元组及同课程双教师断言通过",
+          "PostgreSQL 17 DDL 空库正例/跨租户错误JOIN/SQLSTATE约束负例、空值与删除策略，Read Committed两事务插入等待/提交/回滚和幂等查证",
+          "SQLite 3.55.0适配整数分及文本日期，外键开启；正确6200、错误14200、六类约束负例断言通过；PG并发/SQLSTATE未执行",
+          "报价版本和历史/当前事实的具体查询，事件全量快照版本与金额增量反例，原子去重和ACK失败窗口、热行估算、快照水位与重建对账",
+          "SQLite 历史快照和贡献/日汇总/事件去重表验证：重复、事务中断回滚与重放、乱序、取消均断言通过",
+          "序列回滚/提交顺序、RFC9562 v4/v7布局与PG17版本、技术键/业务键；金额边界、舍入与BigDecimal比较/除法、Madrid DST查询、软删除部分唯一与历史引用/审计事务",
+          "OpenJDK 21.0.13.1实际运行MoneyDemo输出通过，Python3.12.16 zoneinfo验证23/25小时与重复02:30，SQLite 3.55.0软删除复用与恢复冲突断言通过；PG专有行为仅官方文档核验",
+          "兼容写入前置、旧读/双写/越权写/版本CAS回填与检查点、NOT VALID/VALIDATE/SET NOT NULL/CONCURRENTLY锁边界、不同读取约束推算和定位错误JOIN/重复",
+          "SQLite临时库两连接按时序复现过期版本CAS=0、当前2800分、首次回填1及重复0、未填数0；PG DDL及实际负载未运行",
+          "整章12个原主题逐节核对；原36个三级小节保留35个题名，4.4压缩重复改题名、机制移至4.6/4.7；弱项原位以具体数据、SQL、事务时序、变化条件、反例重写；8个面试练习（非真题）含连续追问，15个自测皆有答案理由",
+          "逐节复核DDL字段/租户/金额与事件版本、时间范围、CAS以及练习闭包分解；18个围栏平衡、标题无重复、5个相对链接均存在最新树；PG17官方、RFC9562、Java SE21和SQLite来源核验，标明实际运行及未运行；新增案例及容量数字明确教学假设"
+        ],
+        "commit_sha": null,
+        "checkpoint_commit_sha": "fe2efb31808cfc7f519999ba1724b0bfc1ede866"
       }
     },
     "checkpoint_protocol": {
