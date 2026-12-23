@@ -107,7 +107,7 @@ ord-42 处于 PAID。一次取消不仅改状态，还要记录 reason、申请 
 
 HEAD 可以返回与 GET 相同的 Content-Length（若提供，必须对应假想 GET 的内容长度），不能据此再读取正文。OPTIONS 与 CORS 预检可能使用同一方法，但 OPTIONS 成功不代表当前主体获得写权限。GET Body 没有普遍定义语义，代理/服务器可能拒绝或忽略，也存在请求走私相关互操作风险；过滤条件用 Query，超长复杂检索可设计 POST /order-searches，注明是否产生资源、缓存和重试契约。不把秘密放在 Query。
 
-幂等允许客户端在通信失败时考虑自动重试，但需要有限次数、总时限和业务状态保护。默认不自动重试非幂等请求，除非能确认其真实语义幂等或能判断原请求从未执行。GET / HEAD 可能缓存，PUT/DELETE 响应不可缓存；POST 响应仅在明确新鲜度且满足 Content-Location 等条件时可缓存并用于后续 GET/HEAD，不能直接用缓存 POST 响应省去再次 POST 的执行。PATCH 缓存特殊条件见 RFC 5789；不要默认缓存写响应。
+幂等允许客户端在通信失败时考虑自动重试，但需要有限次数、总时限和业务状态保护。默认不自动重试非幂等请求，除非能确认其真实语义幂等或能判断原请求从未执行。GET / HEAD 可能缓存，PUT/DELETE 响应不可缓存；POST 响应仅在明确新鲜度且满足 Content-Location 为目标 URI 等条件时可缓存并用于后续 GET/HEAD，不能直接用缓存 POST 响应省去再次 POST 的执行。PATCH 缓存特殊条件见 RFC 5789；不要默认缓存写响应。
 
 ### 3.2 PUT、Merge Patch、JSON Patch：同一初始数据，改动结果不同
 
@@ -199,7 +199,7 @@ PUT 是客户端选择 URI 的替换/创建；不存在且允许创建可返回 
 | 网关连上上游但收到无效 HTTP 响应 | 网关 | 502 |
 | 网关等上游超过 2s | 网关 | 504；上游可能仍完成事务 |
 
-HTTP 中 1xx 是中间响应（如 100 Continue，非最终成功）；2xx 是成功；3xx 表示重定向或缓存相关操作；4xx 通常请求无法按当前条件完成；5xx 服务端/网关无法完成请求。不能由类别直接判断是否重试写请求。
+HTTP 中 1xx 是信息性响应（如 100 Continue，非最终成功）；2xx 是成功；3xx 表示重定向或缓存相关操作；4xx 通常请求无法按当前条件完成；5xx 服务端/网关无法完成请求。不能由类别直接判断是否重试写请求。
 
 重定向边界：POST /old-orders 返回 307/308 + Location: /orders 时，自动重定向不得把方法改成 GET；301/302 对 POST 有历史兼容行为（客户端可能改 GET）；303 常用于提交后转到结果资源用 GET/HEAD 读取（例如浏览器刷新结果页不重复 POST）。307/308 仍可能重复执行写操作：例如上游错误地先写再重定向，所以 SDK 对写重定向及跨源凭证要谨慎，不能自动把 Authorization 发到陌生域。304 是已缓存的表述验证结果而非通用地址迁移。
 
@@ -397,7 +397,7 @@ Cache-Control: no-store
 
 字段校验可附 fieldErrors，但路径和错误码格式需要约定；不要把密码、银行卡输入原值或内部 SQL 放进 detail/扩展。traceId 用于关联受控日志，不是让公网用户凭此查询内部任意日志。instance 也不要求公开内部堆栈页面。
 
-异常映射要覆盖过滤器/安全链、反序列化、领域拒绝与提交失败，不能只保护 Controller 正常进入后的异常。网关可能自行返回另一种格式，SDK 必须能安全处理非 JSON 错误。HTTP 状态是处理结果的权威信号，不能 Body 写 500、外层仍 200，让监控、缓存和调用方各作不同判断。
+异常映射要覆盖过滤器/安全链、反序列化、领域拒绝与提交失败，不能只保护 Controller 正常进入后的异常。网关可能自行返回另一种格式，SDK 必须能安全处理非 JSON 错误。线上 HTTP 状态是通用协议处理结果的信号，不能 Body 写 500、外层仍 200，让监控、缓存和调用方各作不同判断。
 
 ### 8.1 稳定类型、HTTP 状态和诊断的不同职责
 
@@ -468,7 +468,9 @@ WHERE id = :id AND tenant_id = :principalTenant AND owner_id = :principalCustome
 
 假设 k7 结果保存 24 小时，客户端在 26 小时后用原键再次 POST 可能产生新订单；因此承诺只在协议有效时间内，超出窗口应查询业务记录并人工/业务判断，不能无限自动重试。429 的 Retry-After=15 但调用方总剩余时限只有 5 秒，则停止本轮并报告暂不可完成，不等待 15 秒突破预算。对瞬态错误的有限退避加抖动、调用链预算和幂等条件是不同约束。具体去重表、锁竞争、补偿及最终一致性见 [API 版本与幂等](03-API版本、向后兼容、幂等性与错误模型.md) 及 [幂等、去重、补偿与最终一致性](../05-后端性能与可靠性/04-幂等、去重、补偿与最终一致性.md)；本章只定义 HTTP 结果语义和恢复边界。
 
-## 11. 面试完整回答与深入追问
+## 11. 面试练习：完整回答与深入追问
+
+以下均为本章设计的练习题，不是任何公司的官方真题。先给结论，再明确对象、操作、结果和反例。
 
 ### 11.1 “怎样设计创建、查询、取消订单 API？”
 
@@ -493,6 +495,27 @@ WHERE id = :id AND tenant_id = :principalTenant AND owner_id = :principalCustome
 可表达回答：“HTTP 状态会被客户端、网关、缓存和监控共同使用。把失败塞进 200 Body，会使重试、告警和成功率失真，还可能缓存错误结果。我会用适当状态表达通用阶段，再用 Problem Details 的稳定类型和业务码表达具体原因，公众消息与内部诊断分开。”
 
 追问：“返回 500 就安全重试吗？”答案：不保证，写入可能已提交。应按操作幂等性和结果查询协议决定，限制重试次数和总预算，而不只看状态码。
+
+### 11.5 “为什么使用同一个 URI 返回两种表述？怎么验证缓存正确？”
+
+答案：资源身份与表述格式独立。GET /orders/ord-42 带 Accept: application/json 或 text/html，可得到同一资源不同格式，HTTP Content-Type 确认实际格式。若可缓存，Vary: Accept 将两种请求区分，强 ETag 必须绑定表述；不能拿 JSON 的标签证明 HTML 未改。追问：客户端发送两个 If-None-Match 标签？弱比较只要任一匹配所选表述，就可 304；缓存应只更新/复用对应的表述。再追问：为什么不能在授权前匹配标签？因为 304 可泄露存在性或让客户端复用另一主体的数据。
+
+### 11.6 “下面的 PATCH 请求两次后是什么？第二步失败又如何？”
+
+初始 tags=["a"]，theme=dark。输入 JSON Patch [{"op":"add","path":"/tags/-","value":"b"}]。答案：两次成功应用依次 ["a","b"]、["a","b","b"]，追加不是幂等。若在一个 Patch 文档追加后再 test theme=light，test 失败，整个文档不提交，tags 仍 ["a"]。追问：如果换 Merge Patch {"tags":["b"]}？数组整体替换，两次都是 ["b"]。再追问：换 {"nickname":null}？移除成员；若要保留显式 null，需选择支持此语义的补丁格式/契约。不能凭 HTTP PATCH 方法名判断幂等。
+
+### 11.7 “两个客户端都拿到 v7，如何避免覆盖？”
+
+答案：GET 拿到强 ETag，A/B 的 PUT 均带 If-Match: "v7"。A 先用数据库 WHERE version=7 条件更新并提交 v8，B 的同条件影响 0 行，目标仍存在时返回 412，不写入。B 重新 GET 并合并独立字段后用 v8，成功成为 v9。追问：如果查询后在 Java 中比较 version 再 UPDATE？T2 可在比较与 UPDATE 之间改版，故必须原子比较/修改。再追问：If-Match: *？只检查存在，不能保护旧版本；W/"v7" 也不会强匹配。追问：A 的 204 丢了再次改同样值是否一定 204？本 API 选择 412，客户端 GET/查询确认结果，规范允许已经可靠确认请求效果成功的情况下返回 2xx 而不再执行。
+
+### 11.8 “CDN 保存 Age: 4、s-maxage=10 的商品响应，3 秒后和 6 秒后差什么？”
+
+答案：忽略时延时，3 秒后年龄 7<10，可以直接使用；6 秒后年龄 10，不再新鲜，按本章条件执行重验证；ETag 匹配源站 304，缓存利用旧 Body，否则 200 替换。追问：浏览器 max-age=60 呢？私有缓存仍可认为新鲜，即使 CDN 已刷新。追问：如果刚 PUT /products/p-1？途经的缓存须使该目标 URI 的响应失效，不保证其它列表 URI、其它边缘缓存都失效。追问：用户订单想像商品这样共享缓存？必须防止跨主体泄露，本 API 用 no-store，不能相信 Cookie 自动隔离。
+
+### 11.9 “网关 504 后如何决定是否再次 POST？”
+
+答案：如果服务器已经提交订单但响应晚到，新的 POST 可能创建第二张。使用在原业务 intent 存活期内相同的键、相同主体和指纹，服务端需在同一事务协调唯一记录和订单结果。若未提交，重试可以创建；若已提交，重放 ord-42；相同键不同输入则冲突。追问：两请求同时查无键？唯一约束协调，不能只查后写。追问：去重记录过期？在有效期外不再保证去重，应查询业务结果。追问：若退款由另一个服务做？订单去重并不能确保退款去重，需对端协议与持久状态协调。追问：如果 429 Retry-After 15，剩 5 秒？不能无限等待，返回暂不可用/延迟处理，保持重试预算。
+
 
 ## 12. 扫雷自测与完整答案
 
@@ -532,15 +555,144 @@ no-cache 允许存储，但复用前要验证；no-store 要求不存储。处�
 
 不能。条件验证不是权限证明。先确定调用方可访问哪个选定表述，再处理验证条件；缓存也要正确隔离，避免重用别人的响应或泄露存在性。
 
-## 13. 验收方法与本次执行边界
+### 12.10 客户端带 Accept: application/xml，但服务只会 JSON；改 Content-Type 能解决吗？
 
-逐个接口检查资源身份、输入可写字段、方法副作用、成功阶段、失败恢复、并发与重复语义。创建测试应覆盖响应丢失后同键重试、相同键不同输入、并发同键和键过期；取消覆盖可取消/已发货/重复提交、任务失败和任务状态越权。
+不能。Accept 选择响应，Content-Type 描述消息内容，本 API 返回 406。换 Accept 为 application/json 才符合可用表述；POST 输入格式错误则 415，两者独立。
 
-协议测试断言状态、Content-Type、Location、WWW-Authenticate、Allow、ETag 和缓存指令等与契约一致；验证 204/304 无响应内容，错误 status 与实际状态一致。条件更新应同时启动两个基于旧版本的写入，确认不会丢更新，而不只顺序测 Header 解析。
+### 12.11 同时发送 If-None-Match: "v7" 和未来的 If-Modified-Since，当前 v8 会怎样？
 
-缓存测试需穿过实际代理/CDN，覆盖语言/媒体类型变化、主体变化、404 后新建和写入后的列表刷新；安全测试覆盖成员、集合、子资源、任务、导出和字段级写权限。SDK 测试应包含非 JSON 网关错误、未知 Problem type、无 Body 成功和结果未知，确保不会无限重试或将错误当成功。
+正常 GET 返回 200 与 v8 表述；If-None-Match 存在时日期条件被忽略，不匹配代表允许执行 GET。
 
-本次 HTTP/JSON 报文为人工核对的契约示例，未连接真实服务运行端到端、代理或数据库并发测试。已检查原主题逐项覆盖、所有正文小节自足性、协议与应用约定边界、状态/示例一致性及 Markdown 结构。没有把这些人工检查声称为生产服务验证通过。
+### 12.12 307 后 SDK 是否可以自动改成 GET？
+
+不可以在自动重定向时改 method。307/308 要保留方法；303 常用于提交后到另一 URI 读结果。写方法自动重定向还要处理结果未知和跨域凭证。
+
+### 12.13 客户端发送 HEAD，返回 Content-Length: 17，可以从连接读取 17 字节 JSON 吗？
+
+不能。HEAD 不含响应内容，Content-Length 若提供描述假想 GET 的字节数。HTTP 客户端应按方法和响应语义判断读取边界。
+
+### 12.14 公开产品在 t0 返回 404、max-age=30，t5 新建，t8 GET 一定看到新产品吗？
+
+不一定。如果写入不经过原缓存、没有失效通知，缓存中的负响应仍新鲜。用合适的负缓存 TTL 或 no-store，必要时验证/失效。
+
+### 12.15 原样重复 PUT 是协议幂等，因此 If-Match 不可能 412 吗？
+
+错误。第一次已将 v7 更新到 v8；第二次旧前提不匹配可 412，且不执行写。幂等关注预期作用，不要求相同响应。其他客户端在两次之间更新时，条件还能保护其变化。
+
+
+## 13. 实验：在本地观察 HTTP 条件和数据库版本更新
+
+以下是本章实际在隔离环境执行的 Python 3.12.16 / SQLite 3.55.0 标准库实验，不需要安装依赖、联网或操作真实服务。将代码保存为临时的 rest_demo.py，运行 python3 rest_demo.py。HTTP 服务仅在 127.0.0.1 随机端口监听，运行后自动关闭。演示只支持指定的单一资源、强/弱单标签与 *、固定玩具凭证（未满足权限返回 403）；不是完整 RFC parser、生产认证、请求格式校验、缓存或 Spring 实现。SQL 使用内存数据库顺序验证旧版本写入，不宣称实测数据库并发隔离。
+
+~~~python
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.client import HTTPConnection
+from threading import Thread
+import sqlite3
+
+# Single-thread HTTP teaching server; only exact tags / wildcard from this example,
+# not a general RFC parser. Normal auth first.
+class Handler(BaseHTTPRequestHandler):
+    value, version = b'{"theme":"dark"}', 7
+    protocol_version = 'HTTP/1.1'
+    def log_message(self, *args): pass
+    def reply(self, status, body=b'', length=None):
+        self.send_response(status)
+        if status in (200, 204, 304):
+            self.send_header("ETag", f'"v{self.version}"')
+        if status not in (204, 304):
+            self.send_header("Content-Length", str(len(body) if length is None else length))
+            self.send_header("Content-Type", "application/json")
+        self.end_headers()
+        if body: self.wfile.write(body)
+    def authorized(self):
+        if self.headers.get("Authorization") != "Bearer demo":
+            self.reply(403)
+            return False
+        return True
+    def read(self, head=False):
+        if not self.authorized(): return
+        tag = self.headers.get("If-None-Match", "").removeprefix("W/")
+        if tag in (f'"v{self.version}"', "*"):
+            self.reply(304)
+        else:
+            self.reply(200, b"" if head else self.value, len(self.value))
+    def do_GET(self): self.read()
+    def do_HEAD(self): self.read(True)
+    def do_PUT(self):
+        data = self.rfile.read(int(self.headers["Content-Length"]))
+        if not self.authorized(): return
+        tag = self.headers.get("If-Match")
+        if tag is None:
+            self.reply(428)
+        elif tag not in (f'"v{self.version}"', "*"):
+            self.reply(412)
+        else:
+            Handler.value = data
+            Handler.version += 1
+            self.reply(204)
+
+server = HTTPServer(("127.0.0.1", 0), Handler)
+t = Thread(target=server.serve_forever, daemon=True)
+t.start()
+def req(method, headers=None, body=None, auth=True):
+    c = HTTPConnection("127.0.0.1", server.server_port, timeout=3)
+    h = {"Authorization":"Bearer demo"} if auth else {}
+    h.update(headers or {})
+    try:
+        c.request(method, "/preferences/current", body=body, headers=h)
+        r = c.getresponse()
+        return r.status, r.getheader("ETag"), r.read()
+    finally: c.close()
+try:
+    assert req("GET") == (200, '"v7"', b'{"theme":"dark"}')
+    assert req("HEAD") == (200, '"v7"', b'')
+    assert req("GET", {"If-None-Match":'W/"v7"'}) == (304, '"v7"', b'')
+    assert req("GET", {"If-None-Match":'"v7"'}, auth=False) == (403, None, b'')
+    assert req("PUT", body=b'{"theme":"light"}')[0] == 428
+    assert req("PUT", {"If-Match":'W/"v7"'}, b'{"theme":"light"}')[0] == 412
+    assert req("PUT", {"If-Match":'"v7"'}, b'{"theme":"light"}') == (204, '"v8"', b'')
+    assert req("PUT", {"If-Match":'"v7"'}, b'{"theme":"dark"}')[0] == 412
+    assert req("GET", {"If-None-Match":'"v7"'}) == (200, '"v8"', b'{"theme":"light"}')
+    assert req("PUT", {"If-Match":"*"}, b'{"theme":"dark"}')[0] == 204
+    print("HTTP 10 assertions passed")
+finally:
+    server.shutdown()
+    server.server_close()
+    t.join()
+# Exercise SQLite conditional writes with stale version; no concurrency claim.
+db = sqlite3.connect(":memory:")
+db.execute("CREATE TABLE preferences(tenant_id TEXT, owner_id TEXT, theme TEXT, version INTEGER, PRIMARY KEY(tenant_id,owner_id))")
+db.execute("INSERT INTO preferences VALUES('A','cus-7','dark',7)")
+db.commit()
+sql = "UPDATE preferences SET theme=?,version=version+1 WHERE tenant_id='A' AND owner_id='cus-7' AND version=?"
+assert db.execute(sql, ("light",7)).rowcount == 1
+db.commit()
+assert db.execute(sql, ("dark",7)).rowcount == 0
+db.commit()
+assert db.execute("SELECT theme,version FROM preferences").fetchone() == ("light",8)
+print("SQLite CAS 3 assertions passed", sqlite3.sqlite_version)
+db.close()
+~~~
+
+实际输出（两组共 13 项断言全部通过）：
+
+~~~text
+HTTP 10 assertions passed
+SQLite CAS 3 assertions passed 3.55.0
+~~~
+
+读代码时把观察结果与机制一一对应：初始 v7，GET 返回 Body，HEAD 与 304 不带内容；弱 If-None-Match 可命中，未通过授权不能 304，且不泄露 ETag；PUT 缺条件 428、弱 If-Match 412；强 v7 成功后 204、版本 v8，旧 v7 再写 412；旧标签 GET 返回新 Body；* 仍可改现存资源。SQLite 的受影响行数先 1 后 0，最终 light/v8。HTTP 服务是串行的，避免测试竞态假象；生产并发正确性应在目标数据库用双事务验证。
+
+### 13.1 生产契约检查（尚未执行）
+
+- 创建：模拟提交与响应之间断网，以同一键重试验证订单唯一；同键不同输入、并发同键及键过期要覆盖。取消：可取消/已发货/重复、异步任务失败、状态越权、退款结果未知。
+- 协议：断言 Content-Type、Location、WWW-Authenticate、Allow、ETag 与缓存头，204/304/HEAD 无内容，Problem Details status 与源站 HTTP 状态一致。真实 PATCH 原子性、并发写与提交失败需在实际框架/数据库环境测试。
+- 缓存和安全：穿过实际代理/CDN，检查语言和媒体协商、用户/租户隔离、404 后新建、写入后列表刷新。检查成员、集合、子资源、任务、导出、字段级权限和实际日志。
+- SDK：非 JSON 网关错误、未知 Problem type、无 Body 成功、重定向与结果未知，确认不会错误解析、无限重试或把失败当成功。
+
+其余 HTTP/JSON 报文、PATCH 操作表、缓存时间线与订单状态机为按规范核对的教学推演，未连接生产或真实 Spring、代理、支付系统，未执行完整端到端和并发实验。上述测试计划不能宣称已经通过。
+
 
 ## 14. 面试前速记
 
@@ -558,6 +710,7 @@ no-cache 允许存储，但复用前要验证；no-store 要求不存储。处�
 
 以下来源供协议核验与可选追溯，正文已解释本章使用的概念和失败推理。Idempotency-Key、任务 Location、业务错误码和 Correlation ID 的具体行为在本文明确为 API 契约，不冒充所有 HTTP 实现共同保证。
 
+- [Fielding 论文，第 5 章 REST（2000）](https://ics.uci.edu/~fielding/pubs/dissertation/rest_arch_style.htm)：架构风格、资源、表述与统一接口约束。
 - [RFC 9110：HTTP Semantics，2022-06](https://www.rfc-editor.org/rfc/rfc9110.html)：方法、状态、条件请求与表述语义。
 - [RFC 9111：HTTP Caching，2022-06](https://www.rfc-editor.org/rfc/rfc9111.html)：存储、验证与缓存指令。
 - [RFC 9457：Problem Details，2023-07](https://www.rfc-editor.org/rfc/rfc9457.html)：问题类型、标准成员与扩展。
@@ -565,3 +718,4 @@ no-cache 允许存储，但复用前要验证；no-store 要求不存储。处�
 - [RFC 7396：JSON Merge Patch](https://www.rfc-editor.org/rfc/rfc7396.html)：null、对象与数组处理语义。
 - [RFC 6902：JSON Patch](https://www.rfc-editor.org/rfc/rfc6902.html)：操作序列与媒体类型。
 - [RFC 6585：Additional HTTP Status Codes](https://www.rfc-editor.org/rfc/rfc6585.html)：428、429 等补充状态。
+- [W3C Trace Context Level 1（2021-11-23）](https://www.w3.org/TR/2021/REC-trace-context-1-20211123/)：traceparent/tracestate 传播格式及安全边界；本章只使用关联观测语义。
