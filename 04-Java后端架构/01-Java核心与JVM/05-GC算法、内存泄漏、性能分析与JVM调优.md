@@ -263,6 +263,22 @@ Shallow Size是对象自身大小；Retained Size按支配关系估计移除该�
 
 dump是快照，分配Profiler是时间视角，二者结合区分“谁创建”和“谁保留”。修复后用可比负载跨足够业务周期验证基线与功能，不能只在控制台clear一次Map就宣布解决。
 
+### 5.4 亲手计算Retained Size以及修复后谁会释放
+
+以下假想堆图只计给出的Shallow Size（不模拟HashMap桶结构、对齐等）。Map 与 Queue 分别经不同根可达：
+
+~~~text
+rootA -> Map(1MiB) -> E1(1MiB) -> P(10MiB)
+                   -> E2(1MiB) -> Q(20MiB)
+rootB -> Queue(1MiB) ------------> Q
+~~~
+
+总Shallow Size=34MiB。移除Map（同时断开rootA的唯一引用）后，E1/E2/P不可达，共1+1+1+10=13MiB；Q仍经Queue可达。Map的Retained Size为13MiB，E2为1MiB，Queue为1MiB；Q本身20MiB，因为独占其自身，没有其他被它支配的对象。若 Queue 先移除对Q的引用，但仍可从Map→E2→Q到达，那么Map retained变为33MiB，Q没有因为Queue移除而释放。Dominator定义是从所有根到某节点的每条路径都经过的节点（可引入虚拟共同根）。因此只按字节数组shallow排序会把人带到Q，却不能定位两个所有者。Heap dump工具中选Q看 Path to GC Roots，再分别确认业务上哪个生命周期必须结束。
+
+场景：每个完成的请求有请求ID和256KiB压缩数据，重复写入Map且没有淘汰，稳定500个新ID/分钟，30分钟新增15000项≈3750MiB（不含索引/头）。如果需求仅需要查询最近1000个请求，则容量上限1000可将这部分数组控制在250MiB，必须约束替换与并发写入。若仅按TTL 10分钟且流量500/分钟，仍预计最多约5000项≈1250MiB；流量翻倍则翻倍，TTL本身不是内存容量限制。若Queue继续持有前1000个过期对象，则Map删除不能立即释放它们；需要检查Queue消费、超时/取消和任务上限。用权重与TTL共同约束缓存可防极大条目挤占内存，但要验证命中率、回源并发和缓存失败语义；成熟缓存库实现见相应缓存章节，避免手写缺乏线程安全的LRU。
+
+用快照核验时，按同一数据集和同一业务阶段抓两份；对照Map条目数量与支配字节、同一批业务结束后的到根链。若实际发现数据增长来自活跃用户数量增加且每用户有合理边界，应修容量模型，而不是把所有保留当缺陷。
+
 ## 六、性能分析：Metric → Hypothesis → Profile → Change → Load Test
 
 ### 6.1 Metric：先对齐业务与运行时
@@ -296,6 +312,19 @@ Heap dump用于保留分析，NMT用于HotSpot部分native分类差分，OS/cgro
 比较相同成功语义下的吞吐、业务p99、错误、分配、GC CPU与内存高水位。低暂停却多30%CPU也许符合极低延迟业务，却不适合成本敏感批处理；是否接受由目标决定，30%在这里仅说明取舍形状，不是测量结果。
 
 测试通过后渐进放量，监控真实基数与长期引用；微基准或一分钟压测不能证明几天后无泄漏。回滚要同时考虑配置、代码和JDK版本兼容，避免回退时遗留不可识别参数。
+
+### 6.6 一次具体的证据实验如何排除竞争假设
+
+以下数字均为事先定义的教学实验输入、不是测量结果。假设开放式负载（发送时间由预定计划决定而非上次响应决定）800请求/s，重复3轮，每轮预热5分钟后测10分钟，再持续一小时验证回收；相同4 CPU、4GiB Xmx、数据集与下游响应固定。基线每请求分配256KiB，约200MiB/s；新版本每请求768KiB，约600MiB/s。先按这个关系核验分配采样趋势，而非把分配率变大等同泄漏。
+
+| 假设 | 应出现的证据 | 如何证伪/测试 |
+|---|---|---|
+| 重复JSON解析创建额外512KiB/请求 | 分配采样新增热点、Young更频繁、回收后基线稳定 | 仅回退该路径，分配及暂停频率应向基线靠近；若无变化看其他热点 |
+| 缓存生命周期缺陷 | 每批完成后仍保留Map→请求数据，长周期基线上升 | 固定键空间、关闭/限制缓存或回退失效逻辑，检查保留路径及功能 |
+| CPU不足 | cgroup限流、线程CPU/采样与GC周期拉长 | 固定代码和负载单独调资源，若周期和排队均不变则转查其他依赖 |
+| 下游连接池堵塞 | 请求线程等待连接，队列升高，可能间接晋升 | 固定GC参数，替换为稳定延迟测试依赖，若p99恢复则先治理依赖 |
+
+若10分钟的480000个请求中只有470000成功，错误率至少10000/480000≈2.08%，即使成功样本p99改善也不能视为全量达标。目标如错误率≤0.1%，直接判失败。计算每成功请求分配时明确是整个系统分配（也包括失败工作）除成功数，便于衡量无效重试成本。压测设计和Profiling深入参见[性能基线、压测、Profiling与瓶颈定位](../05-后端性能与可靠性/01-性能基线、压测、Profiling与瓶颈定位.md)，本章专注JVM证据和因果链。
 
 ## 七、G1调优的具体路径：每个参数对应一个假设
 
@@ -351,7 +380,7 @@ Humongous分配导致连续区域需求与碎片时，优先查大数组、全�
 
 **疏散失败推演。** 8个1MiB Region，CSet三个源区内的活对象共2.4MiB，只有2个空Region作为目的区（忽略其他碎片）。至少需要2.4MiB目的空间，不能完成全疏散。G1 JDK21可保留已迁移对象在新地址、未迁移对象留在源区并修正相应引用，之后恢复业务；日志的 evacuation failure/to-space 相关提示不是对象已损坏。如果随后的分配没有足够空间，可能进入全堆压缩Full GC；仍不能满足就可能OOM。若空Region变为3个，且各对象可被有效装入（还受大小、空间浪费等影响），有机会成功；若把活量降为1.2MiB，也改善。单调增加reserve有时降低失败机会，但同时减少实际可用经济容量；固定Xmx时可能更早、更频繁收集。需要联合堆大小测。
 
-**Humongous边界算例。** JDK21 G1对总对象尺寸超过半个Region的对象走特殊路径（临界值附近受对象头、对齐及具体实现判断影响，不以数组payload直接判断）。Region=1MiB时，600KiB byte[] 的实际占用稍大于600KiB，明显高于512KiB，典型占1整个老区，尾部近424KiB暂不能用于其他对象；1.4MiB数组需要2个地址连续的Region，若自由区编号1、3、5，虽空3MiB仍不满足两块连续要求。改为2MiB Region，600KiB数组低于1MiB阈值，走普通年轻区分配；1.4MiB仍为Humongous。变化可能降低连续区压力或内部浪费，也可能增加单区搬迁量。大对象通常标记后回收或特定机会提前回收（比如某些原始类型数组）；不可断言“永不移动、只能Full GC释放”。Region边界实验将在十一节验证。
+**Humongous边界算例。** JDK21 G1对总对象尺寸超过半个Region的对象走特殊路径（临界值附近受对象头、对齐及具体实现判断影响，不以数组payload直接判断）。Region=1MiB时，600KiB byte[] 的实际占用稍大于600KiB，明显高于512KiB，典型占1整个老区，尾部近424KiB暂不能用于其他对象；1.4MiB数组需要2个地址连续的Region，若自由区编号1、3、5，虽空3MiB仍不满足两块连续要求。改为2MiB Region，600KiB数组低于1MiB阈值，走普通年轻区分配；1.4MiB仍为Humongous。变化可能降低连续区压力或内部浪费，也可能增加单区搬迁量。大对象通常标记后回收或特定机会提前回收（比如某些原始类型数组）；不可断言“永不移动、只能Full GC释放”。Region边界实验见十一节。
 
 ## 八、容器与资源：堆之外、CPU之外还要留余量
 
@@ -364,6 +393,27 @@ CPU throttling表示cgroup预算限制了可运行时间。STW并行阶段和并
 RSS不等于堆used，reserved不等于驻留，NMT不覆盖全部native库分配。调高Xmx可能挤占非堆余量，修复容器OOM应做全进程预算；若业务Live Set确需更多内存，则评估提高limit、分片、减少数据或限接纳，并测成本和恢复能力。
 
 OOM自动dump可提前配置，但目录需可写、空间充足且不会被容器重启丢失；文件可能含个人数据与密钥，应限制权限和保留。它不能保证捕获外部OOMKill，证据计划要在事故前建立。
+
+### 8.1 容器内存计算不要把RSS等同Xmx
+
+假设cgroup limit=2048MiB，目标进程的峰值预算如下（教学估计，各项需结合实际测量去重而非直接相加所有不同口径指标）：
+
+| 类别 | 预算 |
+|---|---:|
+| Java heap最大用量 | 1280MiB |
+| Metaspace + Code Cache + JVM/GC结构 | 200MiB |
+| platform线程栈实际触页等 | 160MiB |
+| Direct Buffer + JNI/native等 | 220MiB |
+| 其他/波动余量 | 188MiB |
+| 共计 | 2048MiB |
+
+若Xmx从1280升到1730，其他预算保持不变，潜在需求2498MiB，超出limit450MiB。即使Heap used仅900MiB，若之前提交并触页、native或其他进程占用仍大，cgroup也可能触限。不能认为 `-XX:MaxRAMPercentage=75` 就留下足够native空间；在2GiB识别内存时75%理论约1536MiB，实际有对齐/启发式差异，仍需检查VM.flags、容器识别和RSS。若显式Xmx，优先使用显式值，而不是再乘75%。Xss是单平台线程栈大小相关选项，512个线程每个1MiB的地址空间预算约512MiB，但实际驻留取决于触页，不能用reserved作RSS。虚拟线程不应直接套每个1MiB native栈账本。NMT要启动时开启，例如 `-XX:NativeMemoryTracking=summary`，再 `jcmd PID VM.native_memory baseline` / `jcmd PID VM.native_memory summary.diff`；分类是HotSpot跟踪的分配，未覆盖全部第三方native支出。若RSS增长而NMT稳定，进一步查OS映射/第三方native与cgroup其他进程，不能直接宣布没有泄漏。
+
+### 8.2 CPU quota 为什么拖慢STW与并发周期
+
+Linux cgroup v2教学配置 `cpu.max = 100000 100000` 表示每100ms周期有100ms CPU时间（相当1核），不是只能运行1个线程；4个线程可能并行使用宿主CPU，若都繁忙约25ms就消耗该周期全部额度，余下约75ms等待补充（理想化，无其他任务）。若STW并行阶段需要160 CPU-ms，在周期边界和无其他竞争的条件下，单这部分可能占用两个周期，墙钟时间远大于4核独占的40ms。调大ParallelGCThreads无法改变100ms总预算。并发标记与应用争额度时也可能延迟到首次mixed，代入4.4节10秒余量模型就能解释为什么在大主机压测正常、容器却退化。对照 `cpu.stat` 的 nr_throttled、throttled_usec 增量与请求/GC时间轴，另看 `memory.current`、`memory.max`、`memory.events` 的 oom/oom_kill 增量；文件位于进程所属cgroup目录，不能假定宿主根目录代表应用。Linux v1接口名称不同，Kubernetes状态与事件需按实际平台检查。未在真实容器改变配额，本例是推演。
+
+区分 Java OOM（可有OutOfMemoryError、dump、具体错误类别）和 cgroup 外部终止（查OOMKilled/oom_kill）。Exit 137仅表示通常因SIGKILL终止，还可能是人为kill、平台超时等。在试验中用受控小堆验证GC，不制造主机或容器OOM。
 
 ## 九、诊断命令与日志：能够执行，也知道影响范围
 
@@ -383,7 +433,31 @@ GC日志应关注原因、阶段与时间，不只总Pause字样；安全点日�
 
 Heap dump与class histogram可有高影响，某些调用会触发或等待GC；先核对目标命令帮助与可用副本。JFR profile有额外开销且受采样影响，不能把采样字节直接当精确总分配。attach受权限、PID/命名空间和工具可用性限制，失败不等于JVM必已损坏。
 
-本次环境只有OpenJDK21运行时，无javac/jcmd；上述attach和应用实验未执行。为验证可执行参数语法，仅在本地运行无业务的java -version启动探测，不能把此探测当作GC性能或生产配置已验证。
+本次环境无独立jcmd/javac CLI；attach、dump、JFR CLI与生产命令未执行。用OpenJDK21 source launcher实际运行十一节两组程序；另以无业务 java -version 探测G1参数语法。这些独立验证不能等同于真实服务SLO验证。
+
+### 9.1 如何从日志/命令结果做判断
+
+| 命令/数据 | 能回答的问题 | 不能回答、或开销 |
+|---|---|---|
+| `jcmd PID VM.flags` / `VM.command_line` | 进程采用何种选择及显式启动设置 | 不证明业务表现、不能替代实际启动日志 |
+| `GC.heap_info` | 当前收集器堆容量和粗略使用状态 | 单时点不是Live Set |
+| `GC.class_histogram` | 各类实例数量和自身字节排序 | 不显示保留关系，影响高；`-all`会包括不可达对象 |
+| `GC.heap_dump /secure/heap.hprof` | 对象、字段、到根路径和支配关系 | JDK21通常请求Full GC，`-all`时不请求该Full GC；高影响、含敏感数据，需许可和磁盘预算 |
+| `JFR.start name=gc-study settings=profile duration=60s filename=/secure/gc-study.jfr` | 一段时间内的GC、线程、CPU、对象分配采样等 | profile不是全量分配记账、事件取决于设置/JDK；JFR文件也要权限 |
+| `jfr summary /secure/gc-study.jfr` / `jfr print --events jdk.GarbageCollection,jdk.GCPhasePause,jdk.ObjectAllocationSample /secure/gc-study.jfr` | 事件数量和具体记录，可和日志/业务时间戳关联 | 不表示所有时间都被同一种事件覆盖 |
+| `jcmd PID Thread.print` | 栈与锁等待线索 | 快照未证明长期CPU热点；虚拟线程完整排查见独立章节 |
+
+先在目标JDK查询 `jcmd PID help GC.heap_dump` 等，检查权限、命名空间和文件保存位置。Java管理接口如 MemoryMXBean.getHeapMemoryUsage() 返回 used、committed、max 等，用作时间序列；GarbageCollectorMXBean.getCollectionCount()/getCollectionTime() （可能返回-1表示未定义）是该collector口径的累计数和近似累计时间，不要对多个GC bean时间简单求和当全进程STW，更不能直接算每请求p99。记录每周期日志的GC ID、标签、时间戳、阶段和应用指标；当GC阶段嵌套时不要重复加时长。 
+
+下列是第十一节实际实验中一次日志：
+~~~text
+[0.516s][info ][gc          ] GC(3) Pause Young (Concurrent Start) (G1 Evacuation Pause) 86M->74M(128M) 2.551ms
+[0.516s][info ][gc          ] GC(4) Concurrent Mark Cycle
+[0.526s][info ][gc          ] GC(4) Pause Remark 82M->82M(128M) 1.423ms
+[0.528s][info ][gc          ] GC(4) Pause Cleanup 86M->86M(128M) 0.080ms
+[0.528s][info ][gc          ] GC(4) Concurrent Mark Cycle 12.563ms
+~~~
+GC(3)结束后启动GC(4)并发周期，12.563ms是整个周期经过的时间，不等于应用暂停；GC(4)内列出的Remark/Cleanup合计1.503ms（仅这两条日志），还应查看完整事件与安全点信息。两次占用82M、86M不同说明并发期间应用可能继续分配；不能由Remark没有明显降占用断言GC无效。Young回收前86M、后74M，差约12MiB只是该暂停前后使用量差（日志取整），并非整个堆总垃圾或精确对象Live Set。
 
 ## 十、日志阅读练习：从现象构造下一步
 
@@ -407,7 +481,7 @@ Heap dump与class histogram可有高影响，某些调用会触发或等待GC；
 
 ## 十一、完整实验：有界保留与短命分配的对照
 
-保存为GcWorkloadDemo.java，在完整JDK21编译；启动时加上本章日志配置。每次仅选一个模式，避免把实验当成真实压力基准。retain模式最多保留约64MiB有效数组负载，churn模式只把最近一个数组发布到静态槽。
+保存为GcWorkloadDemo.java，在完整JDK21可使用javac编译后运行，也可用JDK11+支持的单文件source launcher直接启动；需要包含编译器相关模块的运行时。启动时加上本章日志配置。每次仅选一个模式，避免把实验当成真实压力基准。retain模式最多保留约64MiB有效数组负载，churn模式只把最近一个数组发布到静态槽。
 
 ~~~java
 import java.util.ArrayList;
@@ -422,6 +496,7 @@ public class GcWorkloadDemo {
         }
         List<byte[]> retained = new ArrayList<>();
         int bytes = 64 * 1024;
+        System.out.println("workload-start=" + mode);
         for (int i = 0; i < 4096; i++) {
             byte[] block = new byte[bytes];
             block[0] = (byte) i;
@@ -443,9 +518,75 @@ public class GcWorkloadDemo {
 
 输出retainedBytes为程序逻辑持有的数组负载，不等于heap used、RSS或精确Live Set；方法局部变量活跃与JIT优化仍影响某一瞬间的可达性。小于合理余量的堆可能让retain失败，不能说任何Xmx都应该跑通。
 
-示例命令：javac GcWorkloadDemo.java；随后分别用java -Xmx256m -Xlog:gc* GcWorkloadDemo churn与retain。在相同JDK/收集器下对照日志和完成情况，不要求固定GC次数、精确回收时刻或必然出现Full GC。没有强制System.gc，因为其行为也受配置和收集器影响。
 
-本次无javac，以上Java未编译运行；有效负载算术用独立脚本核验，期望行为不是实测输出。实验不模拟真实请求、并发恢复或长期泄漏，不能用其结果选择生产收集器。
+本地安全实验（每次新进程，堆上限固定，不接触生产）：
+
+~~~bash
+java -Xms128m -Xmx128m -XX:+UseG1GC '-Xlog:gc*,gc+age=trace:stdout:uptime,level,tags' GcWorkloadDemo.java churn > churn.log 2>&1
+java -Xms128m -Xmx128m -XX:+UseG1GC '-Xlog:gc*,gc+age=trace:stdout:uptime,level,tags' GcWorkloadDemo.java retain > retain.log 2>&1
+# 单文件启动还会编译源代码，工作负载前也可能发生GC；只筛选明确标记之后：
+sed -n '/workload-start=/,$p' churn.log
+sed -n '/workload-start=/,$p' retain.log
+~~~
+
+本次实际运行于 Debian OpenJDK 21.0.13.1 (build 21.0.13.1+2-1-deb13u1-Debian)，两次均正常退出。实际日志节选：
+
+~~~text
+workload-start=churn
+[0.569s][info ][gc          ] GC(1) Pause Young (Normal) (G1 Evacuation Pause) 37M->6M(128M) 5.176ms
+[0.588s][info ][gc          ] GC(2) Pause Young (Normal) (G1 Evacuation Pause) 77M->6M(128M) 1.061ms
+mode=churn, retainedBytes=0
+done
+
+workload-start=retain
+[0.504s][info ][gc          ] GC(1) Pause Young (Normal) (G1 Evacuation Pause) 38M->38M(128M) 8.481ms
+[0.512s][info ][gc          ] GC(2) Pause Young (Normal) (G1 Evacuation Pause) 66M->66M(128M) 6.101ms
+[0.516s][info ][gc          ] GC(3) Pause Young (Concurrent Start) (G1 Evacuation Pause) 86M->74M(128M) 2.551ms
+[0.529s][info ][gc          ] GC(10) Pause Young (Prepare Mixed) (G1 Evacuation Pause) 101M->74M(128M) 0.376ms
+[0.531s][info ][gc          ] GC(11) Pause Young (Mixed) (G1 Evacuation Pause) 103M->73M(128M) 0.419ms
+mode=retain, retainedBytes=67108864
+done
+~~~
+
+retain在刚开始38M→38M，因为前1024个数组仍被列表引用；后来新增数组不继续保留（sink仅留最近一个），所以用量回落到约73–74MiB。程序打印64MiB有效载荷，不等于日志中的总使用量。churn在连续年轻收集后约6MiB，包括JVM启动/编译相关对象等，不等于0。retain仍是有界例子，不代表真正无限泄漏。它被设计为机制对照，不能把这些短运行暂停差值用于benchmark。
+
+两次运行中，churn GC(2) new threshold=15，retain GC(2) new threshold=1，说明同一MaxTenuringThreshold并非固定年龄；retain GC(2) desired survivor size 2621440 bytes、age1 4921352 bytes，两者说明生存对象压力（desired并不是实际硬容量）。由于阈值及表依GC时序调整，不能从一个age表单独断定具体某数组本轮已晋升。真实运行可能有不同GC次数、阈值、Mixed或Full情况。此程序没有强制System.gc。
+
+
+
+### 11.2 改变Region尺寸而不改对象大小
+
+保存为G1HumongousLab.java。本例特意调用一次System.gc以得到回收前后Region统计，保持静态强引用，避免对象被回收。仅在受控独立进程使用，不建议生产用强制GC诊断。
+
+~~~java
+public class G1HumongousLab {
+    private static volatile byte[] sink;
+    public static void main(String[] args) {
+        System.out.println("humongous-start");
+        sink = new byte[600 * 1024];
+        sink[0] = 1;
+        System.gc();
+        System.out.println("payload=" + sink.length);
+    }
+}
+~~~
+
+~~~bash
+java -Xms128m -Xmx128m -XX:+UseG1GC -XX:G1HeapRegionSize=1m '-Xlog:gc*,gc+heap=info:stdout:uptime,level,tags' G1HumongousLab.java
+java -Xms128m -Xmx128m -XX:+UseG1GC -XX:G1HeapRegionSize=2m '-Xlog:gc*,gc+heap=info:stdout:uptime,level,tags' G1HumongousLab.java
+~~~
+
+实际同版JDK均正常退出：
+
+| Region | 实际日志（摘录） | 程序输出 |
+|---|---|---|
+| 1MiB | `GC(0) Humongous regions: 1->1` | `payload=614400` |
+| 2MiB | `GC(0) Humongous regions: 0->0` | `payload=614400` |
+
+两次均观察到 `Pause Full (System.gc())`，并非自然分配压力引发。Region 1MiB时对象超过半区且仍存活，1个Humongous Region没有释放；2MiB时同一数组明显低于半区，不属于该计数。这证实分类随Region变化，不证明2MiB一定更快或更节省内存，也不保证显式GC在所有Flag/收集器下都是Full。若业务对象释放引用、下一次适当收集到达，则有机会回收；若始终强可达，改变Region不会让其变垃圾。VM启动时指定 `-XX:+DisableExplicitGC` 等还会改变System.gc请求行为，不用这个实验预测它。
+
+本次额外执行无业务 `java -XX:+UseG1GC -Xmx128m -XX:G1ReservePercent=15 -XX:InitiatingHeapOccupancyPercent=30 -XX:G1MixedGCCountTarget=12 -XX:G1HeapRegionSize=2m -XX:ParallelGCThreads=4 -XX:ConcGCThreads=2 -XX:MaxGCPauseMillis=100 '-Xlog:gc+ihop=debug,gc+ergo+cset=debug' -version`，成功退出，并通过 `-XX:+PrintFlagsFinal` 确认本构建G1ReservePercent=10、MaxTenuringThreshold=15、G1MixedGCCountTarget=8等默认；仅核验该版本Flag及日志语法，不是性能验证或推荐配置。attach/JFR CLI、生产压测和cgroup配额实验未执行。
+
 
 ## 十二、可审核的调优记录与上线策略
 
