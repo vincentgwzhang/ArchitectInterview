@@ -2562,17 +2562,7 @@
       "10-面试冲刺与检查清单/04-面试前最终检查/04-准备简洁、量化且诚实的项目答案.md",
       "10-面试冲刺与检查清单/04-面试前最终检查/05-保留时间反问架构挑战、团队职责与成功标准.md"
     ],
-    "active": {
-      "path": "04-Java后端架构/03-API设计/04-OpenAPI、Contract-First与消费者驱动契约测试.md",
-      "base_commit_sha": "192b09f6edd8f3fca4169591ea73322fe0680baa",
-      "base_blob_sha": "8fa271cba53895e58adc45150557f97f709e3aff",
-      "wip_branch": "architect-interview/v2-wip/15fda68c1832356e",
-      "run_token": "v2-2026-12-23T18:31:16.030Z-9u6839m99ob",
-      "lease_epoch": 14,
-      "lease_until": "2026-12-23T19:02:36.058Z",
-      "last_checkpoint_commit_sha": "ecd94096dd63f06c1b5face8af5b188e6ac20785",
-      "last_checkpoint_seq": 4
-    },
+    "active": null,
     "lease_epoch": 14,
     "lease_duration_seconds": 900,
     "lease_renew_interval_seconds": 300,
@@ -2965,6 +2955,39 @@
         ],
         "commit_sha": null,
         "checkpoint_commit_sha": "2d3f07c4ae46ae9d8a3f4eeae757debccb2e02c0"
+      },
+      "04-Java后端架构/03-API设计/04-OpenAPI、Contract-First与消费者驱动契约测试.md": {
+        "path": "04-Java后端架构/03-API设计/04-OpenAPI、Contract-First与消费者驱动契约测试.md",
+        "status": "REWRITTEN",
+        "quality_standard_id": "mechanism-scenario-v2",
+        "reviewed_at": "2026-12-23T18:48:24.568Z",
+        "base_blob_sha": "8fa271cba53895e58adc45150557f97f709e3aff",
+        "content_blob_sha": "e7df7c6299516408a8679712e784eacf53e88834",
+        "coverage": [
+          "契约对象、Contract First/Code First、事实来源与设计制品（1–2）",
+          "OpenAPI 3.1.1 对象解析、参数、Schema方言、安全和请求响应推演（3–4）",
+          "Lint、Diff、生成器及运行时符合性、发布制品（5）",
+          "消费者实际客户端与提供方状态、Pact匹配和验证流程（6）",
+          "Broker版本矩阵、部署/回滚和未知/失败（7）",
+          "Mock/Sandbox/测试分层、兼容性及CI端到端故障演练（8–11）",
+          "面试练习、自测、可运行实验和来源、逐节最终验收（12–16）"
+        ],
+        "checks": [
+          "原位重写1–2节；C7/D2 对字段和单位依赖、四种请求结果、S1/S2制品与漂移、两种权威来源；逐节复核",
+          "保留原完整OAS 3.1.1 YAML，新增对象引用、URI序列化、presence/null与default、oneOf/anyOf及security OR/AND、授权及状态/结构不变量；核对OAS 3.1.1/3.0.4与Draft2020-12",
+          "Python 3.12.16 + PyYAML 6.0.3 + jsonschema 4.26.0 实测11种Order响应、组件自检、query解析、presence/null、组合、UUID format；URI checker不可用已标明；未运行整OAS校验器",
+          "追加integer数值边界1.0/1.5实际校验；最终稿复跑Schema实验成功",
+          "解析、Lint、Diff、生成、运行报文验证的不同输入/输出及失败；核对Generator CLI java/spring、oasdiff 官方仓库；命令未执行已标明",
+          "补Spectral官方规则集与 CLI、错误operationId反例，未运行静态工具已注明",
+          "补Pact interaction对象、example/matcher语义、JUnit5 API、provider fixture及真实HTTP验证、认证隔离。Python 3.12.16 loopback实测4组输出全通过、宽匹配错误金额反例；简化实验非Pact/真实JWT/DB；Pact JVM示例未编译",
+          "补pact.verifier.publishResults、provider.version、provider.branch及测试JVM配置，已核验官方文档；最终稿复跑loopback成功",
+          "C7/C8与P10/P11/P12的矩阵推演、rolling、回滚、长期release、pending/WIP及并发部署竞态；核对Broker CLI和官方部署记录/selector/pending文档；无真实Broker执行",
+          "8–11节按真实请求与fixture分层测试、请求/响应兼容集合和变更具体推演、P10/C7到P11/C8七步部署与故障定位；保留原安全、性能、Sandbox、Catalog及外部消费者讨论；三个相对交叉链接对照当前tree均存在",
+          "基础/对象、API、Schema、安全、Pact、矩阵、工程连续追问共7组，13道自测全部答案与理由，逐节核查16个主标题和全部原主题",
+          "最终稿正文两段Python实验复跑exit=0，另测integer 1.0/1.5；明确完整OAS/CLI/Java/Pact/生产及URI format未验证范围；围栏成对、主标题无重复、相对链接存在、21个一手来源；未声明未运行命令已通过"
+        ],
+        "commit_sha": null,
+        "checkpoint_commit_sha": "ecd94096dd63f06c1b5face8af5b188e6ac20785"
       }
     },
     "checkpoint_protocol": {
