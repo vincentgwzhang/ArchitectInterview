@@ -3,11 +3,11 @@
   "path": "04-Java后端架构/02-Spring生态/03-Spring-MVC、WebFlux与请求处理模型.md",
   "base_commit_sha": "91566b8ebb878a596aa50f4c03c8f226d22481ba",
   "base_blob_sha": "fc3cf2cfa87c39f3e5aa1c5e3deb2e80e3eb2226",
-  "draft_blob_sha": "b427dba3fdc48c7d60c1eaefbd4794637a7f46e5",
+  "draft_blob_sha": "147890c17dc117476f54ba96a8dd3113a7c76cc4",
   "run_token": "v2-2026-12-23T06:30:38.919Z-ie2jd1zw55a",
   "lease_epoch": 8,
-  "checkpoint_seq": 5,
-  "previous_checkpoint_commit_sha": "2208f3c000924e61c2b28694ed71d1893926a016",
+  "checkpoint_seq": 6,
+  "previous_checkpoint_commit_sha": "029e7354995d24a15524b737318a56b5b2ff5a15",
   "knowledge_units": [
     {
       "id": "U1",
@@ -84,13 +84,15 @@
     {
       "id": "U10",
       "title": "完整面试与自测、可运行实验、官方来源、全文验收",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "逐节验收U1–U10：原37个标题/14节及原始学习主题均有对应解释、具体状态/调参/失败与追问，保留正确细节，压缩选型和排障冗余；8组面试练习及13道带推理答案自测；检查全部Markdown围栏、标题无重复、5个相对链接存在，官方固定版本源与规范核验",
+        "OpenJDK 21.0.13.1 实际执行 java -Xmx128m RequestModelLab.java 退出0：单worker阻塞/隔离、虚拟线程Semaphore 2许可、CompletableFuture取消但副作用继续、JDK Flow需求与取消四项通过；准确嵌入源码与实际输出",
+        "Spring/Netty/Reactor/Maven实验未运行（无依赖及构建工具），明确注明静态核验、提供独立复现工程与测试，未声称网络/驱动/生产性能通过"
+      ]
     }
   ],
-  "pending_issues": [
-    "U10 面试、自测已补充；待纳入真实Java实验、框架验证项目及官方源码、全文检查"
-  ],
-  "next_action": "U10实验与官方来源、全文检查",
-  "final_review": "PENDING"
+  "pending_issues": [],
+  "next_action": "默认分支最新HEAD原子发布并读回",
+  "final_review": "PASSED"
 }

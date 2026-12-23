@@ -497,14 +497,14 @@ Reactor Netty 1.2.6 官方 API 区分：
 @RestController
 class StubController {
     @GetMapping("/inventory/{id}")
-    Mono<ResponseEntity<Map<String,Integer>>> stock(@PathVariable String id) {
-        if (id.equals("empty")) return Mono.just(ResponseEntity.noContent().build());
-        if (id.equals("fail")) return Mono.just(ResponseEntity.status(503).build());
+    Mono<ResponseEntity<Map<String,Integer>>> stock(@PathVariable("id") String id) {
+        if (id.equals("empty")) return Mono.just(ResponseEntity.noContent().<Map<String,Integer>>build());
+        if (id.equals("fail")) return Mono.just(ResponseEntity.status(503).<Map<String,Integer>>build());
         return Mono.delay(Duration.ofMillis(id.equals("slow") ? 1000 : 120))
             .map(t -> ResponseEntity.ok(Map.of("available", 7)));
     }
     @GetMapping("/prices/{id}")
-    Mono<Map<String,Long>> price(@PathVariable String id) {
+    Mono<Map<String,Long>> price(@PathVariable("id") String id) {
         return Mono.delay(Duration.ofMillis(300)).map(t -> Map.of("cents",2999L));
     }
 }
@@ -661,7 +661,7 @@ Flux<ServerSentEvent<String>> events() {
 }
 ~~~
 
-imports: org.springframework.web.bind.annotation.GetMapping、org.springframework.http.MediaType、org.springframework.http.codec.ServerSentEvent、reactor.core.publisher.Flux。这里只演示帧，非真实无限事件源。初始客户端收到 id101、102，id103 写到一半断开；若浏览器记录最后处理 id=102 后以 Last-Event-ID: 102 重连，支持 replay 的服务可以重新从103开始，而不是永远只给当前最新值。该静态 demo 不处理 header，不具备 replay。生产协议必须明确游标来自有持久或有界重放能力的数据源，例如保留101..200；当请求 Last-Event-ID=80 而历史已淘汰，返回协议约定的 reset/snapshot，不能静默从101假装完整。若客户端已完成处理103但没保存游标，重连从102重读103，应按事件 ID 去重。心跳可穿过中间代理的 idle timeout（仍需确认代理不缓冲 SSE），不能无限延长资源不释放。
+imports: org.springframework.web.bind.annotation.GetMapping、org.springframework.http.MediaType、org.springframework.http.codec.ServerSentEvent、reactor.core.publisher.Flux。这里只演示帧，非真实无限事件源。初始客户端收到 id101、102，id103 写到一半断开；若客户端重连携带 Last-Event-ID: 102（表示传输层记录到的事件 ID，并不证明应用已持久化处理），支持 replay 的服务可以重新从103开始，而不是永远只给当前最新值。该静态 demo 不处理 header，不具备 replay。生产协议必须明确游标来自有持久或有界重放能力的数据源，例如保留101..200；当请求 Last-Event-ID=80 而历史已淘汰，返回协议约定的 reset/snapshot，不能静默从101假装完整。若应用已完成处理103但持久化游标仍为102，使用该游标恢复时会重读103，应按事件 ID 去重。浏览器原生 EventSource 会维护自己的 Last-Event-ID，不能把它当业务 ack；持久化游标需由应用协议单独管理（例如恢复请求中携带游标），并定义两者冲突时的行为。心跳可穿过中间代理的 idle timeout（仍需确认代理不缓冲 SSE），不能无限延长资源不释放。
 
 WebSocket 双向消息、独立关闭/TCP/帧；SSE 基于 HTTP 单向 server→client，普通请求可另走 HTTP POST。两者不自动具有业务 ack/replay；心跳成功不等于业务数据追上。对于需要持续订阅的应用，不要用无界 Flux 维持每个连接的全部历史，消息源保留范围、最大连接数、每连接字节/元素上限和 slow consumer 处置须独立定义。MVC SSE 可用 SseEmitter 在异步Servlet生命周期内发送（写仍可能阻塞，清理 emitter 注册表/onCompletion/onTimeout），WebFlux 用 Flux<ServerSentEvent<T>>，两者都受真实客户端与代理消费速度约束。
 
@@ -780,11 +780,7 @@ R2DBC 与 JDBC 仍共享数据库容量与隔离约束；在单连接事务中 f
 | CPU 密集计算 | 两者都须限并行或移交计算服务 | CPU 饱和、调度和排队 |
 | 少量异步外部调用，团队主要使用 MVC | MVC 配合合适客户端 | 避免为局部异步整体重写 |
 
-选择时先问瓶颈是否真是线程：如果 SQL 缺索引、下游限额太低或序列化很重，换 WebFlux 可能增加复杂度而没有收益。端到端非阻塞需要驱动、认证、日志输出与 SDK 等路径配合，不只是 Controller 返回 Mono。
-
-团队成本也属于架构成本。响应式链需要理解订阅、调度、上下文和取消，事故定位工具与测试方式都会变化。若团队无法稳定维护，节省少量线程可能抵不过交付与恢复时间成本。另一方面，面对大量慢连接时，只因熟悉 MVC 而拒绝测量非阻塞方案也不合理。
-
-迁移可从边缘聚合/流式接口试点，使用明确 API 契约与相同指标比较；不要一开始替换整个持久层。生产验证要观察尾延迟、错误率、CPU、堆/直接内存、连接等待、队列与取消后剩余工作。压测至少包含慢下游、慢客户端、下游错误、突发流量和长时间稳态，平均延迟和单次吞吐峰值不足以决定选型。
+先确定瓶颈是等待线程、下游连接还是 CPU/序列化/SQL；稳定的 JDBC 服务不能仅因框架名称而迁移。以下把三个常见选择换成具体容量门槛，判断哪些变化真正使选型反转。
 
 **用数值选型，而不是通过技术标签。** 三个假设场景（不做 benchmark 声明）：
 
@@ -799,14 +795,6 @@ R2DBC 与 JDBC 仍共享数据库容量与隔离约束；在单连接事务中 f
 把迁移做成对照实验：保留同样的 ingestion rate（open-loop 压测让慢响应不隐式降低到达率），相同数据、连接/请求预算与错误注入；记录实际到达率、完成率、错误码、p50/p95/p99、CPU核数/使用率、heap/direct bytes、线程数、业务池/HTTP pool pending、在途和取消后资源回收。避免把“客户端压测固定并发，吞吐低导致请求更少”误判为延迟改善。能满足需求且故障可定位的最简单结构优先，不为了 Reactive 而重写稳定 JDBC 服务。
 
 ## 9. 排障推演：上线 WebFlux 后所有接口一起变慢
-
-教学假设：流量未显著上涨，但 p99 延迟上升，数据库活跃连接未满，CPU 也不高。不要立即增加 Netty 事件线程；先取线程栈/采样，检查事件循环是否停在 JDBC、锁或阻塞日志输出中。
-
-若发现某认证 SDK 在事件循环等待远端响应，它会拖住共享事件线程，表现为多个接口延迟一起上升。短期可把该阻塞调用以惰性源隔离到专用有界调度器，同时限制并发并设置底层超时；长期评估非阻塞替代或回到更匹配依赖的 MVC。隔离后要测专用队列是否持续增长，否则只是转移瓶颈。
-
-若线程不阻塞，但内存持续增长，则追踪 collectList、缓存、无界缓冲、响应消费速度和数据缓冲释放。若取消量高且数据库仍持续执行，则检查驱动是否响应取消以及实际查询超时。一次请求超时变快并不意味着资源恢复变快。
-
-修复后重放原故障条件，而不是只跑健康下游；验证限制生效时明确拒绝且错误契约稳定。增加告警应聚焦最老排队时间、池等待、事件循环延迟与取消后工作，而不仅是线程数量。
 
 **用一组自洽假设复盘**（不是实测）。假设4条 event loop，每条平均承载1/4请求；总流量200/s。15% 请求要调用同步认证 SDK，且变慢至200ms，每次占住调用线程。SDK阻塞需求=200×0.15×0.2=6个线程持续忙，已经超过4条 event loop，哪怕其他业务 CPU 为空，系统也无法持续消化。初始 SDK 耗10ms时需求只有0.3线程，因此过去没觉察到错误。即使只有 E0 被阻塞一段时间，其他共享连接亦出现尾延迟；当负载分布到所有 loop，队列增长。此时 CPU低是等待，不代表有可用的事件线程。
 
@@ -946,7 +934,314 @@ codec 限制某一聚合/解码阶段，不是每个业务流端到端内存限�
 
 对隔离调度器，超过线程/队列预算时要看到受控拒绝或限流，而不是无限内存增长。对上下文，同时发不同 traceId 请求并制造切线程，确认日志不串请求。对流式接口，在发送若干事件后断开，确认游标/文件/缓冲释放，同时验证已提交写入仍可查询。
 
-本次正文示例未实际编译、运行 Spring 应用或执行网络故障实验，不把上述验证计划宣称为已通过测试。已人工核对原主题覆盖、执行顺序、异常/取消语义、API使用与 Markdown 结构。生产参数需要目标 JDK、服务器、驱动和团队负载下的实测。
+### 12.1 已实际运行的 JDK 机制实验
+
+以下是一份独立 Java 源文件，使用 CountDownLatch 固定并发事件的先后（不是用 sleep 猜测调度），测试等待隔离、虚拟线程配额、取消结果与执行副作用的区别、以及 JDK Flow demand。把代码保存为 RequestModelLab.java；Java 21+ 用 `java -Xmx128m RequestModelLab.java` 运行；失败时抛 AssertionError 或超时，不需要额外依赖、端口、网络或数据库。
+
+~~~java
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicInteger;
+
+public class RequestModelLab {
+    static void check(boolean ok) {
+        if (!ok) throw new AssertionError();
+    }
+    static void await(CountDownLatch l) {
+        try {
+            if (!l.await(3, TimeUnit.SECONDS)) throw new AssertionError("latch");
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException(ex);
+        }
+    }
+
+    // One-thread executor stands in for one event loop, not a Netty instance.
+    static void eventLoop() throws Exception {
+        var e = Executors.newSingleThreadExecutor();
+        var io = Executors.newSingleThreadExecutor();
+        var entered = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        var ioEntered = new CountDownLatch(1);
+        var ioRelease = new CountDownLatch(1);
+        try {
+            Future<?> first = e.submit(() -> { entered.countDown(); await(release); });
+            await(entered);
+            Future<String> r2 = e.submit(() -> "R2");
+            check(!r2.isDone()); // first holds the only worker
+            release.countDown();
+            first.get(3, TimeUnit.SECONDS);
+            check(r2.get(3, TimeUnit.SECONDS).equals("R2"));
+
+            // Event loop only schedules a task; wait is on a different worker.
+            Future<Future<?>> dispatch = e.submit(() -> io.submit(() -> {
+                ioEntered.countDown(); await(ioRelease);
+            }));
+            Future<?> slow = dispatch.get(3, TimeUnit.SECONDS);
+            await(ioEntered);
+            check(e.submit(() -> "R3").get(3, TimeUnit.SECONDS).equals("R3"));
+            check(!slow.isDone());
+            ioRelease.countDown();
+            slow.get(3, TimeUnit.SECONDS);
+            System.out.println("single worker: R2 queued; isolated wait: R3 advanced");
+        } finally {
+            release.countDown();
+            ioRelease.countDown();
+            e.shutdownNow();
+            io.shutdownNow();
+        }
+    }
+
+    static void virtualPermit() throws Exception {
+        var executor = Executors.newVirtualThreadPerTaskExecutor();
+        var permits = new Semaphore(2);
+        var holding = new CountDownLatch(2);
+        var finish = new CountDownLatch(1);
+        try {
+            Callable<Boolean> work = () -> {
+                if (!permits.tryAcquire()) return false;
+                try {
+                    check(Thread.currentThread().isVirtual());
+                    holding.countDown();
+                    await(finish);
+                    return true;
+                } finally {
+                    permits.release();
+                }
+            };
+            Future<Boolean> a = executor.submit(work);
+            Future<Boolean> b = executor.submit(work);
+            await(holding);
+            check(permits.availablePermits() == 0);
+            check(!executor.submit(work).get(3, TimeUnit.SECONDS));
+            finish.countDown();
+            check(a.get(3, TimeUnit.SECONDS) && b.get(3, TimeUnit.SECONDS));
+            check(permits.availablePermits() == 2);
+            System.out.println("virtual threads: 2 admitted, 3rd rejected, permits restored");
+        } finally {
+            finish.countDown();
+            executor.shutdownNow();
+        }
+    }
+
+    // Future cancellation is an example of result cancellation, not Reactor.
+    static void cancellation() {
+        var executor = Executors.newSingleThreadExecutor();
+        var entered = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        var finished = new CountDownLatch(1);
+        var effects = new AtomicInteger();
+        try {
+            var f = CompletableFuture.supplyAsync(() -> {
+                entered.countDown();
+                await(release);
+                effects.incrementAndGet();
+                finished.countDown();
+                return 42;
+            }, executor);
+            await(entered);
+            check(f.cancel(true) && f.isCancelled());
+            check(effects.get() == 0);
+            release.countDown();
+            await(finished);
+            check(f.isCancelled() && effects.get() == 1);
+            System.out.println("result cancelled, worker still completed one local effect");
+        } finally {
+            release.countDown();
+            executor.shutdownNow();
+        }
+    }
+
+    // JDK Flow, direct executor for deterministic local signal delivery.
+    static void demand() {
+        List<Integer> received = new ArrayList<>();
+        var ended = new CountDownLatch(1);
+        try (var pub = new SubmissionPublisher<Integer>(Runnable::run, 8)) {
+            pub.subscribe(new Flow.Subscriber<Integer>() {
+                Flow.Subscription sub;
+                public void onSubscribe(Flow.Subscription s) { sub = s; sub.request(2); }
+                public void onNext(Integer value) {
+                    received.add(value);
+                    if (value == 2) sub.request(1);
+                    if (value == 3) { sub.cancel(); ended.countDown(); }
+                }
+                public void onError(Throwable error) { throw new AssertionError(error); }
+                public void onComplete() { throw new AssertionError("cancelled subscriber completed"); }
+            });
+            for (int i = 1; i <= 5; i++) pub.submit(i);
+            await(ended);
+            check(received.equals(List.of(1,2,3)));
+            System.out.println("Flow demand: " + received + ", cancelled at 3");
+        }
+    }
+
+    public static void main(String[] args) throws Exception {
+        eventLoop();
+        virtualPermit();
+        cancellation();
+        demand();
+    }
+}
+~~~
+
+本次在 OpenJDK 21.0.13.1 实际执行上述命令，退出码 0，输出：
+
+~~~text
+single worker: R2 queued; isolated wait: R3 advanced
+virtual threads: 2 admitted, 3rd rejected, permits restored
+result cancelled, worker still completed one local effect
+Flow demand: [1, 2, 3], cancelled at 3
+~~~
+
+怎样解读：第一行验证同一 worker 无法一边阻塞一边处理后续任务，隔离等待后 R3 在慢任务完成前已执行；第二行为两个许可限制三个虚拟线程的进入，最终许可归还；第三行为已取消 CompletableFuture 完成状态与仍在执行的任务相互独立；第四行为只请求2、再请求1、随后取消，即便生产5项也仅收到前3项。此处 SubmissionPublisher 使用直接执行器与小缓冲，是本地 JDK Flow 实验；不等于 Netty event loop、Reactor 的所有操作符或 JDBC 实现已经验证。也不代表虚拟线程卸载 carrier 或驱动取消语义已实测。
+
+### 12.2 可复现的框架级验证（尚未运行）
+
+分别建 mvc-lab 与 flux-lab 两个 Maven 工程，不在同一工程同时添加两个 server starter。固定 Boot 3.5.0，Java 21。先用以下 pom.xml 建 MVC 工程：
+
+~~~xml
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+    <parent>
+        <groupId>org.springframework.boot</groupId>
+        <artifactId>spring-boot-starter-parent</artifactId>
+        <version>3.5.0</version>
+        <relativePath/>
+    </parent>
+    <groupId>example</groupId>
+    <artifactId>mvc-lab</artifactId>
+    <version>1.0-SNAPSHOT</version>
+    <properties><java.version>21</java.version></properties>
+    <dependencies>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-web</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-validation</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-test</artifactId>
+            <scope>test</scope>
+        </dependency>
+    </dependencies>
+    <build><plugins><plugin>
+        <groupId>org.springframework.boot</groupId>
+        <artifactId>spring-boot-maven-plugin</artifactId>
+    </plugin></plugins></build>
+</project>
+~~~
+
+把第2.1节 DemoOrderController 与 OrderAdvice 放入 src/main/java/example/mvc/DemoOrderController.java。再在同目录创建 MvcApp.java：
+
+~~~java
+package example.mvc;
+import org.springframework.boot.SpringApplication;
+import org.springframework.boot.autoconfigure.SpringBootApplication;
+
+@SpringBootApplication
+public class MvcApp {
+    public static void main(String[] args) {
+        SpringApplication.run(MvcApp.class, args);
+    }
+}
+~~~
+
+执行 `mvn test`，下面是 src/test/java/example/mvc/OrderMvcTest.java，可检验正常、转换失败、Advice 与校验失败。MockMvc 不必启动真实 TCP 服务器。
+
+~~~java
+package example.mvc;
+
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
+import org.springframework.context.annotation.Import;
+import org.springframework.test.web.servlet.MockMvc;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
+
+@WebMvcTest(DemoOrderController.class)
+@Import(OrderAdvice.class)
+class OrderMvcTest {
+    @Autowired MockMvc mvc;
+
+    @Test void paths() throws Exception {
+        mvc.perform(get("/orders/42").param("quantity","2"))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.quantity").value(2));
+        mvc.perform(get("/orders/abc")).andExpect(status().isBadRequest());
+        mvc.perform(get("/orders/99"))
+            .andExpect(status().isNotFound())
+            .andExpect(jsonPath("$.code").value("ORDER_NOT_FOUND"));
+        mvc.perform(post("/orders").contentType("application/json")
+                .content("{\"quantity\":0}"))
+            .andExpect(status().isBadRequest());
+    }
+}
+~~~
+
+若将第2.2节的 AsyncConfig、AsyncDemo 另存 AsyncConfig.java，可额外用 `mvn spring-boot:run` 启动，向本机 /call 和 /callback 发请求，再用并发与真实容器实验触发拒绝/超时。这些测试与第2.2节预期的 dispatcher 生命周期区分开。不能通过 MockMvc 的同步模拟证明网络断开行为。
+
+Flux 工程复制上述 pom.xml，将 artifactId 改为 flux-lab，替换 starter-web 为 starter-webflux，并给 dependencies 增加：
+
+~~~xml
+<dependency>
+    <groupId>io.projectreactor</groupId>
+    <artifactId>reactor-test</artifactId>
+    <scope>test</scope>
+</dependency>
+~~~
+
+依赖版本由 Boot BOM 管理。以下 src/test/java/example/flux/ReactiveModelTest.java 不需要启动 Spring context（StepVerifier 是 Reactor 测试 Subscriber）。虚拟时间先验证299ms无值、第300ms两值齐全；若将300改成500但断言不改，应失败而不是把测试误解为性能测量。需求实验显式初始请求0，并仅接收共3个元素。
+
+~~~java
+package example.flux;
+import java.time.Duration;
+import org.junit.jupiter.api.Test;
+import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
+import reactor.test.StepVerifier;
+import reactor.util.function.Tuples;
+
+class ReactiveModelTest {
+    @Test void parallelCompletion() {
+        StepVerifier.withVirtualTime(() -> Mono.zip(
+            Mono.delay(Duration.ofMillis(120)).thenReturn(7),
+            Mono.delay(Duration.ofMillis(300)).thenReturn(2999)))
+            .expectSubscription()
+            .expectNoEvent(Duration.ofMillis(299))
+            .thenAwait(Duration.ofMillis(1))
+            .expectNext(Tuples.of(7,2999))
+            .expectComplete()
+            .verify(Duration.ofSeconds(5));
+    }
+    @Test void emptyIsNotValue() {
+        StepVerifier.create(Mono.zip(Mono.just(1), Mono.<Integer>empty()))
+            .expectComplete().verify(Duration.ofSeconds(5));
+    }
+    @Test void boundedDemand() {
+        StepVerifier.create(Flux.range(1,5),0)
+            .thenRequest(2).expectNext(1,2)
+            .thenRequest(1).expectNext(3).thenCancel()
+            .verify(Duration.ofSeconds(5));
+    }
+    @Test void contextPrecedence() {
+        StepVerifier.create(Mono.deferContextual(c ->
+                Mono.just(c.get("traceId").toString()))
+            .contextWrite(c -> c.put("traceId","inner"))
+            .contextWrite(c -> c.put("traceId","outer")))
+            .expectNext("inner").expectComplete().verify(Duration.ofSeconds(5));
+    }
+}
+~~~
+
+要测试第4.3节真实 HTTP，在 flux-lab 按 MVC 主类同样方式建立 example.webflux.FluxApp，分别创建独立 app/stub 工程，避免组件扫描互相发现；将第4节相应配置、Controller 和 imports 放在 example.webflux 包下（ProductController 和 StubController 示例需补 package；各工程只保留自己的角色），stub 配置 port=18080，两个进程只连接 localhost。对外部 HTTP 请求使用 WebTestClient 或 curl，核对返回值和预期错误，再关闭测试进程。使用较小连接池与合成延迟，测 acquire/response/total timeout，模拟慢消费者及取消；需要观察真实连接、服务端工作和资源归还，不能以 StepVerifier 结果替代。
+
+当前执行环境没有 Maven/Gradle 与 Spring/Reactor 依赖，因此未实际编译或运行本节及此前框架代码。已对框架 API、版本和行为进行源码/文档静态核验；JDK 独立实验是实际通过的运行验证。生产参数仍需在目标 JDK、服务器、驱动与负载上测量。
 
 ## 13. 面试前速记
 
@@ -961,9 +1256,13 @@ codec 限制某一聚合/解码阶段，不是每个业务流端到端内存限�
 
 ## 14. 官方来源与版本范围
 
-来源用于核验，不替代本章正文。框架细节固定以 Spring 6.2 / Boot 3.5 为基线；Reactor 文档 release 链接会滚动，落地时应对齐 Boot 实际管理版本，不机械套用新版默认值。
+来源供核验，不替代正文。本文框架基线固定 Spring Boot 3.5.0 / Spring Framework 6.2.7 / Reactor 2024.0.6（Core 3.7.6、Netty 1.2.6）；其他 patch/major 或其他服务器/驱动实现须重新核对。官方参考文档未固定小版本的链接可能滚动，此处另列对应版本源文件核验具体实现。
 
-- [Spring Framework 6.2：DispatcherServlet](https://docs.spring.io/spring-framework/reference/6.2/web/webmvc/mvc-servlet.html)
-- [Spring Framework 6.2：WebFlux Overview](https://docs.spring.io/spring-framework/reference/6.2/web/webflux/new-framework.html)
-- [Reactor：Threading and Schedulers](https://projectreactor.io/docs/core/release/reference/coreFeatures/schedulers.html)
-- [Spring Boot 3.5：SpringApplication](https://docs.spring.io/spring-boot/3.5/reference/features/spring-application.html)
+- Boot 3.5.0：[依赖管理](https://github.com/spring-projects/spring-boot/blob/v3.5.0/spring-boot-project/spring-boot-dependencies/build.gradle)、[版本属性](https://github.com/spring-projects/spring-boot/blob/v3.5.0/gradle.properties)、[Reactor BOM 2024.0.6](https://github.com/reactor/reactor/blob/2024.0.6/build.gradle)、[WebApplicationType 推断逻辑](https://github.com/spring-projects/spring-boot/blob/v3.5.0/spring-boot-project/spring-boot/src/main/java/org/springframework/boot/WebApplicationType.java)；[Boot 3.5 应用启动](https://docs.spring.io/spring-boot/3.5/reference/features/spring-application.html)、[任务执行与调度](https://docs.spring.io/spring-boot/3.5/reference/features/task-execution-and-scheduling.html)。
+- MVC v6.2.7：[DispatcherServlet 分派](https://github.com/spring-projects/spring-framework/blob/v6.2.7/spring-webmvc/src/main/java/org/springframework/web/servlet/DispatcherServlet.java)、[WebAsyncManager 异步分派](https://github.com/spring-projects/spring-framework/blob/v6.2.7/spring-web/src/main/java/org/springframework/web/context/request/async/WebAsyncManager.java)、[DeferredResult 结果状态](https://github.com/spring-projects/spring-framework/blob/v6.2.7/spring-web/src/main/java/org/springframework/web/context/request/async/DeferredResult.java)；[MVC 异步请求](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-ann-async.html)、[Controller 校验](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-controller/ann-validation.html)。
+- WebFlux v6.2.7：[DispatcherHandler](https://github.com/spring-projects/spring-framework/blob/v6.2.7/spring-webflux/src/main/java/org/springframework/web/reactive/DispatcherHandler.java)、[RequestMappingHandlerAdapter](https://github.com/spring-projects/spring-framework/blob/v6.2.7/spring-webflux/src/main/java/org/springframework/web/reactive/result/method/annotation/RequestMappingHandlerAdapter.java)、[HttpWebHandlerAdapter](https://github.com/spring-projects/spring-framework/blob/v6.2.7/spring-web/src/main/java/org/springframework/web/server/adapter/HttpWebHandlerAdapter.java)、[WebClient 实现](https://github.com/spring-projects/spring-framework/blob/v6.2.7/spring-webflux/src/main/java/org/springframework/web/reactive/function/client/DefaultWebClient.java)、[BodyExtractors](https://github.com/spring-projects/spring-framework/blob/v6.2.7/spring-webflux/src/main/java/org/springframework/web/reactive/function/BodyExtractors.java)、[响应提交状态](https://github.com/spring-projects/spring-framework/blob/v6.2.7/spring-web/src/main/java/org/springframework/http/server/reactive/AbstractServerHttpResponse.java)；[WebFlux 概览](https://docs.spring.io/spring-framework/reference/web/webflux/new-framework.html)、[6.2 WebFlux 配置](https://docs.spring.io/spring-framework/reference/6.2/web/webflux/config.html)。
+- [Reactive Streams JVM 1.0.4 规范](https://github.com/reactive-streams/reactive-streams-jvm/blob/v1.0.4/README.md)；Reactor Core 3.7.6：[Mono API 与 Javadoc](https://github.com/reactor/reactor-core/blob/v3.7.6/reactor-core/src/main/java/reactor/core/publisher/Mono.java)、[Flux API 与 Javadoc](https://github.com/reactor/reactor-core/blob/v3.7.6/reactor-core/src/main/java/reactor/core/publisher/Flux.java)、[Schedulers API 与 Javadoc](https://github.com/reactor/reactor-core/blob/v3.7.6/reactor-core/src/main/java/reactor/core/scheduler/Schedulers.java)、[Context API 与 Javadoc](https://github.com/reactor/reactor-core/blob/v3.7.6/reactor-core/src/main/java/reactor/util/context/Context.java)。
+- Reactor Netty 1.2.6：[连接池配置](https://github.com/reactor/reactor-netty/blob/v1.2.6/reactor-netty-core/src/main/java/reactor/netty/resources/ConnectionProvider.java)、[HTTP client 超时语义](https://github.com/reactor/reactor-netty/blob/v1.2.6/reactor-netty-http/src/main/java/reactor/netty/http/client/HttpClient.java)。
+- Codec 与内存：Boot 3.5.0 [HttpCodecsProperties](https://github.com/spring-projects/spring-boot/blob/v3.5.0/spring-boot-project/spring-boot-autoconfigure/src/main/java/org/springframework/boot/autoconfigure/http/codec/HttpCodecsProperties.java)；Framework v6.2.7 [WebFluxConfigurationSupport](https://github.com/spring-projects/spring-framework/blob/v6.2.7/spring-webflux/src/main/java/org/springframework/web/reactive/config/WebFluxConfigurationSupport.java)、[DataBufferUtils](https://github.com/spring-projects/spring-framework/blob/v6.2.7/spring-core/src/main/java/org/springframework/core/io/buffer/DataBufferUtils.java)，以及 [Framework 6.2 DataBuffer 与 Codec](https://docs.spring.io/spring-framework/reference/6.2/core/databuffer-codec.html)。
+- 响应式事务：Framework v6.2.7 [TransactionalOperatorImpl](https://github.com/spring-projects/spring-framework/blob/v6.2.7/spring-tx/src/main/java/org/springframework/transaction/reactive/TransactionalOperatorImpl.java)（使用 usingWhen 关闭、取消清理），[程序式事务和取消语义](https://docs.spring.io/spring-framework/reference/data-access/transaction/programmatic.html)。
+- JDK 21 API： [Flow.Subscription](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/Flow.Subscription.html)、[CompletableFuture](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/CompletableFuture.html)、[Executors](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/Executors.html)；[Inside Java：JEP 491，JDK 24 同步监视器 pinning 改进](https://inside.java/2024/11/15/jep491-target-jdk24/)。
