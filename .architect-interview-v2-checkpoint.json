@@ -3,11 +3,11 @@
   "path": "04-Java后端架构/04-数据与持久化/01-关系型数据库建模、范式与反范式.md",
   "base_commit_sha": "29c63445f4a09c79c8edd2aa80360353efb978a8",
   "base_blob_sha": "aa8532ad8bf9b014de1180cc8690a637904614b2",
-  "draft_blob_sha": "6dda40e41d1c46ab1627b77394a2ecde469be9d0",
+  "draft_blob_sha": "0ccc43f4a4cce911feada348a2cdf05e96d40dde",
   "run_token": "v2-2026-12-23T22:29:03.841Z-2wkt897lc06",
   "lease_epoch": 16,
-  "checkpoint_seq": 4,
-  "previous_checkpoint_commit_sha": "2a51aa70affbc0d4b3a0feb46c6208da8b4123ac",
+  "checkpoint_seq": 5,
+  "previous_checkpoint_commit_sha": "710247f95abf0c5fc5b357b41e898d12afe7255b",
   "knowledge_units": [
     {
       "id": "U1",
@@ -67,13 +67,14 @@
     {
       "id": "U7",
       "title": "面试与答案、验证结果、来源及全文逐节验收（九–十二）",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "整章12个原主题逐节核对；原36个三级小节保留35个题名，4.4压缩重复改题名、机制移至4.6/4.7；弱项原位以具体数据、SQL、事务时序、变化条件、反例重写；8个面试练习（非真题）含连续追问，15个自测皆有答案理由",
+        "逐节复核DDL字段/租户/金额与事件版本、时间范围、CAS以及练习闭包分解；18个围栏平衡、标题无重复、5个相对链接均存在最新树；PG17官方、RFC9562、Java SE21和SQLite来源核验，标明实际运行及未运行；新增案例及容量数字明确教学假设"
+      ]
     }
   ],
-  "pending_issues": [
-    "U7 面试/自测和最终审查"
-  ],
-  "next_action": "下一步面试追问、扫雷推演、来源及全文逐节审查。",
-  "final_review": "PENDING"
+  "pending_issues": [],
+  "next_action": "整章V2验收通过，下一步原子发布默认分支正文与v2.review，清active并核验。",
+  "final_review": "PASSED"
 }
