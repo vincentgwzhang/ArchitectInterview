@@ -1,0 +1,78 @@
+{
+  "quality_standard_id": "mechanism-scenario-v2",
+  "path": "04-Java后端架构/01-Java核心与JVM/05-GC算法、内存泄漏、性能分析与JVM调优.md",
+  "base_commit_sha": "e43996d3151ba55976166314d958cbfa3da78af4",
+  "base_blob_sha": "2199fa005420611ce1e99732c61152d07608488c",
+  "draft_blob_sha": "2199fa005420611ce1e99732c61152d07608488c",
+  "run_token": "v2-2026-12-23T00:38:41.178Z-8z4z0acmtzj",
+  "lease_epoch": 5,
+  "checkpoint_seq": 1,
+  "previous_checkpoint_commit_sha": null,
+  "knowledge_units": [
+    {
+      "id": "U1",
+      "title": "性能目标与GC成本、容量模型",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U2",
+      "title": "可达性、标记、清扫、复制、整理",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U3",
+      "title": "分代、卡表、RSet、并发标记与安全点",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U4",
+      "title": "收集器选择与版本边界",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U5",
+      "title": "分配、晋升、G1周期、参数与失败",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U6",
+      "title": "泄漏诊断、证据与容量实验",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U7",
+      "title": "调优流程、容器CPU及内存",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U8",
+      "title": "日志、JFR与具体诊断",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U9",
+      "title": "安全实验与部署",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U10",
+      "title": "面试追问、自测、来源和整章验收",
+      "status": "PENDING",
+      "checks": []
+    }
+  ],
+  "pending_issues": [
+    "十个单元待逐节核验和整改"
+  ],
+  "next_action": "先补足GC成本模型、算法及并发标记机制",
+  "final_review": "PENDING"
+}
