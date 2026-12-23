@@ -1,0 +1,87 @@
+{
+  "quality_standard_id": "mechanism-scenario-v2",
+  "path": "04-Java后端架构/02-Spring生态/02-Spring-Boot配置、Starter、Profile与Actuator.md",
+  "base_commit_sha": "d3d1e603e73ca00a92d134adc8be8afb015e0c7c",
+  "base_blob_sha": "62b9ce6c61933c1bd41723ceb5bb3fab80d4f57c",
+  "draft_blob_sha": "62b9ce6c61933c1bd41723ceb5bb3fab80d4f57c",
+  "run_token": "v2-2026-12-23T04:32:29.777Z-dqncuidvr6e",
+  "lease_epoch": 7,
+  "checkpoint_seq": 1,
+  "previous_checkpoint_commit_sha": null,
+  "knowledge_units": [
+    {
+      "id": "U1",
+      "title": "配置模型、Environment与PropertySource优先级、启动过程",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U2",
+      "title": "ConfigData位置/导入、Profile文件与列表/Map绑定、排障",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U3",
+      "title": "Binder、类型转换、校验、可运行测试与失败行为",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U4",
+      "title": "Profile激活/表达式/组、凭证边界与组合验证",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U5",
+      "title": "Starter/BOM/依赖解析、发布契约与升级测试",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U6",
+      "title": "Actuator访问/暴露/权限/脱敏与实际HTTP请求",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U7",
+      "title": "Micrometer度量类型、标签、采集及容量",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U8",
+      "title": "健康状态、探针与优雅退出时序",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U9",
+      "title": "动态配置原子快照、资源切换、Feature Flag与事故推演",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U10",
+      "title": "面试/自测、官方来源、运行验证及全文验收",
+      "status": "PENDING",
+      "checks": []
+    }
+  ],
+  "pending_issues": [
+    "U1",
+    "U2",
+    "U3",
+    "U4",
+    "U5",
+    "U6",
+    "U7",
+    "U8",
+    "U9",
+    "U10"
+  ],
+  "next_action": "先完成配置模型、配置来源与ConfigData机制和绑定",
+  "final_review": "PENDING"
+}
