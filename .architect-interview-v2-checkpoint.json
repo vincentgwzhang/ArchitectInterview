@@ -1,0 +1,78 @@
+{
+  "quality_standard_id": "mechanism-scenario-v2",
+  "path": "04-Java后端架构/02-Spring生态/01-IoC、DI、AOP、Bean生命周期与自动配置.md",
+  "base_commit_sha": "4d1f5be9e2cb12d761f18544b75fb436c283c699",
+  "base_blob_sha": "03274021847b8545b8fc8294720ee58a9007444e",
+  "draft_blob_sha": "03274021847b8545b8fc8294720ee58a9007444e",
+  "run_token": "v2-2026-12-23T02:33:49.003Z-uj4mk1ix7s",
+  "lease_epoch": 6,
+  "checkpoint_seq": 1,
+  "previous_checkpoint_commit_sha": null,
+  "knowledge_units": [
+    {
+      "id": "U1",
+      "title": "IoC、DI、构造器/Setter/Field与服务定位",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U2",
+      "title": "BeanDefinition、refresh、后处理器、FactoryBean及@Configuration",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U3",
+      "title": "依赖候选、泛型、集合、Provider与循环",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U4",
+      "title": "Bean创建、初始化、销毁与启动时序",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U5",
+      "title": "Scope、并发与短作用域注入",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U6",
+      "title": "AOP调用链、代理选择、自调用、Advice顺序与异步",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U7",
+      "title": "Boot条件、自动配置导入、退让与可选类型",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U8",
+      "title": "自动配置例子、构建/测试与诊断",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U9",
+      "title": "工程排障、实验、决策与说明",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U10",
+      "title": "面试、扫雷、来源、整章验收",
+      "status": "PENDING",
+      "checks": []
+    }
+  ],
+  "pending_issues": [
+    "原文已通读，10个知识单元待验收与机制场景整改"
+  ],
+  "next_action": "IoC、对象图、容器后处理、配置类方法与依赖解析",
+  "final_review": "PENDING"
+}
