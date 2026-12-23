@@ -2562,17 +2562,7 @@
       "10-面试冲刺与检查清单/04-面试前最终检查/04-准备简洁、量化且诚实的项目答案.md",
       "10-面试冲刺与检查清单/04-面试前最终检查/05-保留时间反问架构挑战、团队职责与成功标准.md"
     ],
-    "active": {
-      "path": "04-Java后端架构/03-API设计/02-分页、过滤、排序、批处理与部分更新.md",
-      "base_commit_sha": "e9ac5031477e16f4423416b214c5d93c756af5b7",
-      "base_blob_sha": "718beeb6e4174c61e2b377e42a3e7bc3c39c25b4",
-      "wip_branch": "architect-interview/v2-wip/48bea808bf71ec01",
-      "run_token": "v2-2026-12-23T14:31:29.535Z-s1dp7mnykm",
-      "lease_epoch": 12,
-      "lease_until": "2026-12-23T15:04:13.800Z",
-      "last_checkpoint_commit_sha": "1f2d03d46936fa5cce7cf37e2e9b31204850c2c4",
-      "last_checkpoint_seq": 6
-    },
+    "active": null,
     "lease_epoch": 12,
     "lease_duration_seconds": 900,
     "lease_renew_interval_seconds": 300,
@@ -2913,6 +2903,32 @@
         ],
         "commit_sha": null,
         "checkpoint_commit_sha": "ef52ef0711c53868856bc9252776cfcd6a6e6c31"
+      },
+      "04-Java后端架构/03-API设计/02-分页、过滤、排序、批处理与部分更新.md": {
+        "path": "04-Java后端架构/03-API设计/02-分页、过滤、排序、批处理与部分更新.md",
+        "status": "REWRITTEN",
+        "quality_standard_id": "mechanism-scenario-v2",
+        "reviewed_at": "2026-12-23T14:49:56.694Z",
+        "base_blob_sha": "718beeb6e4174c61e2b377e42a3e7bc3c39c25b4",
+        "content_blob_sha": "cf1aa401612c6b6f802c175cee557ba78b4848a9",
+        "coverage": [
+          "集合契约、Offset、Keyset、反向/混合/NULL分页",
+          "动态变化、快照/高水位、Cursor验证",
+          "过滤、排序、索引、JOIN及计数预算",
+          "Batch、持久结果、异步Job与恢复",
+          "部分更新、JSON Pointer、ETag原子更新及故障选型",
+          "面试、逐节验收、实际实验、来源与速记"
+        ],
+        "checks": [
+          "固定数据、租户/状态、Offset 深度/平局/插删、Keyset strict boundary/探测、逆序取邻居、混合/NULL/精度；PG17 7.6/9.25/11.4 核验，待实际 SQL 实验记录",
+          "逐项变化与边界、PG17 RC/RR 一致性、固定 ID vs 值、HMAC/查询/授权/轮换；一手核验",
+          "半开时间范围、受控 JDBC、B-tree 前缀/排序、JOIN 父分页、COUNT 同快照、Page/Slice 3.5、资源预算；待实际实验",
+          "ATOMIC/ PARTIAL 逐项事务状态、结果信封、207版本来源、批次+操作键持久结果、崩溃重放、Job epoch/取消/导出",
+          "Merge Patch/JSON Patch 精确序列及反例、Pointer 授权、条件更新 T1/T2、HTTP 412/428/409、重试故障与端到端决策",
+          "五组连续面试推演、12项逐题自测；Python 3.12.16/SQLite 3.55.0 实测分页、父JOIN、事务回滚/逐项提交、旧版本谓词、Merge Patch、重复追加/Pointer/HMAC；原17节逐节自足审查；22围栏配对、8 JSON解析、3相对链接存在、标题不重复；PG17/JDBC/HTTP/Job 未端到端运行已标明；官方资料与章节边界核验"
+        ],
+        "commit_sha": null,
+        "checkpoint_commit_sha": "1f2d03d46936fa5cce7cf37e2e9b31204850c2c4"
       }
     },
     "checkpoint_protocol": {
