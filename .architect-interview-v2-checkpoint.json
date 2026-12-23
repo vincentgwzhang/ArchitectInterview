@@ -3,11 +3,11 @@
   "path": "04-Java后端架构/04-数据与持久化/01-关系型数据库建模、范式与反范式.md",
   "base_commit_sha": "29c63445f4a09c79c8edd2aa80360353efb978a8",
   "base_blob_sha": "aa8532ad8bf9b014de1180cc8690a637904614b2",
-  "draft_blob_sha": "7d24fdf4aae88048d20e73ba4544b25fdefbdae5",
+  "draft_blob_sha": "6dda40e41d1c46ab1627b77394a2ecde469be9d0",
   "run_token": "v2-2026-12-23T22:29:03.841Z-2wkt897lc06",
   "lease_epoch": 16,
-  "checkpoint_seq": 3,
-  "previous_checkpoint_commit_sha": "8592ab34d00b7acda85ceeefcd74b2e4d20e5e5b",
+  "checkpoint_seq": 4,
+  "previous_checkpoint_commit_sha": "2a51aa70affbc0d4b3a0feb46c6208da8b4123ac",
   "knowledge_units": [
     {
       "id": "U1",
@@ -49,14 +49,20 @@
     {
       "id": "U5",
       "title": "自然键、代理键、UUID、精确金额/时间/审计（五–六）",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "序列回滚/提交顺序、RFC9562 v4/v7布局与PG17版本、技术键/业务键；金额边界、舍入与BigDecimal比较/除法、Madrid DST查询、软删除部分唯一与历史引用/审计事务",
+        "OpenJDK 21.0.13.1实际运行MoneyDemo输出通过，Python3.12.16 zoneinfo验证23/25小时与重复02:30，SQLite 3.55.0软删除复用与恢复冲突断言通过；PG专有行为仅官方文档核验"
+      ]
     },
     {
       "id": "U6",
       "title": "版本迁移并发、实际选型与故障定位（七–八）",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "兼容写入前置、旧读/双写/越权写/版本CAS回填与检查点、NOT VALID/VALIDATE/SET NOT NULL/CONCURRENTLY锁边界、不同读取约束推算和定位错误JOIN/重复",
+        "SQLite临时库两连接按时序复现过期版本CAS=0、当前2800分、首次回填1及重复0、未填数0；PG DDL及实际负载未运行"
+      ]
     },
     {
       "id": "U7",
@@ -66,10 +72,8 @@
     }
   ],
   "pending_issues": [
-    "U5 类型/身份/审计",
-    "U6 迁移与工程选型",
     "U7 面试/自测和最终审查"
   ],
-  "next_action": "下一步五–六节，ID生成/金额精度/业务时区/软删除可推演场景。",
+  "next_action": "下一步面试追问、扫雷推演、来源及全文逐节审查。",
   "final_review": "PENDING"
 }
