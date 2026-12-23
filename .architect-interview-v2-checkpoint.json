@@ -3,11 +3,11 @@
   "path": "04-Java后端架构/03-API设计/05-REST、GraphQL、gRPC与异步API的选择.md",
   "base_commit_sha": "1f569932a36c4fdff75d443d92ae0de6685f7e87",
   "base_blob_sha": "68ca896b7896d06ac6dd24eaa4220e46b9c5a581",
-  "draft_blob_sha": "64d9c71aa712b819b82dcdcf7b8afed1ade00dd3",
+  "draft_blob_sha": "058dca846be2af5cbb8c769bc613b2d9834d9cf3",
   "run_token": "v2-2026-12-23T20:33:44.860Z-1fmuxterubcj",
   "lease_epoch": 15,
-  "checkpoint_seq": 4,
-  "previous_checkpoint_commit_sha": "865f32cb54872c48623985e6879e74703458ae21",
+  "checkpoint_seq": 5,
+  "previous_checkpoint_commit_sha": "8930340adecede5adf88a1895fdafbbe40315888",
   "knowledge_units": [
     {
       "id": "U1",
@@ -52,8 +52,13 @@
     {
       "id": "U5",
       "title": "异步 API: 状态/事件、Outbox、交付、积压、契约（第五节）",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "202实际报文、任务状态/重领/取消/幂等/权限，Outbox与消费崩溃窗口",
+        "SQLite 3.55.0 / Python 3.12.16 实际rollback、重复接收和原子去重断言；未真实连broker或支付",
+        "Kafka 4.1 offset next位置/组与SQS visibility/receiptHandle官方文档核验；版本快照和增量失败恢复推演",
+        "AsyncAPI 3.0.0 YAML PyYAML 6.0.3实际语法/引用/必需字段检查；未运行规范validator"
+      ]
     },
     {
       "id": "U6",
@@ -69,10 +74,9 @@
     }
   ],
   "pending_issues": [
-    "U5 异步 API",
     "U6 选型/组合/故障",
     "U7 整章验收（含验证说明更新）"
   ],
-  "next_action": "第五节异步：受理、状态机、Outbox与Kafka/SQS确认时机、可恢复消费及契约；随后六七节与整章复审。",
+  "next_action": "第六七节量化选型与故障定位，再改面试题和验证汇总，整章最终检查。",
   "final_review": "PENDING"
 }

@@ -574,6 +574,41 @@ Command（命令）表达希望指定能力执行的意图，例如 GenerateInvo
 
 提交时用幂等键避免请求重传创建两份昂贵报表；客户端轮询设置退避和上限，也可辅以 SSE（Server-Sent Events，服务器通过 HTTP 持续向客户端单向推送事件）提示状态变化，断线后仍以持久任务资源为准。把任务设为 FAILED 不代表此前所有外部效果已回滚，若报表过程中还做了收费等动作，需另有费用状态和补偿规则。这比单纯“丢进队列返回成功”多出状态存储与恢复成本，却让失败能被解释和操作。
 
+#### Scenario：客户端真正如何操作一个异步 API
+
+r-17 是同一用户的一次报表操作 ID，初始任务表无该 ID。约定 POST /reports 的语义是“受理”；只有持久写入 job 和待执行记录后才返回：
+
+~~~http
+POST /reports HTTP/1.1
+Host: api.example.test
+Idempotency-Key: r-17
+Content-Type: application/json
+
+{"month":"2026-11","format":"csv"}
+~~~
+
+~~~http
+HTTP/1.1 202 Accepted
+Location: /report-jobs/j-7
+Content-Type: application/json
+
+{"id":"j-7","status":"ACCEPTED","pollAfterSeconds":2}
+~~~
+
+pollAfterSeconds 是该 API 自定义 JSON 字段，Idempotency-Key 使用与保留期也由本系统契约决定。若接收方没有能力持久受理（例如队列达到硬容量且数据库拒绝写入），返回相应 503/429 或明确失败，不发 202 伪造任务。客户端按建议间隔 GET /report-jobs/j-7：
+
+| t | 持久 job 状态 | 操作/结果 |
+| --- | --- | --- |
+| 0s | ACCEPTED | 创建 job + Outbox 同事务提交 |
+| 2s | RUNNING | worker 以条件更新 ACCEPTED→RUNNING 抢占任务 |
+| 4s | RUNNING | 客户端查询仍返回 200、status=RUNNING |
+| 6s | SUCCEEDED | 文件完成、可读，保存受权下载引用和终态 |
+| 8s | SUCCEEDED | 200，body 包含 resultUri；下载仍重新校验权限 |
+
+若 202 响应断开，客户端重发相同 r-17、相同参数，返回同一个 j-7，不重新创建任务；同 ID 改为另一月份应报告冲突，例如 409。worker 崩溃后若一直保持 RUNNING，需有执行 lease/heartbeat 和重领策略；不能仅靠状态名检测崩溃。假设 lease 10s 到期后第二个 worker 重领，旧 worker 迟到写入时应比较 attempt/version/lease token，只有当前拥有者可写 SUCCEEDED；外部文件写入则用幂等路径或版本化结果，防止旧 worker 覆盖。若生成文件成功但终态写入失败，恢复先查证文件是否完整，必要时补状态，而非无条件再次收费。
+
+取消可扩展为 POST /report-jobs/j-7/cancel，服务端条件推进 RUNNING→CANCEL_REQUESTED，worker 确认停止后才 CANCELLED；如果 SUCCEEDED 已先提交，取消返回已完成/冲突而不是承诺撤回文件。用状态资源表达竞态而非只返回布尔值。
+
 ### 5.2 Outbox 与消费幂等解决两个不同崩溃窗口
 
 问题一：数据库提交订单后进程崩溃，事件没发出；若先发事件再写库，又可能产生订单不存在的幽灵事件。Outbox（事务发件箱）把订单和待发消息写入同一个本地数据库事务，独立转发器持续发送待发记录。转发器在代理已接受后、标记已发之前崩溃，仍可能重复发送，所以它解决数据库与事件的可靠衔接，不消除重复。
@@ -592,6 +627,53 @@ acknowledge message
 
 这里仅保护同一数据库内的修改。事务中调用外部支付后本地回滚，并不能撤回支付；需外部幂等键、持久操作状态、结果查证或业务补偿。Kafka 的事务与恰好一次能力有具体覆盖范围，不能扩张为任意数据库、邮件和支付都全局恰好一次。SQS 标准队列则明确要求应用容忍重复。业务效果的“恰好一次”需要精确定义边界，不能只报一个中间件配置名。
 
+#### Scenario：数据库、代理与消费确认跨越哪些事务？
+
+初始 orders、outbox、processed、invoices 四张表为空。订单 o1、事件 e1，invoice 消费者第一次收到 e1：
+
+| 崩溃点 | 可靠存储状态 | 恢复结果 |
+| --- | --- | --- |
+| 创建订单、Outbox 已 INSERT 但未 COMMIT | 两者都不可见 | 本地事务回滚，不会产生幽灵事件 |
+| 两者 COMMIT 后、发消息前 | o1 与 e1/sent=0 存在 | 转发器扫描待发，发送 e1 |
+| 代理确认后、outbox.sent=1 前 | broker 可能已有 e1，数据库仍 sent=0 | 再次发布相同 e1（可能重复投递） |
+| 消费者插入 processed(invoice,e1) 后、事务未提交 | 业务变更和去重一起回滚 | 重试 e1 应执行实际业务 |
+| 消费者 COMMIT 后、broker ack 前 | 发票与 processed 均存在 | 重收 e1，唯一键控制不再开第二张发票 |
+| ack 后 | 确认推进或消息删除 | 不依靠此前内存状态继续恢复 |
+
+下面是已在内存 SQLite 3.55.0 / Python 3.12.16 验证的 SQL 机制片段（不是 Kafka/SQS/真实支付实验）：
+~~~sql
+CREATE TABLE orders(id TEXT PRIMARY KEY);
+CREATE TABLE outbox(event_id TEXT PRIMARY KEY, order_id TEXT, sent INTEGER DEFAULT 0);
+CREATE TABLE processed(consumer TEXT, event_id TEXT, PRIMARY KEY(consumer,event_id));
+CREATE TABLE invoices(order_id TEXT PRIMARY KEY);
+
+BEGIN;
+INSERT INTO orders VALUES('o1');
+INSERT INTO outbox(event_id,order_id) VALUES('e1','o1');
+COMMIT;
+-- 消费者使用独立本地事务
+BEGIN;
+INSERT INTO processed VALUES('invoice','e1') ON CONFLICT DO NOTHING;
+-- 应用检查上条 INSERT 影响行数：1 才执行下一条，0 为已处理
+INSERT INTO invoices VALUES('o1');
+COMMIT;
+~~~
+
+初次事务用 Python cursor.rowcount 判断去重 INSERT：未提交时模拟 ROLLBACK，再处理成功后重复调用，实际订单回滚时 orders/outbox 行数均为 0、消费回滚后 invoices 行数 0、最终 invoices 与 processed 各只有 1 行；重复插入 affected rows=0 时跳过业务 INSERT。特定关系数据库的 SQL 方言/唯一键冲突语义不同，例如普通 PostgreSQL INSERT 唯一键错误可能使事务进入失败状态，所以不能笼统说“捕获 DuplicateKeyException 然后在同一事务继续”；应使用合适的无冲突插入或明确回滚/查证。若同 ID 携带已变化的载荷，不能静默视为相同事件，生产契约应防止这种冲突。
+
+#### Kafka offset 和 SQS receiptHandle 不同
+
+Kafka 示例（4.1 Java Consumer API）：Topic orders、Partition 0，G-invoice 当前已提交 offset=40（下一条待读）。poll 得到 e1@40、e2@41。enable.auto.commit=false；业务处理 e1 提交后使用 commitSync(Map.of(tp,new OffsetAndMetadata(41)))，表示下次从 41 恢复。具体：
+
+- 若 e1 已成功，offset 仍为 40，consumer 崩溃，重新分配给同组的新消费者从 40 开始；e1 重复，processed 表去重。
+- 若错误地提前 commit offset=42，然后 e2 尚未完成便崩溃，新消费者从 42 开始；e2 可能被跳过，除非另有重放机制补偿。即使 e2 先并行完成，也不能在 e1 未完成时直接提交 42。
+- 独立消费组 G-notify 有自己的已提交位置，可以从 40 读取 e1 发送通知；G-invoice 提交不会推进 G-notify。
+- Kafka 内部事务能把特定 Kafka 输出与消费 offset 放在同一事务，读端使用合适 isolation.level；不能把本例 SQLite 的 COMMIT 自动纳入该事务。
+
+SQS 标准队列示例：t=0 ReceiveMessage 取到 e1，得到 ReceiptHandle=h1，VisibilityTimeout=30s。t=20 消费未完成，t=30 可见性超时到期后另一个 worker 可能收到同一消息并得到 h2。旧 worker t=35 提交后如果使用 h1 删除，不保证消息消失（必须使用最近接收获得的 handle）。应在处理期间用 ChangeMessageVisibility 在符合条件时延长可见性、检查当前执行权；处理提交后用 DeleteMessage(queueUrl, receiptHandle) 删除。即使可见性未到期，标准队列的至少一次语义也要求容忍重复，且延长可见性不是业务锁；业务唯一键仍防并发重复效果。
+
+因此 Kafka 的 offset 是日志位置（提交不删除日志），SQS 的 receipt handle 是某次接收的凭据（删除针对消息，不是提交整个队列位置）；两者与业务 event_id 完全不同。具体分区协调和云资源配置在其他独立章节，本章用它们解释 API 的交付与结果边界。
+
 ### 5.3 乱序、积压、毒消息与最终一致性
 
 假设订单状态事件包含 order_id、event_id、aggregate_version。相同订单按同一键路由到同一 Kafka 分区，有利于保留该分区的顺序，但并行处理、重试主题、多个生产者或迁移都可能改变业务观察顺序，不能省略应用防护。
@@ -604,6 +686,18 @@ acknowledge message
 
 最终一致性（Eventual Consistency）不是“总有一天会对”：需要在故障恢复且处理机制继续工作的前提下收敛。应约定正常完成时间、超时报警、补偿/对账、永久失败终态，以及前台如何显示处理中。读模型落后时，写后读取可返回权威结果、操作回执，或显式版本水位；不要让用户把暂时未显示误认为操作丢失而重复提交。
 
+#### Snapshot 与 Delta：为什么不能统一“只接收新版本”
+
+| 到达次序 | 快照 consumer 初始 v10=PENDING | 增量 consumer 初始 v10=100 |
+| --- | --- | --- |
+| v12 | CANCELLED，允许原子更新到 v12 | -20，但 v11 缺失，不能直接推进 |
+| v11 | PAID，被 WHERE version < 11 条件拒绝 | +50，应用后变 150/v11 |
+| 重放 v12 | 同版本重复，忽略 | 此时才应用 -20，变 130/v12 |
+
+快照策略能跳过旧事件的前提是 v12 本身描述完整目标状态，并且不要求每个中间变更的独立副作用；增量的正确性依赖前序状态，直接忽略缺口会得到 80 而非 130。一个常见原子快照更新是 UPDATE order_view SET state=?, version=? WHERE order_id=? AND version<?，影响行数 0 可能是版本不满足或记录尚不存在，必须区分初始化与旧版本。增量条件应为 version = incoming_version-1，失败后识别是重复还是缺口，再补读。
+
+若每 5 分钟固定清理 120000 消息、流入 400/s 仍在继续，800/s 处理能力恰好需要 300s；将两个消费者增加到四个只有在分区/下游连接/业务键并行度足够时才近似提高处理速度。若 Kafka 只有两个分区，一个组中最多两个消费者同时拥有分区，其余实例可能空闲；用 CPU 扩容不一定有效。已过期报表或无法解析的事件应进可诊断的终态，不能把 offset 前移与业务成功划等号。
+
 ### 5.4 异步契约、Schema Registry 与安全
 
 建议消息至少明确事件 ID、业务实体 ID、事件类型、版本、发生时间和载荷。关联 ID 用于连接同一业务过程，因果 ID 指向直接触发该消息的前一操作；它们不替代业务去重 ID。时间戳受时钟偏差影响，不能直接当全局序号。长期流程可能跨多条 Trace，需要保留关联关系，而不是把一个 HTTP 请求无限延长。
@@ -613,6 +707,47 @@ AsyncAPI 文档描述应用的 channel（通道）、message（消息）与 send
 例如给 OrderCreated 新增可选字段通常比删除必需字段风险低，仍要测试老消息重放给新消费者、新消息给旧消费者；金额单位变更即使结构校验通过也不兼容。消息在日志中可能保存数周，迁移时不能只检查当天在线消费者，还要考虑历史数据、回滚版本和离线订阅方。
 
 Topic/Queue ACL（访问控制表）限制谁能发和读，载荷中的 tenant_id 还需可信来源与消费端约束。广播个人数据会增加副本、保留和删除治理成本；应最小化载荷，必要时只给受权引用并由消费者读取。不要把访问令牌塞入长期保存的事件，重放时它既可能失效，也可能泄露权限。
+
+#### 最小 AsyncAPI 3.0.0 契约例
+
+订单服务是发送方，topic orders.created，收到事件的是独立应用。下面 YAML 描述订单服务可发布的消息类型，payload 的 required 不是 Broker 自动执行的校验：
+
+~~~yaml
+asyncapi: '3.0.0'
+info:
+  title: Order events
+  version: '1.0.0'
+channels:
+  orderCreated:
+    address: orders.created
+    messages:
+      event:
+        name: OrderCreated
+        contentType: application/json
+        payload:
+          type: object
+          required: [event_id, order_id, aggregate_version, occurred_at]
+          properties:
+            event_id: {type: string}
+            order_id: {type: string}
+            aggregate_version: {type: integer, minimum: 1}
+            occurred_at: {type: string, format: date-time}
+operations:
+  publishCreated:
+    action: send
+    channel:
+      $ref: '#/channels/orderCreated'
+    messages:
+      - $ref: '#/channels/orderCreated/messages/event'
+~~~
+
+一条符合核心结构的具体载荷：
+~~~json
+{"event_id":"e1","order_id":"o1","aggregate_version":1,"occurred_at":"2026-12-01T10:00:00Z"}
+~~~
+action 从被描述应用视角理解：订单服务 send；发票服务拥有独立契约、相应操作为 receive。channel key orderCreated 是文档内标识，address 才是实际逻辑地址。消息契约还要在实现中约定 partition key/order_id、处理确认、重复 ID、重放窗口与生产者身份。若 v2 增加可选 currency，同时消费者为未知字段使用兼容解析，旧消息仍可消费；若改 aggregate_version 为字符串、删 required 字段或重定义 e1，则需版本迁移而非只修改文档。此示例未连接 broker 或运行 AsyncAPI validator；YAML/引用和载荷结构检查见末尾。
+
+关于版本与 API 核验：[Kafka 4.1 Consumer API](https://kafka.apache.org/41/javadoc/org/apache/kafka/clients/consumer/KafkaConsumer.html)、[SQS Visibility Timeout](https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/sqs-visibility-timeout.html)、[SQS DeleteMessage](https://docs.aws.amazon.com/AWSSimpleQueueService/latest/APIReference/API_DeleteMessage.html)、[AsyncAPI 3.0.0](https://www.asyncapi.com/docs/reference/specification/v3.0.0)。
 
 ## 六、用同一个业务场景比较并组合
 
