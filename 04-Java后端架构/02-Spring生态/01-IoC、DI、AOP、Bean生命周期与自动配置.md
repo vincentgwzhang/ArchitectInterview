@@ -6,6 +6,8 @@ Spring的价值不仅是少写new，而是把对象依赖、创建/销毁、横�
 
 本章以Java17及以上、Spring Framework 6.2、Spring Boot 3.5为解释基线，示例不要求使用最新大版本。Boot3使用jakarta.annotation的生命周期注解，与旧教程javax.annotation不能混用；AOP、生命周期和自动配置内部细节也不可不加版本地泛化。所有通知、订单、指标均为教学案例，不是用户项目。
 
+读完本章，应能独立完成以下推演：① 手写对象图并解释三种注入及候选选择；② 从BeanDefinition、refresh、后处理器推导实际实例和代理身份；③ 画出依赖环、三级缓存与Scope实例变化；④ 推导初始化、启动接流、销毁及并发状态；⑤ 按代理类型、调用入口和Advice顺序判断实际执行链；⑥ 根据类路径、属性、已有Bean确定Boot自动配置是否注册；⑦ 编写隔离测试、消费方测试并从异常和条件报告定位故障。
+
 贯穿案例是订单应用：OrderService依赖通知接口Notifier，默认日志通知可被企业实现替换；容器管理资源，AOP统一观察耗时，业务失败不能因日志切面被吞掉。涉及事务时只解释代理边界，不宣称内存示例已实现真实数据库事务。
 
 ## 一、IoC与DI：控制什么，依赖怎样明确
@@ -374,7 +376,7 @@ JDK动态代理通过接口实现调用转发，消费者应按暴露接口使�
 | 目标类本身final | 可通过接口代理 | 无法正常创建类代理 |
 | 通过代理强制转换目标实现类 | ClassCastException（JDK代理不是该类子类） | 通常可赋值为目标类，但仍不是原对象身份 |
 
-这里的“可”不是必然执行Advice，还取决于匹配、基础设施及真实调用边界。原生Framework根据接口和配置选代理；Boot3.5 AOP自动配置默认倾向CGLIB，可设 `spring.aop.proxy-target-class=false` 采用接口代理（缺少合适接口时仍可能采用类代理）。不要只看配置猜类型；用 `AopUtils.isAopProxy(bean)`、`isJdkDynamicProxy`、`isCglibProxy`、`getTargetClass`诊断。若需要接口代理，依赖声明使用接口，而非要求它能强转private实现。不能在生产为绕开安全/事务直接解包target。
+这里的“可”不是必然执行Advice，还取决于匹配、基础设施及真实调用边界。原生Framework根据接口和配置选代理；Boot3.5 AOP自动配置默认倾向CGLIB，可设 `spring.aop.proxy-target-class=false` 采用接口代理（缺少合适接口时仍可能采用类代理）。不要只看配置猜类型；用 `AopUtils.isAopProxy(bean)`、`isJdkDynamicProxy`、`isCglibProxy`、`getTargetClass`诊断。若需要接口代理，依赖声明使用接口，而非要求它能强转private实现。不能在生产为绕开安全/事务直接解包target。尤其不要把类代理无法覆盖的final方法当成安全的普通转发：代理子类与目标可为两个实例，直接落在代理继承方法内，访问到的字段状态未必等于真实目标；可能出现空值或错误行为。若需要代理该类，避免final业务方法或改用接口代理，并测试实际调用结果。
 
 ### 6.3 自调用为什么绕过
 
@@ -893,43 +895,84 @@ completion=ok
 
 ## 十、启动、代理与条件装配的排障流程
 
-### 10.1 依赖缺失或多候选
+### 10.1 依赖缺失或多候选：还原BeanDefinition到注入点的决策
 
-从第一条根因异常与注入点开始，确认Bean定义是否被扫描/导入、条件是否匹配、包/模块是否正确。检查缺失类型是否实际由代理暴露，或@Bean返回类型过宽使类型推断不充分。多候选先查语义，不能直接开Bean覆盖让启动蒙混过去。
+假设启动时 OrderService(Notifier notifier) 失败。先读最深的 cause 和对应构造器，而不是只读最外层 UnsatisfiedDependencyException（表示一个依赖没解出来）。
 
-循环异常画出最小依赖环，区分业务结构、配置类自调用与基础设施过早创建；构造器循环应优先改职责。测试替身应在配置边界替换，而不是让生产代码主动查一个特殊“testBean”。
+| 实际现象（示意，非日志实录） | 输入状态 | 验证与处理 |
+| --- | --- | --- |
+| NoSuchBeanDefinitionException: Notifier | 默认配置没被导入，且无用户实现 | 查 imports、运行时jar、具体条件；若功能必需就补实现，不把必需依赖改成Optional消音 |
+| NoUniqueBeanDefinitionException: 2 matching beans | emailNotifier 与 auditNotifier 均符合接口，无优先级 | 对照3.1候选表，业务要Email就用明确Qualifier；全局合理默认才用Primary |
+| BeanNotOfRequiredTypeException | 按名称取Bean并要求实现类类型，但最终对象是JDK接口代理 | 按接口注入；如必须调用类特有API，再评估类代理和final限制 |
+| BeanCurrentlyInCreationException | A构造器需要B，B构造器又需要A | 画 A→B→A，构造时尚无实例可早期暴露；拆出协调者/单向端口 |
+| BeanDefinitionOverrideException | 同名不同类型的定义，且不允许覆盖 | 查定义来源与命名；按类型退让不等于任意同名可覆盖 |
 
-### 10.2 代理行为未生效
+多候选时，可在可启动的测试Context检查定义名和类型，例如 `context.getBeanNamesForType(Notifier.class)`；若仅需调查定义而不触发FactoryBean初始化，使用BeanFactory的三参数重载 `getBeanNamesForType(Notifier.class, true, false)`，其中第二个参数允许非singleton，第三个不为类型匹配主动初始化FactoryBean。某些类型因此不能完整推断，不能把空名单当作绝对不存在，也不要在失败的生产Context随意getBean触发更多创建。先用第八节Runner复现最小输入，然后看具体定义的scope、返回类型、qualifier、primary标志。
 
-依次确认对象是否由容器管理、调用者拿到的是代理还是手动new目标、切面/事务/安全基础设施是否启用、Pointcut与注解是否匹配、方法是否对当前代理可拦截、是否自调用。最后再看异常传播、顺序与具体功能限制。
+### 10.2 代理行为未生效：从调用路径而非注解数量定位
 
-初始化中调用、异步回调换线程和直接对象引用都可能绕开预期边界。集成测试应验证实际业务效果，如失败后的数据库状态、安全拒绝时无副作用、指标成功/失败分类，而非只断言对象类名包含Proxy。
+以第九节的Work对象为例，测试只调用 `proxy.outer()`，预期外层计数1、inner计数0，而直接 `proxy.inner()` 可使计数变为2。若线上订单明明有事务注解却提交了半成品，分层核对：
 
-### 10.3 自动配置为何生效或未生效
+1. **入口身份**：从实际调用者取得的引用检查 `AopUtils.isAopProxy(ref)`、`AopUtils.isJdkDynamicProxy(ref)`、`AopUtils.isCglibProxy(ref)`；若不是代理，检查是否手动new、组件扫描、相关事务/AOP基础设施是否注册。手动构造的纯逻辑测试不会自动创建代理。
+2. **匹配与方法**：确认调用的真实方法是否在Pointcut、接口或可覆盖范围；若对象是Advised（并非所有代理都公开此接口），可检查 `((Advised) ref).getAdvisors()`。有Advisor也不代表每个方法匹配。用第六节的final与private对照表排除不可能的拦截。
+3. **调用链**：把 Client→Proxy→Target.outer→Target.inner 记录在测试中，若inner只出现在最后一步，自调用已经解释问题。改为独立协作者后应呈现 Client→ProxyOuter→Outer→ProxyInner→Inner。用同一个异常输入比对事件顺序，不以类名包含Proxy作为验收。
+4. **业务结果**：真实事务测试中在事务方法插入记录后向外抛出运行时异常，再独立查询数据库，观察回滚；若在内部吞异常、异常不符合回滚规则或调用跨线程，则结果可能不同。本章不保证特定数据库回滚，事务传播和配置见[事务专题](04-Spring-Data-JPA、事务传播与连接池.md)。
 
-Boot可通过debug启动日志查看条件评估信息；Actuator的conditions端点展示条件匹配原因，beans和configprops可辅助核对实例与属性。它们有依赖、访问许可及HTTP/JMX暴露条件，不是只装Starter就都向外开放。
+这些诊断API是Spring Framework 6.2语义示例（当前环境未运行）。不要在生产请求中打印参数、凭据或全部Bean引用。日志关联traceId与方法、异常分类，避免将异步任务提交耗时误报为实际完成耗时。
 
-先看候选是否发现，再看每条正/负条件、实际属性来源、用户定义的Bean与配置顺序。某个类路径条件未满足时，不要只问“依赖pom写了没有”，应查运行时最终jar和版本冲突。配置文件内容也不等于生效值，环境变量/命令行等可能改变属性。
+### 10.3 自动配置为何生效或未生效：从候选到运行时
 
-conditions、beans、env/configprops含内部结构或配置相关信息，需认证授权、网络边界与脱敏；不要为了排查把全部Actuator端点公开互联网。Condition Report证明的是装配决策，不证明外部连接、业务授权或数据正确性。
+第八节的应用原本没有用户Notifier，属性默认开启，预期默认日志实现。部署后发现默认消失。按固定顺序检查：
 
-### 10.4 启动脆弱怎样演进
+~~~bash
+# 教学项目构建后在隔离环境执行，非本次已运行记录
+jar tf target/notify-demo-1.0-SNAPSHOT.jar
+# 查最终运行时依赖，而不只是源pom里的声明
+mvn dependency:tree -Dscope=runtime
+# 对实际可执行Boot jar开启条件评估报告（不要在生产长期打开debug）
+java -jar app.jar --debug
+~~~
 
-若@PostConstruct全量拉远端数据导致每次重启失败，先确定无该数据是否允许服务：必需则有界重试、明确失败和可观测启动；可选则允许降级并把状态放进readiness/业务响应。不能静默吞错又宣布ready。
+第一步检查jar里 `META-INF/spring/org.springframework.boot.autoconfigure.AutoConfiguration.imports` 是否存在且包含自动配置全名；如果是Boot可执行jar，资源可能位于嵌套依赖jar，而非外层根路径。第二步确认条件使用的类是否存在于实际运行时类路径。第三步阅读候选及positive/negative matches。
 
-将预热移到后台会改变接流时数据可用性；拆分初始化任务还要管理取消、重复启动、并发刷新和停机顺序。Spring提供生命周期工具，最终责任仍在应用契约。架构价值是降低启动级联故障，同时保留真实健康信号。
+| 观测 | 推论与下一步 |
+| --- | --- |
+| 自动配置未出现 | 候选清单未打包、类名拼错、被exclude或根应用未启用EnableAutoConfiguration；先检查发现阶段 |
+| 自动配置中的类路径条件不匹配 | 缺少可选类或版本；最终部署包与测试classpath可能不同 |
+| 属性条件不匹配且配置文件写true | 查看有效Environment值，可能被命令行、环境变量等更高优先级来源覆盖 |
+| MissingBean负匹配，报告已有企业Notifier | 正常退让，不修复；检查该实现是否满足契约 |
+| 条件全部匹配但实例创建异常 | 定义注册成功，不等于构造、绑定和远端连接成功；看BeanCreationException的根因 |
 
-## 十一、Solution Architect视角：哪些机制带来收益，何时过度
+在已部署、受保护的诊断环境，Boot Actuator在安装且允许访问/暴露的前提下提供 `/actuator/conditions`、`/actuator/beans` 和 `/actuator/configprops`。前者看条件结果，第二个看定义/依赖摘要，第三个看类型化绑定情况（敏感值依配置脱敏），必要时由运维通过认证通道查看，不公开到互联网。若Context根本启动失败，HTTP端点也不存在，应从启动debug日志和Runner入手。报告解释的是定义装配决策，不证明网络、业务授权或发送成功；配置优先级及端点治理见[Boot配置、Starter、Profile与Actuator](02-Spring-Boot配置、Starter、Profile与Actuator.md)。
 
-构造器DI让依赖与替换明确，适合分层和模块演进；但为极小内部实现增加过多抽象，会增加导航成本。把供应商依赖隔离在适配器有意义，给每个无变化的数据类造工厂通常没有同等收益。
+### 10.4 启动脆弱怎样演进：有界初始化与恢复
 
-克制AOP可统一安全与观测，减少重复；过宽Pointcut、过多隐式重试、吞异常与异步计时误差会破坏可靠性。核心业务决策保持显式，把横切契约变成可测试标准，并对性能和高基数指标做预算。
+教学约束：启动要加载500条通知模板，远端每次最多允许2秒等待，接流目标8秒；启动前已有本地一致的上次快照，TTL=30分钟。若@PostConstruct同步重试5次（每次等2秒，不含退避），单是网络就可能耗10秒，超过8秒。实例构建失败时，整个应用可能无法就绪；滚动发布若所有实例共享不健康远端，替换实例接连失败。若改为后台线程直接接流，但本地没有快照，首个通知请求读取空模板，启动成功也是假成功。
 
-自动配置降低多团队接入成本，但默认值、依赖冲突和升级会扩大影响面。可替换默认、关闭开关、类型化验证、条件报告和消费方测试构成治理基础。Starter不是把公司所有平台依赖一次拉进每个服务的理由。
+- 模板是发送必要前提，且本地快照缺失/过期：保留readiness未就绪；2次尝试加短退避放入启动预算，失败则退出或保持隔离重试（明确由部署控制器管理，不无限占用旧实例）。不要以@PostConstruct抛错取代全部健康策略。
+- 模板是必要前提且快照有效：先原子装载不可变快照，再接流；后台刷新在加载和校验全部完成后交换引用。若刷新中途失败，旧版本仍可用，直到过期转未就绪；不允许逐条覆盖共享Map导致读者看到新旧混用。
+- 模板功能可选：只有明确业务允许时降级，并记录功能错误状态；不能宣布通知成功但实际丢失。停机时停止接纳新刷新、等待有限在途工作，超时后取消；持久化可靠任务由业务流程承担，销毁回调不是最后一道可靠提交协议。
 
-AOT/Native Image等部署方式会对动态代理、反射与运行期注册有额外要求，需按目标版本工具链核实并测试；本章不把JVM运行通过直接当原生镜像也通过。选型还要考虑团队调试能力与发布成本，而非只比较启动毫秒数。
+改变条件：没有一份可用旧快照，就不能用“后台初始化不影响启动”作为论证；如果接流目标从8秒放宽到30秒，可以在有界依赖和滚动发布策略验证后选择同步加载。衡量从启动到ready时长、远端失败率、快照年龄及降级请求数，而不是只看进程活着。
+
+## 十一、Solution Architect视角：从已解释的机制选择边界
+
+教学案例：12个订单服务使用同一个通知客户端，其中9个仅需默认日志或标准网关实现，3个需独立供应商适配；只有一类必须保证通知服务可用才能接流。不能假设这12个真实存在。我们把选择与前面机制连起来。
+
+| 选择 | 具体后果 | 何时调整 |
+| --- | --- | --- |
+| 手动构造/构造器DI | 单服务两个协作者，只需两个new和一个接口，测试不启动容器；移植更简单 | 已使用Spring且对象图复杂时，由容器解析并管理资源；为不变值对象增加接口无收益 |
+| Starter+自动配置 | 9个服务省重复装配，3个提供自己的Notifier并触发MissingBean退让；统一契约和测试矩阵 | 只有一个使用方时，显式@Configuration通常更易查；可选依赖隔离，避免所有服务被迫带供应商jar |
+| AOP观测 | 用接口外部调用统一收集耗时和异常；内部直接调用不可见，Future需完成信号 | 业务路由、可见的补偿或真实重试显式建模；高频路径用采样指标而非打印每个参数；不通过AOP隐藏业务状态 |
+| 普通singleton与短Scope | 无状态客户端复用连接；请求身份通过参数传递而非字段；避免每请求建立新连接池 | 请求专用可变对象才选request scope，后台线程显式传递必要上下文或值，不能依赖请求代理跨线程仍存在 |
+
+推广顺序：固定接口与异常语义，先用第八节4个条件测试加独立消费测试作为发布门禁；先部署一个默认消费方和一个自定义消费方，分别验证 `getBean(Notifier.class)` 类型、关闭开关后必需依赖启动失败、实际发送成功与异常传播；再逐批部署剩余服务。依赖若不兼容应保持可回退的旧版本。不要默认import全部公司基础设施；启动条件匹配不意味着全部外部服务健康。
+
+AOT/Native Image是在构建时分析应用并生成相应产物的部署方式；动态类发现、反射或运行时代理注册可能需构建时提示。JVM通过不保证原生镜像运行通过。只有明确启动/内存目标与部署环境支持时，对固定版本执行构建和完整消费方烟测；本章不提前展开Native工具链。
 
 ## 十二、完整面试回答与深入追问
+
+以下均为面试练习题，不是任何公司的官方真题。先尝试口述对象、时序与失败结果，再对照答案。
 
 **问：IoC、DI和Spring容器有什么关系？**
 
@@ -954,6 +997,32 @@ AOT/Native Image等部署方式会对动态代理、反射与运行期注册有�
 **追问：一个计时Around是否能测Future任务总耗时？**
 
 “普通finally只测到方法返回，可能只是提交任务。要在Future完成或Publisher终止时记录成功、异常、取消，同时避免重复订阅和高基数标签。指标边界要写清，不把异步提交时间当业务延迟。”
+
+**问：配置类里有 @Bean A a() 和 @Bean B b()，b()直接调用a()，两个A身份一定相同吗？**
+
+“不一定。Full configuration 默认代理bean方法，b()内部调用a()通常被拦截并向BeanFactory取容器管理的A；在lite模式或proxyBeanMethods=false时，直接方法调用就是普通Java调用。假设a()每次new A，容器外调用又可创建新A，b()持有的A未必与容器的A相同。将b(A a)用作工厂方法，让容器解析参数，可保持身份边界，避免依赖方法增强。”
+
+**追问：如果A是prototype？** “即使走容器，每次解析也可以创建不同对象。Full configuration解决的是调用是否委托容器，不强制作用域变为单例。若singleton B只在创建时取得A，就不会每次使用新A；用Provider延迟解析。”
+
+**问：已有 emailNotifier 和 auditNotifier，两者皆为Notifier；分别用 @Primary、@Qualifier 或 List 注入，会发生什么？**
+
+“若无优先条件，单值依赖存在歧义。把email标Primary后，普通单值选择email；audit的Qualifier能把候选缩到audit，再在该候选集内选取。List<Notifier>一般保留两个符合条件的Bean，不是只留下Primary。若两个都Primary仍可能歧义。泛型如Notifier<Order>这种参数化契约也可参与类型匹配，但容器必须从定义/实现保留足够类型信息。”
+
+**追问：把单值改成Optional能消除两个候选的冲突吗？** “不能。Optional解决零候选时的缺失语义，而不是二选一。若有两个仍无唯一选择，会失败；Provider#getIfUnique才表达无唯一候选时返回空的语义，但要确认业务允许缺失。”
+
+**问：构造器A依赖B、B依赖A，为什么允许循环配置也救不了？换成setter会怎样？**
+
+“构造A必须先解析B，此时A实例尚未产生，不能提供早期引用；循环无法闭合。若双方先能无参构造，再做属性注入，Framework典型允许循环的情况下可借early reference暂时解决部分singleton环；但Boot3.5默认禁止，prototype环、构造器环以及涉及包装一致性的环不保证成功。即使拿到早期A，A可能尚未完成初始化，调用它有风险。优先从依赖方向上去环。”
+
+**问：两个Advice的顺序分别为10与20，业务抛异常时会发生什么？**
+
+“若两者都Around并按顺序嵌套，则10-enter、20-enter、target-throw，之后按内到外传播：20-catch/finally、10-catch/finally。只在proceed返回后记录成功的语句不会执行；finally仍执行。如果20吞异常并返回正常值，10将看到正常返回，这会改变调用者对失败的判断。假定两个都重新抛出异常，调用者看到异常。”
+
+**追问：怎样确保一次操作重试3次而只记录1次业务总耗时？** “让总耗时Advice在重试外层，内部每次attempt计时独立；三次都失败才按总体失败记录。把记录器放重试内层则得到三次attempt数据，不能拿它当最终请求数。重试的事务边界与幂等需单独验证，不能靠顺序保证外部写入不重复。”
+
+**问：给定属性 demo.notify.enabled=false，现有自定义Notifier，自动配置的默认实现是否出现？**
+
+“属性条件已经不满足，因此默认不会注册；用户自己的Bean定义不因为该配置条件失败就被删除。若开关为true，类路径满足且存在自定义Notifier，MissingBean仍使默认退让。自定义实现类型如果隐藏在Object返回签名中，条件可能不足以提前确定；用精确返回类型并用Runner验证，避免把同名覆盖当退让。”
 
 ## 十三、扫雷自测与完整答案
 
@@ -997,6 +1066,18 @@ AOT/Native Image等部署方式会对动态代理、反射与运行期注册有�
 
 不一定。如果通知是应用必需依赖，关闭默认而未提供替代就应暴露缺失。若能力真可选，应用必须显式定义缺失行为与业务契约。自动配置开关不应静默改变必要业务保证。
 
+### 13.11 一个A对象从构造完成到对外可用，@PostConstruct执行时是否一定已由代理替代？
+
+不是。容器通常先建立目标对象，注入属性并经初始化前处理（包括PostConstruct），随后初始化后处理可能返回代理。PostConstruct看到的是初始化对象，不能假定自身调用会经最终代理；循环依赖时早期暴露还会使引用时序更复杂。若要执行依赖代理的操作，使用明确注入的另一个协作者，并在适当启动阶段验证。
+
+### 13.12 两个自动配置分别用同一个MissingBean接口条件，为什么两者不一定都会注册？
+
+因为条件依据处理到当时的BeanDefinition，而非一组一次性并行求值的静态布尔式。若先处理的配置注册了可识别的接口实现，后者能据此退让；若处理顺序或类型可预测性不同，结果可能改变。明确自动配置相对顺序、精准类型并做组合测试；不要用@DependsOn调整定义条件顺序，它控制实例依赖。
+
+### 13.13 为什么第九节实测日志有三次enter而不是四次？
+
+调用者依次执行proxy.outer、proxy.inner、proxy.fail，共三次经过InvocationHandler。outer内部的inner发生在目标对象上，不经过handler。target的final方法仍是接口代理转发目标，因此第二个直接调用会被拦截。fail也经过handler，finally执行并抛原业务异常。不能把Target.inner执行两次等价为Advice执行两次。
+
 ## 十四、复习连接与速记
 
 DI描述对象需要谁，Scope决定实例边界，生命周期规定何时初始化和释放，AOP规定哪些调用经过横切行为，自动配置决定什么条件下提供默认实现。把五者连接起来，才能解释“对象存在但代理没生效”“定义有了但依赖选错”“关闭配置后业务不能启动”。
@@ -1005,13 +1086,19 @@ DI描述对象需要谁，Scope决定实例边界，生命周期规定何时初�
 
 ## 十五、来源与验证记录
 
-核查日期：2026-11-11。Framework内容限定6.2、Boot限定3.5；已核查固定版本文档，避免无版本URL跳到7.x后混用。正文足以理解和作答，来源仅供核验。
+核查日期：2026-12-23。Framework内容限定6.2、Boot限定3.5；本次直接核验Framework v6.2.0与Boot v3.5.0的官方源码及Boot 3.5文档，避免无版本URL混入其他大版本。部分旧版Framework参考手册直连在当前检索环境不可读取，保留其版本链接供读者可选追溯，机制以固定版本官方源码核对。正文足以理解和作答，来源仅供核验。
 
 - [Framework6.2依赖注入](https://docs.spring.io/spring-framework/reference/6.2/core/beans/dependencies/factory-collaborators.html)、[容器扩展点](https://docs.spring.io/spring-framework/reference/6.2/core/beans/factory-extension.html)与[Java配置](https://docs.spring.io/spring-framework/reference/6.2/core/beans/java/basic-concepts.html)。
 - [Framework6.2生命周期](https://docs.spring.io/spring-framework/reference/6.2/core/beans/factory-nature.html)、[Scope](https://docs.spring.io/spring-framework/reference/6.2/core/beans/factory-scopes.html)与[AOP代理](https://docs.spring.io/spring-framework/reference/6.2/core/aop/proxying.html)。
 - [Boot3.5创建自动配置](https://docs.spring.io/spring-boot/3.5/reference/features/developing-auto-configuration.html)：候选、条件、属性与测试机制。
 - [Boot3.5 Actuator端点](https://docs.spring.io/spring-boot/3.5/reference/actuator/endpoints.html)：conditions、beans及配置观测与暴露边界。
 
+- [Framework v6.2.0 AbstractApplicationContext](https://github.com/spring-projects/spring-framework/blob/v6.2.0/spring-context/src/main/java/org/springframework/context/support/AbstractApplicationContext.java)：refresh、后处理器与关闭阶段。
+- [Framework v6.2.0 AbstractAutowireCapableBeanFactory](https://github.com/spring-projects/spring-framework/blob/v6.2.0/spring-beans/src/main/java/org/springframework/beans/factory/support/AbstractAutowireCapableBeanFactory.java)、[DefaultListableBeanFactory](https://github.com/spring-projects/spring-framework/blob/v6.2.0/spring-beans/src/main/java/org/springframework/beans/factory/support/DefaultListableBeanFactory.java)、[DefaultSingletonBeanRegistry](https://github.com/spring-projects/spring-framework/blob/v6.2.0/spring-beans/src/main/java/org/springframework/beans/factory/support/DefaultSingletonBeanRegistry.java)：创建、候选解析、早期引用。
+- [Framework v6.2.0 ConfigurationClassEnhancer](https://github.com/spring-projects/spring-framework/blob/v6.2.0/spring-context/src/main/java/org/springframework/context/annotation/ConfigurationClassEnhancer.java)：配置类方法拦截。
+- [Boot v3.5.0 AutoConfigurationImportSelector](https://github.com/spring-projects/spring-boot/blob/v3.5.0/spring-boot-project/spring-boot-autoconfigure/src/main/java/org/springframework/boot/autoconfigure/AutoConfigurationImportSelector.java)、[OnPropertyCondition](https://github.com/spring-projects/spring-boot/blob/v3.5.0/spring-boot-project/spring-boot-autoconfigure/src/main/java/org/springframework/boot/autoconfigure/condition/OnPropertyCondition.java)、[ConditionalOnMissingBean](https://github.com/spring-projects/spring-boot/blob/v3.5.0/spring-boot-project/spring-boot-autoconfigure/src/main/java/org/springframework/boot/autoconfigure/condition/ConditionalOnMissingBean.java)：导入流程及条件语义。
+- [Boot3.5 AOP](https://docs.spring.io/spring-boot/3.5/reference/features/aop.html)、[SpringApplication](https://docs.spring.io/spring-boot/3.5/reference/features/spring-application.html)、[应用配置属性](https://docs.spring.io/spring-boot/3.5/appendix/application-properties/)：代理默认设置、启动时序及循环依赖配置。
+
 已原位覆盖原IoC/DI、构造器/字段/Service Locator、完整生命周期与PostConstruct、四类原Scope与共享状态、AOP横切/自调用/final/private、自动配置三类条件/条件报告/Starter属性默认与元数据、循环/歧义/代理/启动脆弱问题。新增完整实验与自测均有解释，未保留原提纲再追加详解。
 
-验证范围：逐节自足性、原主题、代码与版本边界人工核对，Markdown标题/围栏/来源链接检查。当前只有Java运行时，无javac/Maven和Spring依赖，Java、代理实验及ContextRunner测试未编译运行；期望结果不是实测通过，真实事务、WebScope和Starter打包需按正文计划验证。
+验证范围：逐节自足性、原主题、Scenario状态和代码逻辑、版本边界、Markdown标题/围栏/相邻章节链接检查。第9.1节纯Java实验通过OpenJDK 21.0.13.1 source launcher实际运行（退出码0，输出如正文）；使用源码启动器无需单独javac。当前环境未提供Maven或Spring依赖，其他Spring代码、ProxyFactory、ContextRunner、消费入口、真实事务、WebScope和Starter打包均为静态推演及预期结果，未执行，不声称集成测试通过。

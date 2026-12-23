@@ -3,11 +3,11 @@
   "path": "04-Java后端架构/02-Spring生态/01-IoC、DI、AOP、Bean生命周期与自动配置.md",
   "base_commit_sha": "4d1f5be9e2cb12d761f18544b75fb436c283c699",
   "base_blob_sha": "03274021847b8545b8fc8294720ee58a9007444e",
-  "draft_blob_sha": "7a7313b591b8be9fd2f96d31bdf032d34e55d991",
+  "draft_blob_sha": "2909ff7046de6f7056f959e3b0b73a4c347d5bf0",
   "run_token": "v2-2026-12-23T02:33:49.003Z-uj4mk1ix7s",
   "lease_epoch": 6,
-  "checkpoint_seq": 4,
-  "previous_checkpoint_commit_sha": "10232355dc72391b144461faf903da8ef8625e97",
+  "checkpoint_seq": 5,
+  "previous_checkpoint_commit_sha": "d94c0c1366f34235c8607c63d5486d5e787dbac5",
   "knowledge_units": [
     {
       "id": "U1",
@@ -76,19 +76,21 @@
     {
       "id": "U9",
       "title": "工程排障、实验、决策与说明",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "OpenJDK 21.0.13.1 source launcher实际运行纯JDK Proxy/DI/Future断言，退出0，输出manual DI=[order=42], hits=3, proxyIsTarget=false, completion=ok；Spring代理未运行，明确验证边界；依赖、代理、条件装配及启动失败状态推演，固定启动预算/快照例，选型与回退条件"
+      ]
     },
     {
       "id": "U10",
       "title": "面试、扫雷、来源、整章验收",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "逐节阅读1–15，保留原主题与代码；补充明确学习目标、候选/配置/生命周期/代理顺序/条件练习与连续追问，13题自测及答案；对照原文标题、检查完整围栏无重复标题、3个实际存在相对路径、实验源码一致；固定Framework6.2.0和Boot3.5.0官方源码链接、Boot3.5官方文档；如实注明Spring/Maven未执行和旧参考文档检索限制"
+      ]
     }
   ],
-  "pending_issues": [
-    "U9实际实验记录已写入，仍需完成排障；U10面试/全章验收、来源链接"
-  ],
-  "next_action": "第十/十一节诊断与选型完善、面试跟进、来源、全章复核",
-  "final_review": "PENDING"
+  "pending_issues": [],
+  "next_action": "从默认分支最新HEAD核对原blob和所有权，原子发布并读回",
+  "final_review": "PASSED"
 }
