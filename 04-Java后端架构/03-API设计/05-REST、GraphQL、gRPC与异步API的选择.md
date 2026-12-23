@@ -396,6 +396,83 @@ message Order {
 
 强类型减少拼错字段和跨语言手写映射，但引入生成工具、运行库、插件和 SDK 发布管理。团队需锁定相互兼容的版本，审查 Schema Diff，并测试“新服务+旧客户端”和“旧服务+新客户端”，不能只让全部最新版本一起通过。
 
+#### 从 .proto 到线上字节：实际计算
+
+设 Order(id="o1", total_minor=150, currency="EUR")，note 未设置。Protobuf 对非负小整数以 Varint 编码（每字节低七位存数据，第八位表示还有后续字节），字段键由 (field_number << 3) | wire_type 组成。字符串是 wire type 2（长度前缀），int64 是 wire type 0（Varint）：
+
+| 字段 | 键 | 值编码 | 完整十六进制 |
+| --- | --- | --- | --- |
+| id 1 | (1<<3)\|2=10 | 长度 2；UTF-8 "o1" | 0a 02 6f 31 |
+| total_minor 2 | 2<<3=16 | 150=22+1×128，首字节 0x96 含继续位，第二字节 01 | 10 96 01 |
+| currency 3 | (3<<3)\|2=26 | 长度 3；"EUR" | 1a 03 45 55 52 |
+
+一种合法序列化结果为 12 字节（字段顺序不是规范的语义，也不承诺规范化序列化）：
+
+~~~text
+0a 02 6f 31 10 96 01 1a 03 45 55 52
+~~~
+
+若 note 设置为空字符串，末尾可再出现 22 00（字段4、字符串、长度0），共 14 字节。Java 生成代码的 hasNote() 此时为 true、getNote()=""；未设置则 hasNote()=false、getNote() 也可返回 ""。要表达“修改 note 为空”与“不修改 note”，不能只比较 getNote()。对于隐式存在性的 total_minor，缺失与设置 0 通常无法仅靠 getter 区别，不能借此判断是否重置金额。proto3 optional 在 protoc 3.15 起正式支持（3.12 需实验参数）。
+
+如果老契约 field 5 是 string legacy_status，新契约把 field 5 复用给 string delivery_address，老消息里的 "PAID" 会被当成 delivery_address；线格式可解析，却是静默语义破坏。若新字段用 6 并 reserved 5 和原名，旧客户端并不知道新字段但可按旧字段解码，现代二进制运行库一般保留未知字段；转成 JSON 或手工逐字段复制时则可能丢弃它们。不能假设经过所有中间转换后保留。ProtoJSON 默认产生：
+~~~json
+{"id":"o1","totalMinor":"150","currency":"EUR"}
+~~~
+int64 默认以字符串表示，为了避免 JavaScript Number 在 2^53 附近无法区分相邻整数；不是把金额改为字符串后就不需要单位和范围规则。将 total_minor 改名可能保持二进制编号不变，却影响默认 JSON 字段名。改动前分别跑两种表示的消费者兼容测试，以及业务金额单位测试。
+
+#### gRPC 实际传输的是带前缀的 Protobuf 消息
+
+客户端生成的 Stub 把 GetOrderRequest 变成消息，服务路由由 proto package、service、method 组成。原生 gRPC 请求头的一种示意（HTTP/2 伪头，不是可直接发送的 HTTP/1.1 文本）：
+
+~~~text
+:method POST
+:scheme https
+:path /interview.orders.v1.OrderService/GetOrder
+:authority orders.example.test
+content-type: application/grpc
+te: trailers
+grpc-timeout: 200m
+~~~
+
+每条消息以 1 字节压缩标志 + 4 字节网络字节序长度 + 消息体组成。上一条 12 字节 Order 响应未压缩时：
+
+~~~text
+00 00 00 00 0c | 0a 02 6f 31 10 96 01 1a 03 45 55 52
+|  5 字节前缀 |              12 字节 Protobuf              |
+~~~
+
+HTTP/2 DATA frame 边界不等于 gRPC 消息边界，消息可能跨 frame，一个 frame 也可能包含多条消息。真正成功还要等最终 grpc-status（通常位于 trailers；可有 Trailers-Only 错误响应），0 表示 OK。例如 HTTP :status=200 + grpc-status=5 是 NOT_FOUND，不是成功订单。反向代理丢掉尾部或给出 HTTP 错误时，客户端会按实际协议和库映射为错误，不能从中推断服务器业务未提交。
+
+**实际验证**：Python 3.12.16 手写正整数 Varint 与字符串的最小编码，输出并断言上述 12 字节、note 空值补 22 00、5 字节前缀长度为 0c；未安装 protoc 或 gRPC runtime，所以未验证实际生成类的二进制、压缩、网络或未知字段透传。编码规则核验自 [Protobuf encoding](https://protobuf.dev/programming-guides/encoding/)、[field presence](https://protobuf.dev/programming-guides/field_presence/)、[gRPC over HTTP/2](https://github.com/grpc/grpc/blob/master/doc/PROTOCOL-HTTP2.md)。
+
+#### Java 客户端如何使用上述契约
+
+将文件保存为 orders.proto 后，在已配置 protoc 与 grpc-java 生成插件的工程中，Java 消息类和 OrderServiceGrpc 由构建生成（常用 Maven/Gradle 插件调用生成器，不能只生成普通 Java 消息而不生成服务代码）。对本地教学服务 127.0.0.1:50051，可以这样调用；需已生成类型及 gRPC Java 运行库，下列代码未本机编译运行。
+
+~~~java
+ManagedChannel channel = ManagedChannelBuilder
+    .forAddress("127.0.0.1", 50051)
+    .usePlaintext() // 仅本地隔离实验；生产按服务身份配置 TLS
+    .build();
+try {
+    OrderServiceGrpc.OrderServiceBlockingStub stub =
+        OrderServiceGrpc.newBlockingStub(channel);
+    GetOrderRequest req = GetOrderRequest.newBuilder()
+        .setOrderId("o1").build();
+    Order order = stub.withDeadlineAfter(200, TimeUnit.MILLISECONDS)
+        .getOrder(req);
+    System.out.println(order.getTotalMinor()); // 成功时，本例是 150
+} catch (StatusRuntimeException e) {
+    System.out.println(e.getStatus().getCode());
+} finally {
+    channel.shutdownNow(); // 本地一次性实验；生产长生命周期复用 channel
+}
+~~~
+
+channel 承载连接/名称解析/选择可用端点等客户端传输状态；Stub 持有 channel 和调用配置，withDeadlineAfter 返回带新配置的 Stub。不要每个请求新建 channel，连接建立、TLS 握手和资源释放会掩盖 RPC 优势；也不要长期复用同一个带即将到期 Deadline 的派生 Stub。服务端接入方式是实现生成的 OrderServiceImplBase#getOrder(request, responseObserver)，检查授权、执行领域读取、成功调用 onNext(order) 再 onCompleted()，失败调用 onError(Status.NOT_FOUND.asRuntimeException()) 等。不能先 onCompleted 再发送结果。
+
+使用 newStub(channel) 可以得到异步 Stub，用 StreamObserver 接收 onNext/onError/onCompleted，而不是让线程阻塞等待；Unary 仍然只有一次 RPC 结果，不会变成后台持久任务。
+
 ### 4.2 四种调用形态与 Streaming 的容量边界
 
 | 形态 | 消息方向 | 场景与要补的控制 |
@@ -409,6 +486,16 @@ message Order {
 
 长期连接会消耗内存、连接额度和代理状态，且升级时需要优雅关闭与重连分散，避免所有客户端同时重连。双向流两端还需避免互相等待对方读完再发送造成停滞。判断是否需要 Streaming，要看业务是否持续产生结果以及对延迟、重放的要求，而不是因为框架支持就把所有查询改成长连接。
 
+#### Streaming Scenario：消息顺序、流量控制和应用确认
+
+WatchOrder 客户端发送一次 GetOrderRequest(o1)，服务端第1条消息表示 v7，第2条 v8，第3条 v9（版本字段是 WatchOrder 生产契约应增加的字段，此处 v 仅为实验事件标记，现有最小 Order 尚无可恢复游标）。如果客户端已经处理 v7、网络断开，客户端可能没有收到 v8，也可能收到 v8 但来不及持久处理；服务器也不知道客户端应用是否成功消费 v8。重新调用原来的 GetOrderRequest 只有 ID，没有 cursor，不能自动补齐。若只是观察最新状态，可重读快照；若每个状态都不可丢，另定义 last_processed_version、持久事件源和按版本去重。
+
+流量控制：假设某条应用流每秒产生 100 条，每条 10KiB，接收者每秒处理 20 条。即使连接没有丢包，若调用 onNext 不做容量检查且将未发送对象堆在无界缓冲区，按净增长 80 条/秒，30 秒约 2400 条、23.44 MiB 纯 payload，另有对象和编码开销。必须让生产速度受发送能力影响，或按业务选择丢弃可覆盖的中间状态/阻断并重连补读。仅调整 HTTP/2 window 不能消除该差额。
+
+Java 的 CallStreamObserver.isReady() 可判断是否适合继续写而不产生过多内部缓冲；setOnReadyHandler 在从非就绪转向就绪时通知应用。实际实现应保留有界队列，在回调里重新读取 isReady()（通知可能已过时），只在可发送且尚未取消时逐项 onNext。服务端可用 ServerCallStreamObserver 检查取消并注册取消处理；按选定 API 初始化规则注册 handler。发送对象必须串行化（不能多个应用线程无保护地调用同一个 StreamObserver）。接收侧可选手动入站请求数量，request(n) 是允许向应用交付 n 条消息的信用，不是确认这些消息已持久化。详见 [CallStreamObserver API](https://grpc.github.io/grpc-java/javadoc/io/grpc/stub/CallStreamObserver.html)（查阅页面标注 grpc-all 1.86.0，涉及实验性接口，实际使用锁定版本）。
+
+追问：HTTP/2 一个 TCP 连接复用多个流，单条长流是否会占用其他流的业务处理线程？协议允许多路复用，但服务端 Executor、连接级流控、应用 CPU/消息缓冲共享，使长流仍可能影响其他 RPC；不能把不同流当成资源完全隔离。容量测试必须包含慢端、连接上限、流关闭与重连。
+
 ### 4.3 Deadline、取消、重试和业务结果未知
 
 Deadline 是最晚愿意等到的时间点，Timeout 是一段等待时长。gRPC 默认不替应用设定合适期限，应由业务预算显式设置。假设入口预算 300ms，前序已经耗时 80ms，返回编码预留 20ms，下游最多只能使用约 200ms，不能每一跳重新获得完整 300ms。Java 等实现支持传播已有期限，但应用仍应核对上下文和拦截器是否保留它；不是所有语言默认行为相同。
@@ -419,6 +506,46 @@ UNAVAILABLE 可以是瞬时网络或依赖不可用，INVALID_ARGUMENT 是输入
 
 写接口可带 operation_id，并由服务器在持久化事务中去重。第一次提交后响应丢失，第二次携同 ID 查询或返回已记录结果。流式 RPC 中应用已处理若干条后失败，通常要按业务检查点恢复，而不是从头无条件重放。重试责任应集中协调，网关、客户端、服务内三层各重试三次，可能放大到 27 次尝试。
 
+#### Deadline 与 Retry Policy：逐步算出还剩多少尝试
+
+对于上文只读 GetOrder 可用方法级 service config（前提是所用客户端支持并启用相应重试；示意配置，不在真实服务运行）：
+
+~~~json
+{
+  "methodConfig":[{
+    "name":[{"service":"interview.orders.v1.OrderService","method":"GetOrder"}],
+    "retryPolicy":{
+      "maxAttempts":3,
+      "initialBackoff":"0.05s",
+      "maxBackoff":"0.2s",
+      "backoffMultiplier":2,
+      "retryableStatusCodes":["UNAVAILABLE"]
+    }
+  }]
+}
+~~~
+
+maxAttempts=3 包括初次调用，即最多再尝试两次（透明重试另有机制和条件）。假设剩余预算 200ms，忽略抖动、网络调度、退避服务器提示：
+
+- 0–40ms 第一次失败 UNAVAILABLE，仍有 160ms；退避 50ms，第二次 90ms 开始。
+- 90–130ms 第二次同样失败，剩 70ms；第二次退避 nominal 100ms，已超过剩余期限，通常没有第三次完整机会。
+- 若第二次返回 INVALID_ARGUMENT，不符合策略，不重试。若在第一步已经收到响应 headers，调用按 gRPC 重试机制被 committed，不再按该策略重建调用，即使后续失败。
+
+实际退避有抖动、重试节流/服务端 pushback、框架实现边界；上述仅是预算推演。即使第三次时间充足也不应把它套到任意写操作。支付 RPC 的初次尝试可能扣款成功，却以 UNAVAILABLE、DEADLINE_EXCEEDED 或连接错误结尾；若需要重试，必须重用业务 ID 并读回已提交结果。来自服务端的 gRPC status 与客户端因 deadline 本地生成的状态都只是调用观察。
+
+| 常见 Code | 通常怎样处理 | 为什么 |
+| --- | --- | --- |
+| OK(0) | 使用返回值并检查领域语义 | RPC 正常完成但仍可能是明确业务状态 |
+| INVALID_ARGUMENT(3) | 修改请求，不按原参数重试 | 输入无效 |
+| NOT_FOUND(5) | 明确不存在或不可见策略 | 多次立即查询通常无益 |
+| PERMISSION_DENIED(7) / UNAUTHENTICATED(16) | 修复权限或认证 | 不是普通网络瞬时故障 |
+| RESOURCE_EXHAUSTED(8) | 检查限流/资源/配额；符合条件时等待或削峰 | 立即扩大并发可能加重故障 |
+| UNAVAILABLE(14) | 符合幂等与期限时退避重试 | 可能暂时不可用，但不能推断未执行 |
+| DEADLINE_EXCEEDED(4) | 查证写操作，剩余预算允许时有条件地重新发起安全读 | 等待上限不是事务的提交上限 |
+| CANCELLED(1) | 停止无用工作，必要时查证结果 | 取消不是撤销已提交修改 |
+
+如果调用链三层“各重试三次”意为初次加两次，总上界 3×3×3=27；若意为额外三次则上界 4³=64。应明确 attempt 与 retry 的计数口径，把整链路请求 ID 和一次重试预算传下去。
+
 ### 4.4 Browser、代理、安全与真实性能
 
 浏览器通常不能像原生客户端一样直接控制完整的原生 gRPC 传输细节，常需 gRPC-Web 与代理或服务端适配。所用客户端、模式及代理对不同 Streaming 形态的支持必须实测，不能把原生双向流能力直接许诺给 Web。TLS 终止、HTTP/2、超时、消息大小、尾部状态和负载均衡都要在生产链路验证；只在 localhost 通不能证明公网代理支持。
@@ -426,6 +553,12 @@ UNAVAILABLE 可以是瞬时网络或依赖不可用，INVALID_ARGUMENT 是输入
 内部服务也需认证和授权。mTLS（双向 TLS）能验证连接双方工作负载身份，但不自动判断“服务 A 是否可读取租户 B 的订单”；仍要基于可信身份执行业务权限。用户上下文转发要防伪造，不能相信调用方随便填的 tenant-id 元数据。日志应记录方法、状态、延迟和关联 ID，避免原样打印令牌与完整消息体。
 
 Protobuf 的紧凑编码、代码生成和连接复用可能降低某些开销，但“gRPC 总比 REST 快”没有普遍保证。数据库、网络地域、负载、压缩、消息大小和连接数都可能主导延迟。需要比较相同语义和负载下的 p95/p99、吞吐、CPU、内存、网络和运维成本；p99 是 99% 请求不超过的延迟，不能把各阶段 p99 相加当成严格端到端 p99。若瓶颈在慢 SQL，先优化 SQL 通常比换协议更有价值。
+
+#### 浏览器兼容的具体选择
+
+对于官方 grpc/grpc-web 客户端仓库当前说明：Unary 支持 binary grpcweb 与 grpcwebtext；Server Streaming 要使用 grpcwebtext（Base64 表示）；Client Streaming 和 Bidirectional Streaming 尚不属于该客户端当前支持模式。不能把原生 gRPC Java 客户端的四种调用形态套到浏览器，其他实现也需按版本验证。
+
+例如内部 WatchOrder 直接由 Java 使用原生 gRPC，浏览器若只需实时订单状态，可以使用原生 gRPC 到 BFF，BFF 对浏览器暴露 SSE 或 gRPC-Web；若需要浏览器真正双向协作，评估 WebSocket 与应用级协议，而不是宣称全部 gRPC-Web 支持。测试要经过实际入口：HTTP/2 上游、TLS 和 HTTP 状态/尾部状态映射、长连接空闲超时、代理刷新/缓冲是否延迟流式结果、允许的 CORS origin、认证转发与最大消息长度。即使应用返回 200，若代理中断流或丢掉状态也不能计为 OK。官方范围见 [gRPC-Web](https://github.com/grpc/grpc-web)，部署时用所锁定发行版验收。
 
 ## 五、异步 API：用时间解耦换取可追踪的状态与恢复责任
 

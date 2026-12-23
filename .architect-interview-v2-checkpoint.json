@@ -3,11 +3,11 @@
   "path": "04-Java后端架构/03-API设计/05-REST、GraphQL、gRPC与异步API的选择.md",
   "base_commit_sha": "1f569932a36c4fdff75d443d92ae0de6685f7e87",
   "base_blob_sha": "68ca896b7896d06ac6dd24eaa4220e46b9c5a581",
-  "draft_blob_sha": "cbf931ab7e084e967085593432004dc819e9570b",
+  "draft_blob_sha": "64d9c71aa712b819b82dcdcf7b8afed1ade00dd3",
   "run_token": "v2-2026-12-23T20:33:44.860Z-1fmuxterubcj",
   "lease_epoch": 15,
-  "checkpoint_seq": 3,
-  "previous_checkpoint_commit_sha": "df03228c16ca6d8b2db89d19b629f562f5424171",
+  "checkpoint_seq": 4,
+  "previous_checkpoint_commit_sha": "865f32cb54872c48623985e6879e74703458ae21",
   "knowledge_units": [
     {
       "id": "U1",
@@ -41,8 +41,13 @@
     {
       "id": "U4",
       "title": "gRPC IDL 线格式、生成Stub、流、期限与重试、浏览器和代理（第四节）",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "官方 Protobuf encoding/presence/ProtoJSON 与 gRPC HTTP2/Java API/deadlines/retry/web 核验",
+        "12字节线格式及optional空字符串、5字节gRPC帧头 Python 3.12.16 实际计算断言通过；未运行protoc或RPC服务",
+        "Java Stub/channel/服务Observer API、stream恢复/流控、调用与业务状态区分",
+        "Deadline与maxAttempts预算、状态分类、gRPC-Web适用模式及代理边界"
+      ]
     },
     {
       "id": "U5",
@@ -64,11 +69,10 @@
     }
   ],
   "pending_issues": [
-    "U4 gRPC",
     "U5 异步 API",
     "U6 选型/组合/故障",
     "U7 整章验收（含验证说明更新）"
   ],
-  "next_action": "第四节 gRPC：线格式、生成Stub与流、期限/状态/重试、浏览器边界。",
+  "next_action": "第五节异步：受理、状态机、Outbox与Kafka/SQS确认时机、可恢复消费及契约；随后六七节与整章复审。",
   "final_review": "PENDING"
 }
