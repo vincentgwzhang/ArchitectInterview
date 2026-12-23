@@ -124,7 +124,7 @@ OAS 3.1 Schema Object 采用基于 JSON Schema Draft 2020-12 的方言；不能�
 | 否 | type:[string,"null"] | ✓ | ✓ | ✓ | ✗ |
 | 是 | type:[string,"null"] | ✗ | ✓ | ✓ | ✗ |
 
-JSON 中 null 是值，缺失是没有 key；Java DTO 的 String note 可能把两种输入都映射为 null，PATCH 等有不同语义时必须用能保留 presence 的模型或原始对象（不在本章展开补丁设计）。在 3.0.4 可用 `type: string` 与同一 Schema Object 中 `nullable: true`；其他约束仍可能排除 null。将 3.0 文档只改 openapi 字段不够，需迁移方言和验证输入。
+JSON Schema 的 integer 判断的是数值是否为整数（例如 JSON 1.0 也可满足 integer），不是原始 JSON 数字的词法表示；若需要禁止小数点写法需在报文解析或业务层定义额外约束。JSON 中 null 是值，缺失是没有 key；Java DTO 的 String note 可能把两种输入都映射为 null，PATCH 等有不同语义时必须用能保留 presence 的模型或原始对象（不在本章展开补丁设计）。在 3.0.4 可用 `type: string` 与同一 Schema Object 中 `nullable: true`；其他约束仍可能排除 null。将 3.0 文档只改 openapi 字段不够，需迁移方言和验证输入。
 
 如果 Schema 中 limit 是 integer、minimum=1、default=20 且没有列为必填，输入 {} 可以通过；校验完成后仍是 {}，不会凭 Schema 自动变为 {"limit":20}。业务需真正设默认值并测试；添加 required 后 {} 会不合法，default 不救场。example/examples 是有代表性的样本，也不是约束。format:uuid 在 2020-12 通常为注解，实际强制校验依方言/工具配置；必须实测而不是以有关键字就认定 UUID 被校验。
 
@@ -383,16 +383,25 @@ print("query decoding, presence/null, anyOf/oneOf OK")
 
 不要把 Lint 和规范本身混同：operationId 可选，但项目可以要求每个公开 operation 都显式提供；匿名健康检查也可以合法地覆盖顶层认证，而不是给每个端点盲加认证规则。门禁在 PR 报出具体 operation/schema/path，而非只对文件行数或命名评分。比较基线要选仍承诺支持的已发布版本，不只是当前 Git master；若 S0、S1 都受支持，两者均要检查。
 
-一种可实施的 CI 作业（命令为示意，需安装并按项目锁定 OpenAPI Generator 和 oasdiff 的版本，未在本机运行）：把基线已发布制品下载为 baseline.yaml，候选为 openapi.yaml。
+一种可实施的 CI 作业（命令为示意，需安装并按项目锁定 OpenAPI Generator、Spectral 和 oasdiff 的版本，未在本机运行）：把基线已发布制品下载为 baseline.yaml，候选为 openapi.yaml。以 Spectral 为例，.spectral.yaml 可以从预置 OAS 规则开始，再明确项目规则和允许的例外：
+
+~~~yaml
+extends: ["spectral:oas"]
+rules:
+  operation-operationId: error
+~~~
+
+原规范有 getOrder；删除该 operationId 后仍可能是一份合法 OAS，但这个规则应在 operation 位置报告错误。
 
 ~~~bash
 set -e
 openapi-generator-cli version
 openapi-generator-cli validate -i openapi.yaml
+spectral lint openapi.yaml --ruleset .spectral.yaml
 oasdiff breaking baseline.yaml openapi.yaml
 ~~~
 
-第一条记录实际工具版本；第二条只验证描述（工具对 3.1 的覆盖有版本差异，需选支持 3.1 的验证器补全），第三条检查相对于基线的破坏性变化（项目应按锁定版本验证严重度与退出码策略）。CI 要有已知必失败的负例，例如删除 currency，实测工具是否使作业失败；不应把任意非零状态当作可忽略告警，网络、工具运行失败也是缺证据。静态 Diff 不读业务单位和 UI 行为；如果候选所有结构关键词不变，只把 description 的 minor units 改成 major units，也需要明确人工评审与功能验证。
+第一条记录实际工具版本；第二条只验证描述（工具对 3.1 的覆盖有版本差异，需选支持 3.1 的验证器补全），第三条执行显式规则集，第四条检查相对于基线的破坏性变化（项目应按锁定版本验证严重度与退出码策略）。CI 要有已知必失败的负例，例如删除 currency，实测工具是否使作业失败；不应把任意非零状态当作可忽略告警，网络、工具运行失败也是缺证据。静态 Diff 不读业务单位和 UI 行为；如果候选所有结构关键词不变，只把 description 的 minor units 改成 major units，也需要明确人工评审与功能验证。
 
 ### 5.2 生成器怎样从 OAS 产生代码
 
@@ -528,6 +537,8 @@ OrderApi 的 verifier 取该 pact，按每个 Interaction 设置前置状态，�
 状态 fixture 是准备 DB、身份、下游等，不是把期望 JSON 写入 mock Controller。若先运行 read paid order，然后 order not found 未清理 DB，就会依赖执行顺序；并行验证还可能互相删 fixture。每个交互具备独立数据空间或串行重置、teardown，不使用生产数据。
 
 Pact JVM provider JUnit 5 扩展的关键 API 是 `@State("...")`（状态名与契约严格对应）、配置待测 HttpTestTarget（真实本地服务端口）、`@TestTemplate` 及 `PactVerificationInvocationContextProvider`，然后 `context.verifyInteraction()` 发实际请求并断言。待测服务可能是本地 Spring Boot 真实 HTTP + 测试 DB；可 stub 第三方下游以稳定前置条件，但若 Repository/安全链一起 stub，证据只覆盖映射等部分，不验证真实 SQL、真实 token 和对象授权。对于动态认证，provider test 可以注入本地测试凭证（不能随便改契约请求、把真实鉴权绕过）。使用经过测试的 token 验证器与受控 test issuer/audience；若刻意替代它，另建真实安全集成测试。契约和测试日志中只用合成数据，绝不发布生产 token/密钥。
+
+对于 Pact JVM 4.4.x 从 Broker 加载的 pact，将 pact.verifier.publishResults=true、pact.provider.version=P11、pact.provider.branch=main（需要 Broker 支持 branch）传给实际测试 JVM，才能把结果与构建绑定；Gradle/Maven 的构建 JVM 不一定自动把 -D 属性传给测试 JVM，需配置 test system properties。若本地测试通过但 Broker 查询 P11 仍未知，首先核对这些参数和发布日志，不要重新标记绿色。
 
 操作顺序：读取契约 → 调用相匹配的 @State fixture → 建实际 HTTP 请求 → 向指定 provider build 发送 → 比状态、header、body/matcher → 上报具体 build 的验证结果。fixture 失败不是“没有找到用户所以正常 404”；该交互不可验证，流水线失败或未知。
 
@@ -690,146 +701,172 @@ can-i-deploy 所需组合来自目标环境实际部署/支持版本及已登记
 
 并发发布的反例：T1 检查 C8 对当前 P11 通过；T2 同时检查 P10 回滚对当前 C7 通过；两边各通过后同时部署 C8/P10，组合实际失败。Broker 矩阵查询与编排部署之间不是跨系统原子事务。对互相依赖的发布/回滚，部署管道需基于共享环境的串行 promotion（或兼容窗口使所有可达组合通过），在真正切流前重查并在部署结束登记。对互相独立应用不必全公司全局串行。Broker 不应被业务请求依赖；它不可达时暂停发布、运行系统仍服务。契约及验证结果发布权限应限 CI 身份，构建 id 与 artifact 不可变，避免凭可变版本号覆盖历史验证证据。
 
-## 8. Mock、Sandbox 与各种测试怎样互补
+## 8. Mock、Sandbox 与各测试层各自负责的失败
 
-| 机制 | 主要证明 | 不直接证明 |
+设目标是让客服 C7 与新 P11 独立发布。用上述已知订单 fixture 划分证据，不按“测试种类越多越可靠”评分：
+
+| 测试位置 | 初始数据/动作 | 能抓到的故障 | 仍无法证明 |
+|---|---|---|---|
+| OAS 校验、Lint/Diff | 规范 S1 与候选 S2、正常/错误 JSON | 引用错误、漏 required、旧保证缩小 | SQL、真实解析 |
+| 消费者 Mock | 模拟已支付 ord-42；真的调用 OrderClient | 路径误拼、默认 header 缺少、客户端错误处理 | P11 是否实现 |
+| Provider Pact | Fixture EUR12.34 → P11 实际请求/响应 | unit 变更、旧字段删除、特定交互状态不符 | 未记录的业务路径 |
+| Provider 功能/数据库、安全集成 | A 与 B 各有记录；以 A 的凭证查询 B | SQL 忘记租户条件、事务/领域不变量失败 | 所有客户端实际如何理解 |
+| Sandbox/E2E | 完整测试环境（网关+测试 IdP+实际服务+DB） | 网关 rewrite、TLS、CORS、真实 token/路由错误 | 任意负载下都可用 |
+| 故障/性能 | 慢 DB、断连接、压测并观测时延与资源 | 超出 deadline、连接池耗尽、取消失效 | 业务不变量自动满足 |
+
+从同一规范生成 Mock 可快速联调，但生成器往往只会从示例返回合法 200；模拟 404、503、长延迟可以验证消费者分支，不会证明真实后端。比照第6节：如果 Mock 每次返回成功，C7 的 503 错误解析完全没有执行过。应加入两个独立交互：未知订单 → 404（显示无记录）；暂时失败 → 503（显示暂不可用，不清空现有有效订单），再单独测网络断连/超时（此时甚至没有 HTTP 响应）。Mock 的 sleep(2s) 也不证明后端数据库取消、线程释放或生产 p99。
+
+Sandbox 是可实际部署和调用的受控环境，与 Mock 区别在于走完整或指定范围的真实基础设施。例如测试 Alice 用 test IdP 发出的 token 访问测试网关，网关把 /api/orders/ord-42 转到 /orders/ord-42。初始环境 P11 和测试 A/B 数据；若 rewrite 少删 /api，直接调用 P11 的 Pact 验证通过，但 Sandbox 得 404。排查先查网关 route 和 upstream status，而不是改 OAS 允许错误路径。Sandbox 应暴露环境构建身份、数据范围、重置策略和与生产差异；支付、消息等副作用仅指向隔离资源，不向真实客户发通知或真实扣款。不要让共享 Sandbox 的状态依赖不受控的别人测试。
+
+CDC 不替代 provider functional test。Pact 捕获“已付款可查询”的交互，不自动证明写接口的余额/库存不变量、幂等同键并发、事务回滚、退款状态机；这些由专门业务测试证明。测试金字塔及其 CI 策略具体划分可见 [持续集成：单元、集成、契约、E2E与性能测试金字塔](../../06-CICD与DevOps/01-持续集成/03-单元、集成、契约、E2E与性能测试金字塔.md)，本章聚焦契约证据的机制而非复述整个测试体系。
+
+## 9. 兼容性判定：请求接受集合与消费者可理解的响应
+
+用 R_old 表示旧协议允许的请求集合，R_new 表示新服务接受的请求集合。想在不升级旧客户端的前提下更新服务，旧合法请求不应因结构变动而变非法，即 R_old 应包含于 R_new（忽略有意的安全紧急变更）。对响应，新服务不应产生旧消费者无法理解的响应；关键是消费方实际接受集合，不一定与开放 OAS 的 Schema 完全相同。
+
+以 S1 单操作为基础考虑候选变化：
+
+| S1 → S2 变化 | 旧端实际行为 | 结论与推导 |
 |---|---|---|
-| OpenAPI 解析/Lint | 描述结构、约定及静态规则 | 服务实际履约 |
-| Schema/兼容 Diff | 可表达结构变化风险 | 单位、默认行为和所有消费者依赖 |
-| 消费者 Mock 测试 | 客户端构造/理解约定交互 | Provider 实现正确 |
-| Provider 验证 | 指定构建满足选中契约 | 未记录交互、真实外部故障 |
-| 功能/数据库集成测试 | 领域规则、持久化与隔离边界 | 所有消费者都能解析 |
-| Sandbox/E2E | 部署链路的代表性真实交互 | 无限负载和所有故障均安全 |
+| 请求新增必填 header X-Channel | 旧 C7 不发送 | 旧合法请求失效；破坏性，先 optional 或单独迁移 |
+| 请求可选 limit 的 maximum 从 100 到 50（假设列表接口） | 旧请求 limit=80 曾合法 | 新拒绝；缩小接受集合 |
+| 读取响应增加可选 discountMinor | C7 只读已知字段，解析器允许未知项 | 对这个客户端可兼容；C8 依赖它以后需先部署提供方 |
+| 同样新增字段 | 某旧消费者严格拒绝未知属性 | 虽是 additive 也失败 |
+| 响应移除 currency | C7 读取币种、D2 不读 | C7 失败；D2 仍通过也不等于履行公开契约 |
+| 响应 state 新值 ON_HOLD | 老 SDK 仅已知 enum | 可能反序列化失败；开放字符串+UNKNOWN 的 C7 可以安全显示未知 |
+| 503 改为 200 + error 对象 | C7 按 HTTP status 分类 | 调到成功解析器或缓存错误结果；破坏错误契约 |
 
-由同一规范生成 Mock 可让前端并行开发，Sandbox 提供受控测试环境与凭证，帮助验证更完整集成。它们应标明模拟数据、支持范围和重置方式，避免被误当生产；真实支付只用沙箱，不在测试中发送真实扣款。
+这里“先 optional”只解决旧请求仍可发；不意味着新消费者自动能读新字段。例：发布 P11 前把折扣字段在 S2 中声明为 optional，C8 若代码写 `response.discountMinor()` 后直接计算金额、未检查缺失，其实际契约应要求该字段。因此仍必须用第7节矩阵控制部署，或 C8 在字段缺失时有经过产品批准的 fallback 并测试。
 
-Mock 可能一直返回一个合法 200，掩盖 404、超时、授权拒绝与未知枚举。需要明确失败场景、延迟和数据状态，但模拟延迟不等于生产性能证明。Sandbox 也可能部署滞后、数据太少或安全配置放宽，必须核对它与生产的差异。
+**结构未变的反例：** 数据源 EUR 12.34 不变，P11 返回 totalMinor=12，整数 Schema 绿；需要以 fixture 的 1234 精确断言；如果业务真的要 major units，应新增名称或新版本、用双读/兼容窗口迁移而非原地改变值含义。类似地，排序默认 ASC→DESC、同步完成→已受理、错误 code 发生变化可能不影响结构，却会改变客户端动作。与兼容迁移、幂等的完整设计见 [前一章：API版本、向后兼容、幂等性与错误模型](03-API版本、向后兼容、幂等性与错误模型.md)。
 
-CDC 不替代 Provider Functional Test：例如库存扣减非负、幂等同键并发、事务回滚和退款状态机需要服务端测试。也不替代少量关键 E2E：证书、网关路径、CORS、身份平台、序列化与网络配置可能在真实链路出错。测试策略按风险组合，不用一个工具宣称删除其他所有测试。
+安全修复不承诺维持错误的放行范围。例如此前 Bob 可看 A，修复后 404，受影响客户端可能报告“变更不兼容”，应明确这是有意收紧错误权限，尽快修复，不为通过旧 Pact 恢复越权。修改测试以反映正确授权需要审批、记录真实风险并沟通，而非把破坏性 Diff 全部关闭。
 
-## 9. Breaking Change：结构、行为与安全逐项判定
+**非结构兼容性：** C7 预算为 300ms、正常处理假设 80ms，P11 为新增折扣字段每次独立查第三方需 250ms（教学假设，不是 benchmark），串行关键路径约 330ms，即使 JSON 完全合法，调用仍可能超时。选择不在默认返回计算该字段、预先准备数据或独立控制其读取路径，或共同调整有界预算并量测，不是规定所有新字段都引入缓存。Pact 未执行性能证明，需覆盖关键路径和慢依赖的性能实验。
 
-请求新增必填、缩小合法范围、禁止原来允许的 null，通常使旧请求失败；响应删除保证字段、改变类型或状态码会破坏读取。响应新增枚举、optional 字段也可能使严格 SDK 失败，不能把任何“添加”一概归为安全。
+## 10. 从设计 PR 到部署：一次有状态的完整发布
 
-改变默认排序、金额单位、错误 code 或同步完成语义，可能在结构不变时破坏业务；新旧 Schema Diff 看不出这些变化。PR 应给具体旧请求/响应与消费者动作的前后对比，解释为什么仍兼容或如何迁移，而不是只写“非破坏性重构”。
+以 C7/P10 已上线、C8 要显示折扣为例。需求约定折扣是订单总额之外准确的最小货币单位 discountMinor，0 表示无折扣。旧 C7 不依赖，P10 没该字段；计划 P11 增加。依照之前知识单元，把流水线工件和门禁串起来：
 
-安全修复有时必须收紧错误放行行为，不能为了兼容保留越权。应明确安全风险、受影响客户端、迁移/应急路径与审计，采用受控流程，而不是把所有授权变化当成无需说明的内部细节。
+| 时刻 | 操作/输入 | 结果与继续条件 |
+|---|---|---|
+| t0 | S1/C7/P10 当前已部署 | 保存稳定 S1 基线和生产部署记录 |
+| t1 | S2 PR 增加 optional discountMinor: integer, minimum:0；说明单位 | OAS/Diff/Lint 通过不等于业务通过；审查旧解析器支持未知字段 |
+| t2 | 固定生成器生成新 SDK、编译 C8；Mock 固定 ord-42 的 totalMinor=1234、discountMinor=100 | C8 客户端根据已同意业务规则显示折扣 EUR1.00；发布 H8 契约 C8（需要 discountMinor） |
+| t3 | P11 实现领域映射；真实状态 fixture 中折扣 EUR1.00 | 验证 C7/H7 和 C8/H8；失败时定位具体交互。另用 DB/权限/负载测试 |
+| t4 | Broker gate P11→production | C7/P11 ✓；若生产还有其他受支持消费者，全部所需组合应通过 |
+| t5 | 部署 P11，全量替换 P10 后记录部署、发布 S2 稳定制品 | 期间不发 C8，因为 P10 可能返回无 discountMinor |
+| t6 | C8 gate→production | 当 P11 已登记且相关组合通过、其他测试完成，发布 C8 |
+| t7 | C8/P11 运行，发现另一个 P11 Bug，评估回滚 | C8/P10 ✗，禁止直接回滚；先做兼容 Hotfix P12 并验证双方，或先让 C8 不再运行且记录状态 |
 
-性能也影响契约：新增昂贵字段让响应超出消费者超时，或 totalCount 造成每页大扫描，可能在生产上失败。规范可以描述预算，但需要真实测量与压测验证，不能因为 response schema 正确就忽略延迟与容量。
+产品要求的字段意义、测试期望、生成输入和发布版本都可回到同一个 PR。不可变 artifact 与测试结果关联，避免测试 A11、部署 A12。一个 PR 对应多个交付制品时，把它们的版本写入 build manifest；基线选的是用户实际使用/承诺支持的规范。把设计预览和稳定发布区分，不可在 t1 提前给接入客户宣告折扣字段可用。契约验证结果与部署记录发布失败应单独告警；若发布结果未知，重试查询具体构建证据，不假设成功。
 
-## 10. 一个从设计 PR 到部署的完整流程
+对外开放 API 无法要求所有外部使用者发布 Pact，仍可使用公开 OAS、版本支持承诺、官方 SDK、多语言代表性客户端回归与 Sandbox；通过客户登记和观测识别迁移风险。没有真实 client coverage 就不能宣称所有未知客户端兼容。CDC 适合有明确消费者、能共同维护交互和独立发布的团队；只有一个紧耦合小模块、随同服务发布且无需异构 HTTP 边界，直接集成测试成本可能更低。对于 GraphQL、gRPC 或异步消息，契约形态和验证工具不同，比较见 [下一章：REST、GraphQL、gRPC与异步API的选择](05-REST、GraphQL、gRPC与异步API的选择.md)。
 
-先用订单查询纵向切片：消费者列实际读取字段和恢复动作，提供方列授权与数据约束。设计 PR 提交 OAS、文字语义、成功和失败示例、版本影响及 Owner；共同评审金额单位、未知状态和 404 隐藏政策。
+## 11. 排障推演：所有检查绿但生产失败，如何定位？
 
-CI 首先固定工具版本并解析/解析引用，检查 Lint、示例和发布基线 Diff。随后生成客户端/服务接口并编译，验证缺失/null、错误解析等边界；实现映射到领域类型，不直接暴露 Entity。规范样例与 Schema 要互相校验，避免样例本身长期错误。
+| 症状（具体观测） | 定位过程 | 纠正和回归 |
+|---|---|---|
+| C7 将 EUR12.34 显示成 EUR0.12，HTTP 200，字段为 12 | 比对 raw response → 消费者显示代码 → fixture DB 金额 → 实际 matcher；若只是 integer，类型通过不能保护单位 | 在真实 P11 将 EUR12.34 映射 1234；已知数据上的精确匹配 + 业务断言，保留 C7 格式化测试 |
+| P12 被部署，旧 C7 读不到 currency，C8 测试都绿 | 查实际产物及 C7 支持版本、Broker selector/矩阵；发现只选择 latest C8 | 修选择策略、验证 C7/P12 才部署；不得擅自删除旧契约 |
+| C8 看见 404，但 Pact 直接访问本地 P11 是 200 | 对比网关 access log、upstream path、token audience、环境真实版本；确定 gateway route 错或 token/主体不同 | 走真实 Sandbox 集成路径并复验；不修改正常交互期待迁就网关 |
+| 跨租户读到 order，Pact 绿 | 确认 fixture 是否覆盖 Bob、Repository 是否 mock、生产 SQL 是否限制 tenant | 添加真实 DB 安全测试（A 查询 B→404），保留对应 Provider State |
+| Provider CI 测试绿、can-i-deploy UNKNOWN | 查 P11 的实际版本 id、publishResults 属性是否传测试 JVM、Broker 是否接收、部署记录是否正确 | 修发布配置并确认结果、重新 gate；不将 UNKNOWN 当 pass |
+| can-i-deploy 绿但 C8 错误率激增 | 核对访问流量是否仍达 P10；新旧版本并存/记录过早；并发部署或回滚 | 恢复兼容路由、停止危险 rollout；确认真实环境状态，串行 gate 与推广过程 |
 
-消费者测试调用真实客户端并发布不可变契约；提供方准备隔离状态、启动真实接口验证选中消费者版本并发布结果。数据库、授权与并发功能测试独立运行；关键 E2E 穿过网关/身份链路。所有结果关联同一个待发布构建，不能拿昨天构建的通过证明今天制品安全。
+每个路径都先明确哪条证据覆盖了哪个对象、哪个构建、哪个请求及其初始状态，不要看到 failed HTTP 就盲目归因为网络，也不要为绿色更改规范为生产当前错误行为。发现敏感数据暴露按安全事件及时止损；采集报文差异时应对 token、PII、订单敏感字段脱敏。
 
-部署前查候选与目标环境/支持发布的矩阵，未知或失败按规则阻断。部署后记录版本，更新 Catalog 稳定制品与环境指向，观测错误/延迟/契约漂移。回滚也需矩阵和数据兼容判断，不能在紧急时刻默认向后随便退。
+## 12. 面试练习：从单个知识点连续追问（非公司官方真题）
 
-外部消费者无法直接提交 Pact 时，可提供公开 OAS、官方 SDK、代表性客户端回归套件和 Sandbox，并结合客户登记与使用观测。CDC 在已知团队间价值高，不能假装能穷举互联网所有客户端。
+### 12.1 概念/对象：OAS 和 CDC 都有 request/response，为什么不能二选一？
 
-## 11. 故障推演：所有契约绿了，生产为何仍然失败
+**回答：** OAS 给接口的输入范围、输出保证、媒体、安全描述以及供工具解析的对象图；CDC 给某消费者版本实际依赖的交互。P11 漏 currency：D2 pact 可能通过，C7 pact 和公开 OAS 均不通过。OAS 对 wrong-unit=12 可能通过，若 pact 固定 fixture 精确匹配 1234 就不通过。因此结构、业务、消费者证据分别存在，不能用任一文件代替其他验证。
 
-教学场景：提供方把金额从分改为元，字段仍是 integer；契约仅用“任意整数”匹配。生成 Mock 与真实接口都通过，消费者却将值再除以 100，显示错误。
+**追问：** Contract First 下还会漂移吗？会。设计 S1 经过评审，P10 的真实序列化可能漏字段；生成代码不能执行正确的业务映射。需从实际构建取 HTTP 响应进行 conformance，并确认发布门户对应 S1。Code First 同样需要把导出制品与外部稳定基线比较。
 
-问题是契约没有表达/断言实际依赖的单位。修复要恢复旧语义或新增明确字段，消费者测试断言真实模型/显示行为；提供方功能测试以业务金额验证序列化。不能为测试绿而把消费者断言也同步改错，必须先确认权威业务含义。
+### 12.2 API/参数推演：query 是 array，为什么改 explode 可能破坏客户端？
 
-另一场景是只验证最新 C8，而生产仍有 C7。P11 删除 C7 依赖字段，latest 验证通过但旧用户报错。修复选取真实支持版本、记录部署关系，并把未验证视为未知。契约文件本身保存正确也不够，选择和门禁逻辑同样是架构的一部分。
+**回答：** form+true 给 `state=PAID&state=PENDING`，form+false 给 `state=PAID,PENDING`。如果服务按重复键绑定数组，而收到单个逗号字符串不拆分，初始两个状态被变成一个未知状态；相同 Schema 数组类型不保证运输编码一致。需测试 URI 实际字节和服务解码结果。
 
-如果接口结构正确但跨租户泄露，说明状态和权限测试不足；若一直 Mock Repository，则它从未验证 SQL 范围。补充不同主体/租户、不可见对象、批量导出与缓存测试。绿色结果必须解释“验证了什么”，不能等同所有风险归零。
+**追问：** 把 path 参数 required 改为 false 呢？OAS path 参数必须声明必填；URL 缺失那一段意味着不同 path 或不匹配该 operation，不等价于 query 缺省。**再问：** 所有相同 Content-Type 头都定义成 parameter？不应；媒体表示用 requestBody/response.content，认证用 security，否则工具不能从正确结构理解报文。
 
-## 12. 面试完整回答与深入追问
+### 12.3 Schema 推演：required=[note]、type=[string,"null"] 时，{} 和 {"note":null} 如何判断？
 
-### 12.1 “Contract First 有什么实际价值？”
+**回答：** 前者缺必需成员，拒绝；后者成员存在、值是允许的 null，通过。若 removed required，则两者都通过；若 type:string，则 null 不通过。default 不自动填充不存在值，Schema validator 不等于对象 mapper。3.0 用同 Schema Object 的 nullable:true，3.1 使用 null 联合类型而非混写。
 
-可表达回答：“它在实现前让消费者和提供方共同确认输入、响应、错误与业务语义，支持双方并行开发。我会把 OAS、示例、文字约束和工具配置版本化，生成边界代码但保持领域模型独立，再用实际接口符合性和消费者契约验证防漂移。成本是治理和同步，所以从真实纵向用例开始，不先写不可实现的大而全规范。”
+**追问：** 为什么同时包含 cardLast4 和 iban 的对象能通过 anyOf 但不能通过 oneOf？因为两个分支都成立，anyOf 要至少一项、oneOf 恰好一项。discriminator 的提示并不能改变这个逻辑；加入互斥 const 或明确禁止另一字段后再验证。
 
-追问：“Code First 就不合适吗？”答案：不是。已有服务可从代码导出，但生成制品必须评审、与稳定基线比较并验证运行行为。关键是明确权威来源与可验证流程，不是选择一个名字后自动获得一致性。
+### 12.4 安全：security 是 [{bearerAuth:[]},{apiKey:[]}]，是否必须携带两个凭证？
 
-### 12.2 “CDC 到底验证谁？”
+**回答：** 否，这是 OR；同一 Requirement Object 内两个 key 才是 AND。Bearer 正常也只验证身份机制的一部分；Bob 跨租户查询时，处理器必须用可信租户与对象可见性过滤。若安全 schema 和 status 都绿却读取他人的订单，错误在领域与 SQL/缓存边界，不在 JSON Schema。
 
-可表达回答：“消费者测试通过 Mock 检查自己的真实客户端能构造请求并理解响应，产生它依赖的契约；提供方验证用对应前置状态调用真实实现，证明某个提供方构建满足这份契约。两边证据与不可变版本进入 Broker，部署前检查目标环境中实际可能共存的版本组合。”
+**追问：** 操作 security:[] 与空 map {} 有何不同？操作级空数组可覆盖全局无需认证；Requirement 列表的一项为空 map 表示匿名也是可选方案。不能为了让 Mock 调用简单就去掉实际接口的认证要求。
 
-追问：“只跑消费者测试为什么不够？”答案：Mock 是按预期返回，生产者即使从没实现该接口也可能通过。必须验证真实提供方，反过来只有服务测试也不能证明客户端实际解析正确。
+### 12.5 Pact 机制：为什么消费者单测断言 1234，供方返回 12 仍然可能通过？
 
-### 12.3 “为什么 CDC 不替代 E2E？”
+**回答：** 消费者 Mock 由例子生成 1234，真实消费者代码能正确解析；pact 的 integerType 匹配规则只要求整数。供方验证不是重跑消费者 UI，而是对 fixture 真实响应应用记录的匹配规则。要保证单位，对已知金额 fixture 用精确值并测试提供方业务映射；动态 traceId 则适合格式匹配。
 
-可表达回答：“CDC 缩小了交互验证范围并提供快反馈，但不覆盖所有业务不变量和部署基础设施。数据库事务、真实认证、网关路由、TLS、故障恢复和性能需要其他层证据。我会用契约覆盖大量已知边界，保留少量关键 E2E 与专门功能/故障测试，而不是用一种测试证明所有东西。”
+**追问：** 为何不把所有字段都检查为精确值？动态的 traceId、时间或生成 id 并非固定，错误锁定示例会导致无意义失败。**再问：** provider @State 直接返回 Pact JSON 呢？测试不再执行真实代码，仅验证复制；应当准备数据，调用真实待测实现，另补安全及真实 DB 测试。
 
-追问：“测试太多如何控制成本？”答案：按失败风险分层，快速结构检查最前，契约只表达真实依赖，昂贵 E2E 选择关键路径。删除重复且无独立证据的检查，不能把关键故障窗口一并删掉。
+### 12.6 Broker 推演：C7/P10 生产，C8/P11 绿，C8/P10 红。部署/回滚次序？
 
-### 12.4 “Breaking Change 怎样识别？”
+**回答：** 先确认 P11/C7 绿，并验证其他仍受支持消费者；部署 P11 直到无 P10 处理请求并登记部署。此时 C8/P11 绿才发 C8。若 C8 已在线，P10 回滚会破坏它，先兼容修复，或确保 C8 真正回退/禁用并完成记录。
 
-可表达回答：“先分别看请求接受范围与响应保证，再看单位、默认、状态码、错误和恢复语义。Diff 找结构变化，消费者测试找真实依赖，业务审查和负载测试补行为与性能。新增字段和枚举也要检查真实 SDK；安全修复允许必要收紧，但应有明确沟通和迁移。”
+**追问：** P12/C8 绿，旧移动端 C7/P12 无结果？不能部署，旧版本仍可用表示未知，不是通过；record-release 不取代旧 release。**再问：** 两个独立管道都 can-i-deploy 绿是否一定安全？若一个发布 C8，一个同时回滚 P10，都基于旧快照，就会产生失败组合；需共享环境部署协调或证明所有混合版本兼容。
 
-追问：“Schema 都没变呢？”答案：金额单位、排序、同步变异步、权限和幂等窗口都可能变。契约必须包含文字和行为测试，不能只比较 JSON 类型。
+### 12.7 工程选择：每次 PR 是否都需要完整 E2E 和生产响应校验？
 
-## 13. 扫雷自测与完整推理答案
+**回答：** 先分辨风险。OAS 解析/Lint/Diff 快速失败，契约测试覆盖已知 HTTP 交互，少量穿过网关+IdP+数据库的 E2E 覆盖部署配置和关键路径，业务/性能测试覆盖独立不变量。复杂 Schema 在每个生产响应上的 CPU 成本需实测；可选择 CI/预生产强校验和生产采样检测。对金融金额或授权不能因契约测试快就取消真实功能及安全集成。
 
-### 13.1 OAS security 写了 Bearer，是否已保证订单只被所有者读取？
+**追问：** 第7节 Broker 不可达怎么办？运行中的服务不应依赖它；部署门禁因缺证据暂停，按恢复流程重查，不能用生产业务路径绕过权限或把 unknown 记录成 green。
 
-没有。它描述认证方案，不执行验签、受众检查或对象政策。实现需验证 Token 和可信租户/主体，数据查询限定范围；测试要包含同角色他人订单与跨租户。
+## 13. 扫雷自测（含答案与理由）
 
-### 13.2 required: [note] 是否代表 note 不能为 null？
+尝试先独立写出结果，再看答案。所有题都基于本章教学数据。
 
-不能单独推断。required 控制成员存在，允许类型控制 null。3.1 可用联合类型表达可空；缺失与 null 要分别测试，不依赖生成器恰好如何映射。
+| 题目 | 答案与推理 |
+|---|---|
+| YAML 可解析但 responses.$ref 指向不存在的 Orders，OAS 能通过吗？ | 应失败。YAML 只构造对象，引用解析还要逐节定位实际 Schema。 |
+| 输入 {}，limit 不必填且 default:20，校验后是什么？ | 仍是 {}；默认值必须由服务或客户端逻辑明确应用。 |
+| Order 有 id/state/totalMinor/currency，另有 unknownFlag:true，原规范允许吗？ | 允许。没有设置 additionalProperties:false；但真实 SDK 可有更严格解析配置。 |
+| state=ON_HOLD 与 totalMinor=9007199254740992 同时出现时，是否有效？ | 无效。state 开放字符串通过；金额超过上界，整个对象不通过。 |
+| currency="ZZZ" 是否保证支持？ | 不保证。正则只检查三个大写字母，需币种领域规则。 |
+| 503 的 JSON Problem.status=404，单独 Schema 可能绿吗？ | 可能，404 落在 400–599 之内；需验证外层 HTTP status 与 body.status 一致。 |
+| generated Java 方法中 getOrder 改 findOrder，URL不变，是否一定兼容？ | 不一定。旧网络客户端可能可用，但调用旧方法的源码若升级 SDK 可能编译失败。 |
+| Provider State 清理漏掉旧 ord-42，预期 404 却返回 200，怎么修？ | 恢复独立 fixture，确认初态和身份，真实请求重新验证；不把 404 断言改为 200。 |
+| provider 收到真实 wrong-unit 值12，消费者的 mock 仍返回1234，会有绿吗？ | 会；宽 matcher 可能绿，模型/展示的消费者单测也可能绿；真实 fixture 的精确金额断言能抓到。 |
+| 生产还存在 P10 的 rolling 实例，P11 的 Broker verification 绿，C8 可开新能力吗？ | 不可保证；同一 C8 请求可能命中 P10。待旧实例不再服务并登记状态后 gate。 |
+| 新的 pending H8 在 P10 失败，但 provider pipeline 绿，C8 可以直接发布吗？ | 不可；pending 只影响提供方构建处理方式，验证结果仍失败。 |
+| 可以把旧消费者契约删除来让 P12 部署通过吗？ | 不应。如果仍受支持，会丢掉真实依赖证据；应按实际部署/支持状态管理，只有退役后更新记录。 |
+| 真实 Provider 验证已通过，是否证明数据库事务及 p99 目标？ | 不证明。验证的交互、隔离范围和负载与这些不变量不同，需要真实数据库、慢依赖和性能实验。 |
 
-### 13.3 example 是 1234，匹配任意整数是否能保护金额单位？
+## 14. 本章实验和验证边界
 
-不能。样例不是完整语义断言，宽匹配只证明数值类型。需明确最小单位并让实际消费者/提供方以业务金额验证解释，不只检查反序列化不报错。
-
-### 13.4 C8 对 P11 通过，当前生产 P10，能直接部署 C8 吗？
-
-不能据此判断。需要 C8 对当前 P10 或实际将共存版本的验证结果；若 P10 不满足，先部署兼容旧新消费者的 P11，再发布 C8，并记录部署关系。
-
-### 13.5 Provider State 直接让 Controller 返回预设 JSON，有何问题？
-
-只证明测试夹具能复现期望，没有验证真实路由、映射与业务读取。应准备前置数据/依赖并调用真实待测实现；必要隔离下游时明确范围，补数据库与权限集成验证。
-
-### 13.6 生成代码为何不直接当 Domain Model？
-
-它服务传输契约和工具，字段与可空策略会随外部 API 改变。直接绑定领域/持久化会把接口变化传到核心模型，暴露内部字段并增加迁移耦合。用适配层明确映射和校验。
-
-### 13.7 Broker 没有失败结果，能否理解为可上线？
-
-不能。缺验证是未知，可能选错消费者、未发布结果或从没测过。门禁需检查具体候选和目标环境/支持发布的完整证据，不能把没有红色当绿色。
-
-### 13.8 Mock 能否证明 p99 延迟和取消释放资源？
-
-不能。Mock 的固定响应和延迟没有真实线程、连接、数据库与取消行为。需要真实负载、慢依赖、断连与资源观测实验；模拟帮助准备客户端恢复，不替代承载证明。
-
-### 13.9 规范与实现不一致，应该总是更新规范吗？
-
-不应。先判断规范是否正确承诺、消费者是否依赖，以及实现是否是 Bug。金额/安全/恢复退化不能通过改文档合法化；合法演进则走兼容评审和迁移流程，保留审计。
-
-## 14. 验收与执行边界
-
-静态检查应覆盖规范版本、内部引用、operationId、路径参数、媒体类型、安全方案与示例。用正确 Schema 方言验证合法响应、字段缺失/null、金额范围和错误结构；验证器支持 format 的方式要明确，不把解析 YAML 成功当 OAS 完整有效。
-
-契约流程验收需证明真实客户端被调用、提供方状态隔离、真实接口执行、结果绑定构建、部署/发布记录可靠、回滚也检查矩阵。负面用例包括选择 latest 漏掉生产旧版、缺验证、状态夹具失败和凭证错误。测试制品与 Broker 不含秘密或生产个人数据。
-
-集成验证覆盖数据库映射、真实安全链、不可见对象、网关错误、故障恢复与关键 E2E。发布 Catalog 的制品摘要应与被验证描述一致，防止文档页面指向与服务实现不同版本。
-
-本次已人工核对原主题覆盖、所有正文小节自足性、示例的 OpenAPI 3.1 语义和工具责任边界。已实际通过 YAML 解析、两个组件的 Draft 2020-12 Schema 自检；合法响应及可省略/可空 note、未知 state/额外字段通过，负金额、超出安全整数上限、错误 note 类型和缺 currency 被拒绝。这是组件级检查，未使用完整 OpenAPI 验证器，不证明所有 OAS 规则；未运行 Pact、生成 SDK 编译、真实 Spring 服务或部署门禁，不把流程伪代码宣称为已运行测试。
+- 第4节实际运行 Python 3.12.16、PyYAML 6.0.3、jsonschema 4.26.0：解析完整 YAML 的文档结构，组件 Draft 2020-12 Schema 自检，以及 11 种 Order 响应断言（合法基准、null/缺失、超范围、未知值、错误单位等）；另验证 query 重复键/逗号解码、presence/null 的四组 Schema、oneOf/anyOf 和启用 UUID FormatChecker 的差异。URI 可选 checker 未安装，相关 format 断言不运行；不误报其已通过。
+- 第6节的独立标准库 loopback HTTP 实验实际执行成功：真实 HTTP 客户端正确请求/错误路由、provider fixture 测试认证/不可见状态、错误单位的两种 matcher 结果明确。该简化 fixture 无 DB、完整 OAS 合规 Problem、真实 JWT、Pact 格式和 verifier，不是 Pact 框架验证。
+- 本次环境没有完整 OpenAPI 规范验证器、OpenAPI Generator、Spectral、oasdiff、Pact JVM/Broker；未运行文档 CLI、Java DSL、真实 Spring 服务、部署或安全链。相关片段为说明 API/config 机制和在预装锁定版本中的落地路径，不宣称运行成功。第7节矩阵是教学推演，不是生产 Broker 返回。性能数值均为假设计算。
+- 逐节复核原主题：契约优先/代码优先、规范对象/请求/错误/认证、开闭状态与单位、Lint/Diff/生成/文档、真实消费者/provider 状态、Broker 部署回滚及 pending、测试分层、兼容性/安全/性能、完整交付、失败案例、自测和追问。原订单查询完整 YAML 保留。交叉引用仅为边界扩展，不代替本章机制。
 
 ## 15. 面试前速记
 
-- OAS 描述结构与交互，业务语义还需文字、不变量和行为测试。
-- Contract First 与 Code First 都要明确权威来源、制品版本和实现符合性。
-- required 是存在，null 是值类型，default 不自动执行业务默认。
-- 生成代码是边界适配，不是 Entity；工具、模板、输入版本都要固定。
-- 消费者测试验证真实客户端，提供方验证真实实现，两半不能互相替代。
-- Broker 记录版本矩阵，部署看实际共存组合，不只 latest，未知不是通过。
-- Mock 支持并行开发，不能证明授权、数据库、故障和性能。
-- 结构 Diff 加消费者证据，再补行为、安全与性能；绿色结果有范围。
-- API Catalog 关联负责人、稳定制品、环境与弃用，发布和回滚都可追溯。
+- OAS 的核心：object graph、operation/path/template、参数编码、状态→媒体→Schema、security OR/AND。
+- JSON Schema：required 只要求存在；null 是类型；default 不自动写入；anyOf 至少一个，oneOf 恰好一个；额外属性和 format 不能由猜测决定。
+- 校验 200 JSON 只是传输结构；已知 fixture 保护金额语义，真实授权策略保护对象可见性。
+- Contract First 先冻结可实现交互，Code First 从构建导出，二者统一已发布基线、生成版本、运行制品。
+- CDC 两半：消费者运行真实客户端+Mock，provider 准备独立状态+真实 HTTP+匹配规则；example 与 matcher 不同。
+- Broker 关联不可变版本/内容/结果/环境；rolling 完再登记，长期 release 并存，未知或失败不放行；检查和发布之间也有竞态。
+- 请求接受范围不能无意收窄；响应不能让已有客户端读不懂；单位、错误、性能和权限不止 JSON 字段。
+- 各证据各自范围：契约不是 DB、安全链、E2E、负载或故障恢复的替代。
 
 ## 16. 一手来源与版本范围
 
-来源供核验和可选追溯，正文已解释必要概念和推理。OAS 固定在 3.1.1 以避免方言混用，不宣称它是最新版本；Pact/Generator 工具执行应按项目锁定版本验证。
+均供核验；正文已给出核心 API/行为和推演。固定 OAS 3.1.1，比较 3.0.4；JSON Schema 2020-12。工具选项/CLI 按实际锁定版本验证，Pact JVM 片段以官方 4.4.x JUnit 5 文档为参考，Broker 需支持环境及对应 selector、branch/pending 等特性，不宣称所有历史版本均有相同行为。
 
-- [OpenAPI Specification 3.1.1](https://spec.openapis.org/oas/v3.1.1.html)：对象、参数、Schema、安全声明及版本语义。
-- [Pact 官方：How Pact Works](https://docs.pact.io/getting_started/how_pact_works)：消费者测试、前置状态和提供方验证。
-- [Pact Broker：Can I Deploy](https://docs.pact.io/pact_broker/can_i_deploy)：版本矩阵与部署判断。
-- [OpenAPI Generator：Customization](https://openapi-generator.tech/docs/customization/)：模板和生成定制；使用方式依工具版本。
+- [OpenAPI Specification 3.1.1](https://spec.openapis.org/oas/v3.1.1.html)、[OpenAPI Specification 3.0.4](https://spec.openapis.org/oas/v3.0.4.html)：对象、参数、Schema 方言、安全及版本边界。
+- [JSON Schema Draft 2020-12 Validation](https://json-schema.org/draft/2020-12/json-schema-validation)、[Core](https://json-schema.org/draft/2020-12/json-schema-core)：required、类型、组合校验、format/default 语义。
+- [RFC 9457 Problem Details](https://www.rfc-editor.org/rfc/rfc9457)：HTTP 问题表达与应用扩展。
+- [OpenAPI Generator CLI Usage](https://openapi-generator.tech/docs/usage/)、[Java client](https://openapi-generator.tech/docs/generators/java/)、[Spring server](https://openapi-generator.tech/docs/generators/spring/)、[Customization](https://openapi-generator.tech/docs/customization/)：生成命令及受配置影响的行为。
+- [Spectral 官方仓库](https://github.com/stoplightio/spectral)、[oasdiff CLI Quick Start](https://www.oasdiff.com/docs/getting-started)：规则集、结构 Diff 与 breaking 检查。
+- [Pact How Pact Works](https://docs.pact.io/getting_started/how_pact_works)、[Matching](https://docs.pact.io/getting_started/matching)、[Provider States](https://docs.pact.io/getting_started/provider_states)：交互、匹配和状态。
+- [Pact JVM consumer JUnit 5](https://docs.pact.io/implementation_guides/jvm/consumer/junit5)、[provider JUnit 5](https://docs.pact.io/implementation_guides/jvm/provider/junit5)：扩展/DSL/context 和结果上报属性。
+- [Pact Broker Publishing and retrieving pacts](https://docs.pact.io/pact_broker/publishing_and_retrieving_pacts)、[Can I Deploy](https://docs.pact.io/pact_broker/can_i_deploy)、[Recording deployments and releases](https://docs.pact.io/pact_broker/recording_deployments_and_releases)、[Pending pacts](https://docs.pact.io/pact_broker/advanced_topics/pending_pacts)、[WIP pacts](https://docs.pact.io/pact_broker/advanced_topics/wip_pacts)：矩阵、环境、版本选择和分支支持。
