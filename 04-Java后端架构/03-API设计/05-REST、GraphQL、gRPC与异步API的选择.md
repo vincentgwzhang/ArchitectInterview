@@ -196,6 +196,37 @@ query OrderCards($n: Int!) {
 
 领域边界要保留在应用服务：查 Order 时校验主体与租户范围，查 Buyer 时校验是否允许看到该字段。不能把 ORM 全图直接暴露为 Schema，否则一个看似普通关联可能绕过领域授权、引发懒加载扫描或泄露内部字段。客户端能选择字段，不意味着客户端有权定义数据库查询或跨租户读取。
 
+#### 从 HTTP 输入到字段解析的完整路径
+
+假设 orders 表内仅有 o-1（12900，b2）和 o-2（500，b1），买家 b2=Bo、b1=Ann；当前用户可读两笔订单及买家。下列请求使用上一段 Schema，明确指定操作名和变量：
+
+~~~http
+POST /graphql HTTP/1.1
+Host: api.example.test
+Content-Type: application/json
+Accept: application/graphql-response+json, application/json
+
+{"operationName":"OrderCards","query":"query OrderCards($n: Int!) { orders(first: $n) { id totalMinor buyer { id displayName } } }","variables":{"n":2}}
+~~~
+
+~~~json
+{"data":{"orders":[
+  {"id":"o-1","totalMinor":12900,"buyer":{"id":"b2","displayName":"Bo"}},
+  {"id":"o-2","totalMinor":500,"buyer":{"id":"b1","displayName":"Ann"}}
+]}}
+~~~
+
+真实处理链可分为四步：
+
+1. Parse：把查询文本解析成 AST（抽象语法树），缺括号时直接失败，不执行 Resolver。
+2. Validate：使用 Schema 校验 AST，例如把 totalMinor 改为 amountEuro（未声明）会拒绝；对象类型 buyer 必须有子选择集；Int 不能再选子字段。
+3. Coerce variables：将 JSON 变量按声明解析。n 缺失、null 或字符串 "2" 都不能满足 Int!。n=100000 可满足类型，因此额外业务上限必须另外校验。
+4. Execute：orders Resolver 返回列表，订单的 id、totalMinor 可直接读取对象属性；buyer Resolver 读取父对象 buyerId 后加载买家，返回对象再解析其属性。查询的独立字段可并行，不能依赖其书写顺序触发副作用。最终按照响应字段名（有别名则用别名）组装 JSON，同时报告执行期错误。
+
+步骤 1–3 失败属于 Request Error，GraphQL October 2021 规范的错误响应包含 errors 且没有 data；第 4 步某字段失败则是 Field Error，data 项存在（可能为 null），errors 中记录错误位置。HTTP 传输有不同实现：开发时明确协商 media type；GraphQL-over-HTTP 的工作草案区分 GraphQL 响应媒体类型和旧 application/json，不能把草案细节当作核心语言规范，也不能只看 HTTP 状态码。
+
+改变选择集为 orders(first:2){id}，嵌套 buyer Resolver 不需要执行；但 orders Resolver 如果内部无条件 JOIN 买家、加载所有属性，仍然浪费数据库资源。GraphQL 指定的是输出字段，不自动把选择集翻译成最优 SQL；优化要由应用服务、Resolver 或经过授权的查询规划实现。
+
 ### 3.2 N+1、DataLoader 与权限隔离
 
 如果查订单用一次 SQL，20 个订单分别查买家，再发 20 次 SQL，就是 1+N。N 增大时即使单次查询很快，总连接占用和网络等待也会恶化。
@@ -206,6 +237,37 @@ DataLoader 是常见的“收集键 → 批量读取 → 按键还原”的加�
 
 批量化有边界：20 个对象如果来自不同权限域或不同下游，未必能合为一个 SQL。批次太大还会超过参数限制；因此限制每批键数，控制并行批数，对缺失、无权限和依赖失败分别约定语义。变更后若同一请求还要读，必须清除或更新相应缓存，否则会读到请求内旧值。
 
+#### Java 批加载 API 与调度时机
+
+以 java-dataloader 的 DataLoaderFactory/BatchLoader API 为例（以项目锁定库版本为准；下面是未运行的 Java 片段，假设 repo 提供授权批查、ioExecutor 是受限的 I/O 线程池）：
+
+~~~java
+BatchLoader<String, Buyer> batch = keys ->
+    CompletableFuture.supplyAsync(() -> {
+        Map<String, Buyer> byId = repo.findVisibleByIds(tenant, principal, keys);
+        List<Buyer> result = new ArrayList<>();
+        for (String id : keys) result.add(byId.get(id));
+        return result;
+    }, ioExecutor);
+
+DataLoader<String, Buyer> loader = DataLoaderFactory.newDataLoader(batch);
+CompletableFuture<Buyer> a = loader.load("b2");
+CompletableFuture<Buyer> b = loader.load("b1");
+CompletableFuture<Buyer> c = loader.load("b2");
+CompletableFuture<Buyer> d = loader.load("b9");
+loader.dispatch(); // 独立使用该组件时，触发已登记的批工作
+CompletableFuture.allOf(a,b,c,d).join();
+// a=Bo, b=Ann, c=Bo, d=null（缺失，按本例约定）
+~~~
+
+对象关系：loader 是本次请求共享的调度和缓存对象；每次 load 返回 Future，而不是保证立刻执行 SQL。默认启用请求内缓存时重复键通常共享 Future；本例批次含 b2、b1、b9；返回值需要按这三项排列。关闭缓存后，同一批里可能有四项，必须保留重复顺序。若 max batch size=2，唯一键一次收集后分为 [b2,b1] 和 [b9]，把一批 DB 调用变成两批；限制每批参数但总调用次数增加。
+
+在 GraphQL Java 集成中通常每请求建立 DataLoaderRegistry 并将其注入执行上下文，由选定版本的框架负责批调度；字段 Resolver 返回 loader.load(key) 的 Future，而不是立即 join。若在第一个 load 后阻塞等待再让调度器处理，可能因尚未 dispatch 卡住；逐项 load、dispatch、等待又退化成 N 次 RPC。独立示例中的显式 dispatch 是为了说明机制，不建议在每个 Resolver 里这样做。多级嵌套需要后续批次（父值加载完成才知道下一层键），不存在“一次批查所有未知关联”的保证。
+
+同一次请求里若 Mutation 修改 b2 的名字，先前 Future 缓存了 Bo，应在成功修改后 clear("b2")，必要时 prime 新值；否则后续读取还是旧对象。请求结束丢弃加载器，跨请求 cache 需另行设计。
+
+**实际验证范围**：Python 3.12.16 用 [b2,b1,b2,b9] 对无序两行执行真实字典索引和顺序重建，断言得到 [Bo,Ann,Bo,null]。唯一键批次容量 1、2、100 实际分别得到 3、2、1 批。这里只执行了核心对齐/拆批算法，未启动 Java DataLoader、GraphQL Java 或数据库；框架调度按官方说明推演。
+
 ### 3.3 深度限制不足以代表查询成本
 
 一个深度只有两层、却列出十万个订单的查询，可能比深度五层但每层一个对象更贵。治理至少要同时考虑列表上限、嵌套乘数、别名重复选择、批量操作数、昂贵字段和主体配额。
@@ -215,6 +277,21 @@ DataLoader 是常见的“收集键 → 批量读取 → 按键还原”的加�
 Persisted Query（持久化查询）将操作文本登记为 ID 或哈希。只有“生产环境仅允许已审核操作”的白名单策略，才能把未知查询排除；仅仅用哈希减少传输、允许未命中后上传任意文本，不能获得同样保护。参数仍可能造成高成本，所以已登记操作也需分页上限和授权。关闭 Introspection（类型自省）最多减少暴露，不能替代成本与权限控制。
 
 执行阶段再用总 Deadline、下游超时、并发上限与熔断兜底；客户端取消后停止无用工作，并防止“每字段重试三次”造成扇出放大。按操作名或已登记 ID 统计成本、数据库查询数、依赖耗时；不要用任意查询全文当指标标签，既高基数又可能包含敏感值。
+
+#### Scenario：深度相同、别名使负载翻倍
+
+假设 max(first)=50，单操作成本预算 100，成本函数采用上文 1+2 的权重。比较：
+
+~~~graphql
+query TwoLists {
+  recent: orders(first:20) { id buyer { displayName } }
+  another: orders(first:20) { id buyer { displayName } }
+}
+~~~
+
+两个不同响应键 recent、another 各自选择一组字段，估算 2×20×3=120，应在执行前拒绝。即使某些 Resolver 实现能复用部分数据，预算不能默认这种优化存在。若 each first=15，估算 90，可以进入执行；若 first=51，单列表上限先拒绝，即使只选 id。使用相同响应键且满足字段合并规则的重复选择与使用不同别名不是同一情况；成本分析器应基于验证后的字段组、实际参数值及保守扇出计算，不按查询文本长度收费。假设售后接口未来允许订单内 10 个明细并每明细取一个 SKU，20×10=200 个明细的乘数必须计入预算，不能仅看深度。
+
+运行期若 90 成本的查询遇到数据库高延迟，前置预算仍无法保证延迟；再用线程池/连接池隔离、真实取消传播及全局并发控制兜底。对应监控项为订单 Resolver 次数、加载器 requested keys/unique keys/batch count、DB statement count、执行字段错误数，才能判断是查询形状还是依赖异常。上述 120 和 90 是自定义工作量推演，不是实测响应时间。
 
 ### 3.4 部分数据、非空传播与缓存
 
@@ -243,11 +320,44 @@ extensions.code 是本 API 约定，不是核心规范统一业务码。客户�
 
 同一路径 /graphql 上不同查询的内容不同，通用 CDN 不容易只按 URL 直接复用 POST 响应；可以设计已登记 GET 查询、私有响应缓存，或客户端按实体 ID 规范化缓存。缓存键仍需包含变量、身份与影响表示的上下文；实体缓存需处理更新和权限变化。GraphQL 不是不能缓存，而是较多缓存语义需在应用层明确定义。
 
+#### Non-null bubbling：改变一个符号怎样改变响应
+
+沿用两笔订单 o-1、o-2，假设 o-1 的 buyer Resolver 抛出异常，o-2 正常，为突出非空传播，仅查询 id 与 buyer。错误 path 始终指向实际出错字段 ["orders",0,"buyer"]，不能因为整个 data 变 null 就把定位改成根节点。各次使用不同 Schema：
+
+| orders 类型 | buyer 类型 | data 结果（简化） | 原因 |
+| --- | --- | --- | --- |
+| [Order!]! | Buyer | {"orders":[{"id":"o-1","buyer":null},{"id":"o-2","buyer":{"id":"b1"}}]} | buyer 可空，错误在这里停止 |
+| [Order]! | Buyer! | {"orders":[null,{"id":"o-2","buyer":{"id":"b1"}}]} | buyer 非空强制 Order 失效；列表元素可空 |
+| [Order] | Buyer! | {"orders":[null,{"id":"o-2","buyer":{"id":"b1"}}]} | 同上，列表本身也可空 |
+| [Order!] | Buyer! | {"orders":null} | 列表元素不可为 null，整个列表失效；列表可空 |
+| [Order!]! | Buyer! | null | 列表也不可空，错误传播到 data 根 |
+
+最后一种不等于请求未执行；其他 Resolver 可能已经运行，也可能因传播而取消尚未完成的兄弟字段。不同客户端不能把 null 当成一切字段未被请求。若 Buyer.displayName: String! 出错，Buyer 对象首先失效，之后按 buyer/Order/list 的同一规则向上冒泡；errors.path 指向 displayName。
+
+#### Mutation 串行执行不等于事务
+
+假设扩展 Schema：
+~~~graphql
+type Mutation {
+  changeAddress(id: ID!, street: String!): Order
+  reserveStock(orderId: ID!): Boolean
+}
+~~~
+执行 mutation M { changeAddress(id:"o-1",street:"A"){id} reserveStock(orderId:"o-1") }。初始地址 B、库存 0；第一个顶层字段提交地址 A，第二个发现库存不足抛错并返回 null（可空）。结果是 data.changeAddress.id="o-1"，data.reserveStock=null，errors 指向 reserveStock；数据库地址已改为 A。GraphQL 规范串行执行顶层 mutation 字段，未提供跨字段回滚。两个并发 HTTP mutation 也不因单次操作内部串行而自动按到达顺序执行。真正要求地址和库存原子变化时，应设计一个领域 Mutation，并在可覆盖资源范围内建立事务；跨服务则另定义补偿、状态机和幂等。
+
 ### 3.5 Schema Evolution 与订阅边界
 
 演进应先增加新字段，保留旧语义，标记弃用，观测实际操作使用，迁移消费者后删除。新增必填输入会破坏旧调用；输出新增枚举值也可能让旧客户端穷举分支崩溃。已登记操作可在 CI 对新 Schema 做校验，但仅验证语法不足以证明金额单位、排序、权限或运行成本兼容。
 
 Subscription（订阅）让一次操作持续接收源事件并执行选择集，它解决实时通知，不自动提供离线持久保存、重放或恰好一次。使用 WebSocket/SSE 时还要定义连接认证与撤权、重连游标、断线补读、慢消费者和连接资源。若用户离线一天后必须补齐通知，需持久事件或通知表，不能只保留内存中的在线连接。仅需简单单向进度推送时，HTTP SSE 可能比完整 GraphQL 订阅栈更省维护成本。
+
+#### Subscription Scenario：从事件到响应，断线时会发生什么
+
+假设扩展 Subscription 为 orderChanged(id: ID!): Order，客户端订阅 orderChanged(id:"o-1"){id totalMinor}。源事件流依次产生 o-1 的 v7（12900）和 v8（13900），执行器对每个匹配事件重新执行该选择集并推送两个结果。核心 GraphQL 只定义订阅执行；是否使用 WebSocket、SSE、哪种确认协议、如何重新认证，取决于传输和实现。订阅开始时也不保证返回当前快照，客户端可先 Query，再按契约订阅或使用可回放光标避免间隙。
+
+客户端收到 v7 后断网，v8 在断网期间发生。若源是内存 Pub/Sub，重连新建订阅时通常只看到未来事件；v8 不会凭空补给客户端。若需要恢复最新价格而非每个变更，重连先查询权威快照并按版本处理随后到达的旧事件；若必须逐个送达 v8 等历史变化，则消息应包含持久游标/事件 ID，并定义补读与订阅交接方式。订阅不断产生数据，不能无限缓存同一个请求的 DataLoader；需要按事件执行或有界缓存、超时断开慢消费者和权限重新校验。
+
+本节规范核验范围：[GraphQL October 2021 §6 执行、§7 响应](https://spec.graphql.org/October2021/)、[GraphQL over HTTP 工作草案](https://graphql.github.io/graphql-over-http/draft/)、[java-dataloader 官方文档](https://github.com/graphql-java/java-dataloader)（Java API 为官方仓库所述接口形态，非本机编译验证）。
 
 ## 四、gRPC：强契约与流式调用，不能隐藏远程失败
 

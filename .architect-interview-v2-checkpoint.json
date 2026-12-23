@@ -3,11 +3,11 @@
   "path": "04-Java后端架构/03-API设计/05-REST、GraphQL、gRPC与异步API的选择.md",
   "base_commit_sha": "1f569932a36c4fdff75d443d92ae0de6685f7e87",
   "base_blob_sha": "68ca896b7896d06ac6dd24eaa4220e46b9c5a581",
-  "draft_blob_sha": "cd93cd36d59f0d388061e425c6464c6d32263db4",
+  "draft_blob_sha": "cbf931ab7e084e967085593432004dc819e9570b",
   "run_token": "v2-2026-12-23T20:33:44.860Z-1fmuxterubcj",
   "lease_epoch": 15,
-  "checkpoint_seq": 2,
-  "previous_checkpoint_commit_sha": "384b786fe0cf0445d53480ed0c4adc4f947f30db",
+  "checkpoint_seq": 3,
+  "previous_checkpoint_commit_sha": "df03228c16ca6d8b2db89d19b629f562f5424171",
   "knowledge_units": [
     {
       "id": "U1",
@@ -30,8 +30,13 @@
     {
       "id": "U3",
       "title": "GraphQL 类型、执行、加载、成本、非空、订阅（第三节）",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "October 2021规范、GraphQL HTTP工作草案、DataLoader与java-dataloader官方说明核验",
+        "完整请求/变量/响应、请求错误vs字段错误、选择集与SQL边界、真实调度API及N+1",
+        "Python 3.12.16 验证批结果对齐、拆批3/2/1及成本算术；Java/GraphQL运行时未执行",
+        "不同Non-null列表组合、mutation局部提交、别名预算与订阅断线补读推演"
+      ]
     },
     {
       "id": "U4",
@@ -59,12 +64,11 @@
     }
   ],
   "pending_issues": [
-    "U3 GraphQL",
     "U4 gRPC",
     "U5 异步 API",
     "U6 选型/组合/故障",
     "U7 整章验收（含验证说明更新）"
   ],
-  "next_action": "第三节 GraphQL，重点执行请求和非空传播、DataLoader、成本模型及订阅。",
+  "next_action": "第四节 gRPC：线格式、生成Stub与流、期限/状态/重试、浏览器边界。",
   "final_review": "PENDING"
 }
