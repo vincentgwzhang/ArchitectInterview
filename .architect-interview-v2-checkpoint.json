@@ -3,11 +3,11 @@
   "path": "04-Java后端架构/02-Spring生态/03-Spring-MVC、WebFlux与请求处理模型.md",
   "base_commit_sha": "91566b8ebb878a596aa50f4c03c8f226d22481ba",
   "base_blob_sha": "fc3cf2cfa87c39f3e5aa1c5e3deb2e80e3eb2226",
-  "draft_blob_sha": "56f051be8bceca9bebbaeeaf8f7aef99bf0fc889",
+  "draft_blob_sha": "b427dba3fdc48c7d60c1eaefbd4794637a7f46e5",
   "run_token": "v2-2026-12-23T06:30:38.919Z-ie2jd1zw55a",
   "lease_epoch": 8,
-  "checkpoint_seq": 4,
-  "previous_checkpoint_commit_sha": "53510f929655c4e4d32cf76a98f4f632dacbe079",
+  "checkpoint_seq": 5,
+  "previous_checkpoint_commit_sha": "2208f3c000924e61c2b28694ed71d1893926a016",
   "knowledge_units": [
     {
       "id": "U1",
@@ -76,8 +76,10 @@
     {
       "id": "U9",
       "title": "选型、容量与事故排障",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "保留原选型与排障主题；具体CRUD/聚合/SSE、CPU与连接容量推演，event-loop 阻塞事故需求6线程>4，隔离后4下游并发仅20/s，指标和故障复测"
+      ]
     },
     {
       "id": "U10",
@@ -87,8 +89,8 @@
     }
   ],
   "pending_issues": [
-    "U9 容量选型排障；U10 面试、自测、可运行实验与全章检查"
+    "U10 面试、自测已补充；待纳入真实Java实验、框架验证项目及官方源码、全文检查"
   ],
-  "next_action": "U9 实际容量与诊断链，U10 验证发布",
+  "next_action": "U10实验与官方来源、全文检查",
   "final_review": "PENDING"
 }

@@ -786,6 +786,18 @@ R2DBC 与 JDBC 仍共享数据库容量与隔离约束；在单连接事务中 f
 
 迁移可从边缘聚合/流式接口试点，使用明确 API 契约与相同指标比较；不要一开始替换整个持久层。生产验证要观察尾延迟、错误率、CPU、堆/直接内存、连接等待、队列与取消后剩余工作。压测至少包含慢下游、慢客户端、下游错误、突发流量和长时间稳态，平均延迟和单次吞吐峰值不足以决定选型。
 
+**用数值选型，而不是通过技术标签。** 三个假设场景（不做 benchmark 声明）：
+
+| 负载与约束 | 先算的资源 | 决策、反转条件 |
+|---|---|---|
+| 300次/s CRUD，平均 JDBC 持连接80ms，应用CPU约4ms/request，单实例8核，DB连接上限40 | 稳定期需求24个连接，纯 CPU 约1.2核，40/0.08=500查询/s 理想上界 | MVC + 有界连接池/准入；若实际 worker 等 I/O 而内存占用过高，可测 Java21+ virtual threads；请求成对 SQL 或 DB 时延恶化会先撞连接容量，反对仅换 WebFlux |
+| 聚合网关 800请求/s，每个2个非阻塞查询，各平均150ms，同时发 | 理想在途1600×0.15=240个下游请求（另有入口、编解码、TLS）；如果两个服务各只能接100 concurrent，总需求每个120，已经超限 | 无法仅换模型达到800/s；先缓存/批量/限流或扩容，若下游容量满足且高并发 I/O，WebFlux合理；MVC async + WebClient也是低风险试点 |
+| 5000个 SSE 连接，每连接每秒1个200字节帧 | 仅有效载荷约1MB/s、5000 socket+心跳+缓冲；若每连接允许积压100帧，单payload100MB（十进制） | WebFlux降低占等待线程的成本，但慢客户端触发每连接上限和重连；MVC SseEmitter也可行，必须实际比较阻塞写 executor 容量；若每事件需同步 DB 查，5000 query/s可能先摧毁 DB |
+
+若负载为 CPU-bound 800次/s × 20ms CPU =16 CPU核的理论需求，8核无法持续承担，即便有10000个虚拟线程或8个 event loop 也不行；需要减少计算、缓存、水平扩展或有界计算池。不能在 event loop 中直接运行20ms×大量请求长任务；移到 fixed core-sized CPU 池并限制队列，超载拒绝/降级。请求总预算还要计入跨节点调用。
+
+把迁移做成对照实验：保留同样的 ingestion rate（open-loop 压测让慢响应不隐式降低到达率），相同数据、连接/请求预算与错误注入；记录实际到达率、完成率、错误码、p50/p95/p99、CPU核数/使用率、heap/direct bytes、线程数、业务池/HTTP pool pending、在途和取消后资源回收。避免把“客户端压测固定并发，吞吐低导致请求更少”误判为延迟改善。能满足需求且故障可定位的最简单结构优先，不为了 Reactive 而重写稳定 JDBC 服务。
+
 ## 9. 排障推演：上线 WebFlux 后所有接口一起变慢
 
 教学假设：流量未显著上涨，但 p99 延迟上升，数据库活跃连接未满，CPU 也不高。不要立即增加 Netty 事件线程；先取线程栈/采样，检查事件循环是否停在 JDBC、锁或阻塞日志输出中。
@@ -796,7 +808,23 @@ R2DBC 与 JDBC 仍共享数据库容量与隔离约束；在单连接事务中 f
 
 修复后重放原故障条件，而不是只跑健康下游；验证限制生效时明确拒绝且错误契约稳定。增加告警应聚焦最老排队时间、池等待、事件循环延迟与取消后工作，而不仅是线程数量。
 
+**用一组自洽假设复盘**（不是实测）。假设4条 event loop，每条平均承载1/4请求；总流量200/s。15% 请求要调用同步认证 SDK，且变慢至200ms，每次占住调用线程。SDK阻塞需求=200×0.15×0.2=6个线程持续忙，已经超过4条 event loop，哪怕其他业务 CPU 为空，系统也无法持续消化。初始 SDK 耗10ms时需求只有0.3线程，因此过去没觉察到错误。即使只有 E0 被阻塞一段时间，其他共享连接亦出现尾延迟；当负载分布到所有 loop，队列增长。此时 CPU低是等待，不代表有可用的事件线程。
+
+排查顺序和预期证据：
+
+| 具体观察 | 如何验证 | 可能反证或下一步 |
+|---|---|---|
+| reactor-http-nio-* 的某几线程停在 SSL SDK Future.get/JDBC/socket read/监视器 | 同一故障窗口取多次 stack/thread dump 或 JFR，结合事件 loop 排队/调度延迟 | 单次采样只是瞬间，锁/CPU密集也会堵；确认阻塞在共享 loop 而非专用池 |
+| SDK 隔离后 event loop 恢复但 legacy-db pending不断增长 | 监控 blocking executor active/queued/oldest wait，DB/HTTP 连接池 pending/active及超时原因 | 只是移动瓶颈；入口准入、限制并发、缩短真实底层等待，不能继续加无限队列 |
+| 所有线程快但 heap/direct memory持续上升 | heap dump 查 List/队列持有、metrics 沿 codec/连接/预取边界，测试环境检查 Netty leak detection | 若只是池内已回收的缓存/分配没有归还 OS，不是必然泄漏；检查存活引用、稳态和 allocator 指标 |
+| timeout 错误升高而后台 query active不降 | 按请求 ID 对齐取消、驱动真正完成/归还连接和 server committed 时间 |取消不是资源完成，限制真实 query time、隔离不可取消 SDK，明确定义 UNKNOWN 结果 |
+| 响应平均变快但完整交付率下降 | 统计 HTTP started vs completed/closed，模拟慢客户端 | 200 status 不能证明 SSE/大响应完整，核对流重连及游标 |
+
+短期修复：把30个/s的认证 SDK 调用放入专用 bounded executor。若第三方仅允许4并发且每次200ms，容量理想20次/s，仍少10次/s；因此应限制承载该 SDK 的请求到不高于实际可持续率（正常方案可暂拒绝其余或降低流量，认证状态不能用“默认允许”降级），同时修下游/缓存合乎安全约定的结果或换非阻塞 API。把 worker 改16并不能扩展下游4并发限制。长期比较 MVC+同步 SDK、虚拟线程、全非阻塞改造，按业务路径测。修复验证：分别注入 SDK 200ms/超时、不回应取消、慢 client、错误响应，在固定到达率下确认无关 endpoint 的 p99、阻塞池 queue 不持续增长，被拒绝请求的状态明确，已提交写操作可查询。用相同负载前后比较，不虚构性能提升幅度。
+
 ## 10. 面试回答与追问
+
+以下均为本章面试练习题，不是任何公司的官方真题。先推演机制，然后给选型条件。
 
 ### 10.1 “MVC 和 WebFlux 怎么选？”
 
@@ -817,6 +845,43 @@ R2DBC 与 JDBC 仍共享数据库容量与隔离约束；在单连接事务中 f
 完整回答：“不能只看接口超时。远端可能已提交，取消也不保证终止服务器执行。写操作应携带稳定幂等键，服务器对相同请求返回同一业务结果；结果未知时先查状态，必要时补偿。时间预算与有限重试保护资源，一致性靠业务协议，不由 WebFlux 或虚拟线程提供。”
 
 追问：“客户端断开后事务回滚吗？”答案：取决于操作是否尚在可回滚事务中及取消怎样传播，已提交事务不能因连接断开撤回。需要明确提交与响应交付之间的窗口。
+
+### 10.4 HandlerMapping、HandlerAdapter、Filter、Interceptor 分别负责什么？
+
+**答案：** 容器先运行 Filter 链，DispatcherServlet 再查 HandlerMapping 得到 handler 和 interceptor；前者决定“谁负责这个请求”，HandlerAdapter 决定按该类型的约定怎样调用（绑定/转换/校验、执行 Controller、处理返回值）。Interceptor 在 handler 周围，Filter 更靠近 Servlet 请求边界。比如 GET /orders/abc 匹配路由后 long 转换失败返回400，I1 pre 可能已跑，Controller 未执行；POST JSON 合法但 quantity=0 时是 DTO 校验错误。F2 若认证拒绝并不调用 chain.doFilter，DispatcherServlet 从未运行。三个失败的原因不同。
+
+**追问：** Advice 能把安全 Filter 的错误自然统一吗？不会，Filter 抛错的位置通常在 dispatcher 之外；要通过安全异常入口、自定义过滤器的错误处理或容器错误映射保证契约，不能认为 @RestControllerAdvice 把所有错误包住。postHandle 能在 JSON 已写后补响应头吗？不能保证，@ResponseBody 的消息转换常在 adapter.handle 中已写入；应该在适合的提交前钩子设置 header。
+
+### 10.5 Callable、DeferredResult 的线程和状态题
+
+**题：** 只有一个 MVC async worker 和一个队列槽，R1/R2/R3 返回 Callable，各需长时间执行，且在前两个未完成时提交第三个。R3 的状态是什么，容器 worker 是否一直等待 R1？
+
+**答：** 原 Servlet worker 启动 async 并返回，不必直到业务 Callable 完成一直持有。R1 获 async worker，R2排队，R3拒绝；拒绝由执行器反馈/异常映射，非天然429。Controller 初次调用只生成 Callable；完成后 AsyncContext.dispatch，MVC 取保存的并发结果完成响应，不再执行业务方法 body。若 DeferredResult 由外部回调 setResult，它不自动申请业务 worker，依赖生产者，且多个回调竞争只接受首次结果。超时后 callback 还可能运行，要独立清理。
+
+追问：为什么两次 filter/interceptor 日志？REQUEST 与 ASYNC dispatch 不等于两个业务请求，按 dispatcher type/async callbacks 与 request ID 关联；超时和 error 也可能没有预期的正常第二次分派，不能双计或漏计。
+
+### 10.6 给定 Reactor 链，两个订阅到底执行几次？
+
+**题：** load 每调用使 count+1；设 count=0，装配 `Mono.just(load())`，没人订阅，count多少？如果改 `fromCallable` 并订阅两次呢？链尾 `publishOn(b)` 可以保护事件 loop 吗？
+
+**答：** just 的 Java 实参先求值，count=1；两个订阅复用该值；fromCallable 装配不执行，两个订阅各执行一次，count=2。publishOn 只影响位置之后的下游信号处理，无法改变已执行的代码。把真正阻塞源延迟包装并在源附近订阅调度；线程容量和底层硬超时另配。即使从 Callable 返回 Mono 再加 subscribeOn，也不保证非阻塞网络回调都执行在该 scheduler。
+
+追问：多个请求共用 `flatMap(..., 2)` 就保证全局最大2个下游调用？不，concurrency 是该外层订阅内部的并行 inner 上限；100订阅可能约200调用，还需共享连接/准入限制。要求按输入顺序且慢头项不能被超越时 concatMap 顺序或 flatMapSequential 保序缓存，代价不同。
+
+### 10.7 WebClient 的超时和 zip 失败题
+
+**题：** HTTP/1.1 池4连接占满、2个 pending 已满，下一次 acquire 是否等100ms？已取得连接后，对端每300ms读一部分而未结束；responseTimeout=400ms 与聚合 Mono timeout=800ms 会怎样？
+
+**答：** 新 acquire 因 pending 槽满可立即失败，不必等 acquireTimeout。已取得连接的另一个请求中，300ms读间隔没越过400ms，response timeout可能一直不报；800ms总 Mono 尚未完成则超时（只约束结果，不代表远端停止或响应写完）。要诊断 pool 队列、连接、读间隔、总体截止，不能统称 socket timeout。zip 若 stock 在100ms报错，price尚未完成，会 cancel price 的已有订阅，不能承诺 price 远端没继续执行。空 Mono 非错误但 zip 无值，需显式区分未知与成功。
+
+### 10.8 Context、事务和取消的深入追问
+
+**题：** 某 WebFilter 把 traceId 装入 ThreadLocal，两个请求 R1/R2 都在同一 E0 处理，切 scheduler 后会怎样？
+
+**答：** E0 上的 ThreadLocal 值并非请求专属，若复用/切线程会串或丢。通过 contextWrite 把值作为 subscriber Context 向上游传递，每个订阅独立，deferContextual 在执行时读；再按受支持 instrumentation 把需要的字段桥接给日志，并恢复/清理。若 Context 值本身可变且被不同订阅共享，仍会竞态。
+
+追问：R2DBC transaction 内后续 Flux 被 take(1) 提前取消，能保证已经看到的第一条记录所属写事务提交？不能，ReactiveTransactionManager 在完整链终止才确定 commit/rollback，Spring TransactionalOperator 对取消尝试 rollback，可能与已经进行的提交竞争。不能把第一条 onNext 当提交凭据。普通 JDBC 事务切线程又为什么不同？它使用线程绑定资源，新线程不自然共享该连接，已独立提交的操作不会随原事务回滚。
+
 
 ## 11. 扫雷自测与完整答案
 
@@ -851,6 +916,27 @@ MDC 常基于线程本地值，而异步操作可能在其他线程上执行。�
 ### 11.8 timeout 已生效而 SQL 仍运行，是否框架 Bug？
 
 不一定。取消是协作信号，驱动和远端未必响应。应用超时只限制等待结果，需要查询/驱动超时与资源释放策略；验证取消后的实际连接和任务，而不是只验证响应在期限内返回。
+
+### 11.9 Boot 同时引入 starter-web 与 starter-webflux，返回 Mono 是否自动切换 server？
+
+不。Boot 3.5 按类路径等条件推断，通常两者同在时选择 Servlet MVC；MVC 有响应式返回值适配器，不意味着请求由 DispatcherHandler/非阻塞 server 处理。检查实际 ApplicationContext/server 类型，而非方法签名。
+
+### 11.10 一个 Flux 请求3个元素，为什么 source 在加入 publishOn(...,8) 后可能收到 request(8)？
+
+publishOn 可能预取并缓存以支持异步边界；下游需求限制下游所收 onNext，但上游会看到经过操作符重写的需求。prefetch=8 不等于 8 bytes，也不等于每秒8请求；要在每个边界约束字节、并发与队列。
+
+### 11.11 SSE id102 已处理但未存 checkpoint，重连携带 Last-Event-ID=101，是否会再次处理102？
+
+可能，会从102重播，若事件已从保留范围移除则需要约定的 reset/snapshot。数据端要有 replay 范围，消费者按 id 去重（副作用也需持久去重）；EventSource 重连本身不提供 exactly-once。
+
+### 11.12 静态 codec 限制256KiB，为何100个请求每个 collectList 1000条10KiB数据仍可能近1GiB payload？
+
+codec 限制某一聚合/解码阶段，不是每个业务流端到端内存限制。100×1000×10KiB≈976.56MiB，尚未含其他开销；需要取消全量聚合、分页、限制请求数和慢消费者，而不是只减小单个 codec 上限。
+
+### 11.13 已把慢调用移出 event loop，但 4个下游并发、平均200ms、30调用/s；为什么队列仍增长？
+
+理想服务容量 4/0.2=20/s，需求30/s超容量，持续净积压约10/s（无拒绝时）。隔离保护其他请求不被共享线程拖住，不扩容下游。可在入口有界拒绝、减少调用或改善下游；若10个/s连队列都超预算，不应通过无界重试求“全部成功”。
+
 
 ## 12. 验证矩阵与本次执行范围
 
