@@ -2562,17 +2562,7 @@
       "10-面试冲刺与检查清单/04-面试前最终检查/04-准备简洁、量化且诚实的项目答案.md",
       "10-面试冲刺与检查清单/04-面试前最终检查/05-保留时间反问架构挑战、团队职责与成功标准.md"
     ],
-    "active": {
-      "path": "04-Java后端架构/02-Spring生态/04-Spring-Data-JPA、事务传播与连接池.md",
-      "base_commit_sha": "7e9775c9bcc7a83983525a48790b84adf2dc9a00",
-      "base_blob_sha": "3b6583f9e7a92559706c14fae1dbe74f63298b94",
-      "wip_branch": "architect-interview/v2-wip/a416309c33cbad63",
-      "run_token": "v2-2026-12-23T08:36:17.914Z-ehjkca7wqjk",
-      "lease_epoch": 9,
-      "lease_until": "2026-12-23T09:08:39.067Z",
-      "last_checkpoint_commit_sha": "5777e67917f941132a824b9d9f163f5b9d38d2dc",
-      "last_checkpoint_seq": 6
-    },
+    "active": null,
     "lease_epoch": 9,
     "lease_duration_seconds": 900,
     "lease_renew_interval_seconds": 300,
@@ -2816,6 +2806,42 @@
         ],
         "commit_sha": null,
         "checkpoint_commit_sha": "49a9a7d187e26f907268d7b0a6ce2a2ee3565828"
+      },
+      "04-Java后端架构/02-Spring生态/04-Spring-Data-JPA、事务传播与连接池.md": {
+        "path": "04-Java后端架构/02-Spring生态/04-Spring-Data-JPA、事务传播与连接池.md",
+        "status": "REWRITTEN",
+        "quality_standard_id": "mechanism-scenario-v2",
+        "reviewed_at": "2026-12-23T08:54:10.040Z",
+        "base_blob_sha": "3b6583f9e7a92559706c14fae1dbe74f63298b94",
+        "content_blob_sha": "f772d3afa4d3e03962c4d859a06a15793709ab6d",
+        "coverage": [
+          "Repository/JPA/Hibernate/事务/连接所有权及实体状态",
+          "persist/merge/save、脏检查、flush/commit 与批量更新时序",
+          "关系拥有方、级联、equals/hashCode 及抓取计划、N+1/分页",
+          "库存版本锁示例、原子条件更新及幂等业务协议",
+          "事务代理、自调用、rollbackOnly/readOnly/timeout 及远端边界",
+          "七种传播、物理事务与资源、REQUIRES_NEW、NESTED",
+          "隔离级别、并发异常、悲观锁/死锁、失败策略",
+          "连接生命周期、HikariCP 参数、容量与诊断",
+          "OSIV/DTO、实体批处理与缓存一致性",
+          "面试、扫雷、实验、官方来源与逐节验收"
+        ],
+        "checks": [
+          "固定Boot版本BOM、SharedEntityManagerCreator、JpaTransactionManager及Repository源码；五层资源关系、两写分别提交/同事务失败推演，区分PC/连接/数据库事务",
+          "JPA3.1规范、Spring Data JPA 3.5.0 save/isNew源码和Hibernate6.6.15 ActionQueue/dirty-check源码；managed/detached/removed、身份/refresh/clear、flush/commit/rollback状态矩阵、AUTO/COMMIT/主键策略、merge返回对象与版本、DTO反例；框架代码未运行",
+          "JPA3.1映射/抓取规范，完整拥有方/级联与FK状态，HashSet失效反例；50订单N+1及共享客户、fetch/graph/projection真实API、集合行乘积、两阶段分页与快照、batch-fetch估算",
+          "保留Stock/Repo/Service并补DDL、PostgreSQL RC版本条件/等待/rollback及重试时序；R123唯一键/同事务变更记录/响应丢失，区分版本与幂等；示例框架未运行",
+          "Spring6.2.7 TransactionAspectSupport/manager/HibernateJpaDialect/RollbackOn源码，self vs separate Bean结果、7种回滚路径、checked/unchecked/global rollback-only、readOnly/timeout单位与具体deadline/Outbox窗口；框架片段未运行",
+          "七传播模式及实际logical/physical scope、validateExistingTransaction源码，10外层/10池等待和11/20容量反例，外层锁/独立FK/缓存陈旧，SQL保存点与JpaTransactionManager默认nested禁用的明确边界",
+          "PG16 transaction-iso/MVCC官方文档与源码：RC/RR/SSI、SQL快照、write skew、版本/条件更新、@Modifying/锁/死锁、完整新事务重试及SQLSTATE；具体T1/T2与单行容量",
+          "Boot BOM Hikari6.3.0 Config/Pool/ProxyConnection/README源码，borrow/reset/evict、8参数范围、预算滚动群体144/160、小池等待与监控锁/idle in tx等诊断流程",
+          "Boot JpaBaseConfiguration、Hibernate 6.6.15 batch guide；OSIV真实请求查询、DTO与PC/flush/clear/commit/分批checkpoint、JPQL bulk与版本/回调边界",
+          "逐节全文U1–U10：原46个标题和14节知识主题均保留并原位深化，60个标题无重复、34组Markdown围栏闭合、4个相对链接存在；9组面试练习及15道自测均有答案、依据机制的追问和结果",
+          "Python SQLite 3.55.0实际执行版本条件更新、非负库存、回滚、请求幂等与savepoint五组断言成功；OpenJDK 21.0.13.1实际执行Semaphore连接许可模型，2许可时0个内层成功、3许可时2个成功，归还许可数量一致；正文嵌入实际源码和输出",
+          "固定版本官方源码、PG16文档/JPA3.1规范核验；未实际运行Spring/Hibernate/Hikari/PostgreSQL集成，提供独立复现工程、预期测试矩阵并注明范围"
+        ],
+        "commit_sha": null,
+        "checkpoint_commit_sha": "5777e67917f941132a824b9d9f163f5b9d38d2dc"
       }
     },
     "checkpoint_protocol": {
