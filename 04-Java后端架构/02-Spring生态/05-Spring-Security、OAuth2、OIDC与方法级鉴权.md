@@ -744,35 +744,85 @@ Refresh Token Rotation 是 AS 创建新刷新令牌并使旧令牌失效；publi
 
 ### 7.1 最小权限、短期凭证与撤权目标
 
-权限先按工作任务分配，避免全服务共用万能 scope。短期凭证减少长期泄露影响，但过短会增加刷新、时钟和身份平台依赖，应衡量安全窗口与可用性。业务权限变化若只存在 Token 中，会直到过期或在线状态检查才体现，离职停权时必须明确这段延迟。
+先给撤权目标，不从 JWT 与 Session 的名词选择开始。Alice 的 AT101 在 t=1000 发放，exp=1300，权限 order:read；t=1010 IT 禁用 Alice。若订单服务只验证签名、issuer、aud、scope、timestamp（skew=60s），t=1200 请求仍可能通过；如果 §5 membership.active 在 t=1011 更新 false，之后普通查询即使 token 本身有效也返回0行，业务访问拒绝。已有长事务、缓存结果、已授权的流式响应仍需单独考虑撤权语义。
 
-Workload Identity、密钥托管和自动轮换减少静态凭证复制。权限变更要有 Owner、审批、期限和回收机制；临时访问到期自动收回比依赖人记住更可靠。不要为便于排障授予所有工程师长期生产管理员。
+| 机制 | 数据状态及撤权行为 | 明确限制 |
+|---|---|---|
+| 短期 JWT | exp 之外再加校验容许时差 | t=1010 取消，剩余约350秒本地验签窗口 |
+| 在线业务 membership | 请求在数据策略执行时判断 active | 缓存/事务快照和在途业务状态影响生效边界 |
+| deny-list jti | 保存已撤销 T101 到其最大有效期，逐次检查 | 存储可用性、容量、过期清理；无检查就不起作用 |
+| token subject version | AS 签发 authz_ver=7，RS 在线取当前=8 | 不匹配拒绝；同步延迟、版本维度需明确 |
+| Introspection | 查询 AS active（§3） | 依赖 AS 的撤销契约与缓存 |
+| sender constrained | token 与客户端持有密钥绑定 | 降低单独偷 token 的风险，不阻止被授权客户端自身越权 |
+
+如果目标是“紧急账号 5s 内拒绝新请求”，不能只用 5min JWT；选择在线 local policy、短缓存上限不超过 SLA 且约束 propagation lag，清晰规定失败拒绝。对数据库中已开始的事务、已合法读取后被复制的内容、外部副作用不可宣称回收。高风险写考虑短事务、状态版本/锁、审计和审批，不假设 global logout 是强一致分布式事务。每类 service token 独立 client_id、最小 scope、aud 精确到目标，使重放到其他服务失败；静态 secret 使用密钥库和轮换，不进入源码与镜像。工作负载身份原理见 §2，详细云设施另见[Secret 管理](../../06-CICD与DevOps/04-Infrastructure-as-Code与GitOps/04-Secret管理、密钥轮换与最小权限.md)。
 
 ### 7.2 正常轮换与密钥泄露是不同事件
 
-正常公钥轮换通常先发布新公钥，再用新私钥签发，保留旧公钥覆盖仍有效旧 Token 与合理传播延迟，最后移除旧钥。资源服务器需要受控缓存与刷新，未知 kid 不应触发无上限网络请求，否则攻击者可放大发现/公钥服务负载。
+JWK 是 JSON 表达的密钥；JWKS 是受信任 URL 返回的 keys 数组。RSA JWK 的 n/e 是公钥模数/指数的 Base64URL unsigned 整数，不应包含私钥 d,p,q；kid 用作集合内选择标识，不是强授权声明。典型配置：
 
-私钥泄露时，继续接受旧钥意味着攻击者可能继续伪造。需按应急流程停止信任泄露钥、处理缓存、撤销受影响凭证并准备重新认证，不能为避免少量 401 一直保留旧钥。安全与可用性的冲突要事前演练。
+~~~json
+{"keys":[
+ {"kty":"RSA","kid":"K1","use":"sig","alg":"RS256","n":"<public modulus 1>","e":"AQAB"},
+ {"kty":"RSA","kid":"K2","use":"sig","alg":"RS256","n":"<public modulus 2>","e":"AQAB"}
+]}
+~~~
 
-身份平台不可用时，已有缓存公钥可能允许部分 JWT 继续本地验证；新密钥、首次发现或在线 introspection 仍可能失败。不能假设“JWT 永远不依赖身份平台”，也不能在公钥获取失败后跳过验签。对于未能验证的凭证，应拒绝并返回受控错误，避免泄露内部连接细节。
+假设 token 最大 TTL=300s，允许 skew=60s，JWKS cache 刷新与边缘传播通常需要不超过120s（教学假设，非 Spring 固定默认）。所有 RS 使用同一可信 issuer/JWKS 并已缓存 K1。
+
+| 时刻 | AS 状态 | RS 状态/行为 |
+|---|---|---|
+| t=0 | 仅签 K1、发布 K1 | 缓存 K1 验签 |
+| t=100 | 先发布 K1+K2，仍签 K1 | 部分缓存仍只有 K1；旧 token 继续通过 |
+| t=220 | 确认 K2 已传播/实测可验后开始签 K2，停止签 K1 | 验新 token K2；仍合法 K1 token 必须可验 |
+| t=219 的旧 token | exp=519 | skew60 时约到579仍可能有效 |
+| t=580+ | 若不存在更晚旧 token/时钟边界，移除 K1 | 缓存更新后仅信任 K2，停止接受旧 key |
+
+预发布不是必须盲等固定秒数，要监控公钥传播与所有实例成功验证；缓存 TTL、路由、刷新错误都需检查。正常轮换保留覆盖最后签 K1 的 token 有效期+skew，而不是从开始发布 K2 的时刻算。未知 kid 不应触发无界并发网络刷新；使用已信任固定 URI、缓存、受控请求并发和速率、超时/熔断及监控。具体库的刷新策略与缓存实现相关；不要把本表的120s当 Nimbus 或 Boot 的默认时间。Security 6.5 NimbusJwtDecoder/JWKSource 可用 builder 的 cache(Cache) 和 restOperations(RestOperations) 定制，但 cache 内容/失效的选择必须用实际集成测试确认，不能为了吞吐跳过验证。
+
+**私钥泄露** t=220 时则不同：攻击者可能用 K1 在正常 TTL 之外构造签名正确的 JWT；不能为正常 token 兼容继续信任 K1。应停止签发并按事件响应快速撤销 K1 的信任、更新 JWKS、确认所有 RS 缓存失效/直接拒绝 compromised key（通过受控配置），重建受影响会话/令牌授权，分析使用窗口。仅在 AS 移除 K1 但 RS 缓存仍信任，并不立即阻止伪造。若攻击者已获得 Token 本身而非 key，可针对具体会话/token family/jti/用户撤权；公钥公开本身不是泄露。
+
+| 故障 | 已缓存且可信 K1 JWT | 需要未知 K2/首次启动发现 | Opaque introspection |
+|---|---|---|---|
+| AS token endpoint 暂不可用 | 可能正常直至 exp/业务撤权，不能刷新 | discovery/JWKS 若独立可用仍可能验证 | 依 introspection 是否可用 |
+| JWKS endpoint 暂不可用 | 依库缓存状态，命中可正常验证 | 缺证据不能接受 | 不直接需要公钥（仍需可信 AS） |
+| Introspection 超时 | 不相关（若没有在线策略） | 不相关 | 未能确定 active，不放行 |
+| 安全团队明确撤销 K1 | 已知 compromised 也不得继续接受 | K2 如可信可用 | 依 AS 处理 |
+
+对认证服务依赖异常的 public error 可按 API 契约映射可用性故障（例如503 或默认认证失败），避免暴露 TLS/数据库堆栈；客户端不得无界刷新/重试。监控区分 invalid_token（确实无效）与 verifier unavailable（无法验证）。对于尚未通过可信证据的受保护 API 一律拒绝，不能“临时关闭验签”。
 
 ### 7.3 审计、指标与 Break-glass
 
-审计记录主体标识、可信租户、动作、目标、允许/拒绝、政策版本、时间和关联 ID，保护写入完整性并限制查看权限。不要记录完整 Token、Authorization Header、Refresh Token、密码或客户端 secret；排障使用不泄密的标识和受控采样。用户 ID/订单号也不应作为无限基数监控标签。
+记录一次拒绝时，应能区分未建立身份、认证已成功但 scope 不足、对象政策拒绝。例记录经脱敏内部 JSON（只含合成 ID，不输出 Authorization/原 token）：
 
-监控区分签名失败、过期、错误 audience、缺 scope、对象政策拒绝、身份平台延迟和密钥刷新失败；公众响应保持克制，内部诊断保留原因。大量 403 可能是正常缺权、配置错误或枚举攻击，需要结合行为和部署变更，不立即把全部失败当攻击。
+~~~json
+{"trace_id":"tr-101","issuer_alias":"corp","subject_ref":"U-19",
+ "tenant_ref":"A","action":"order:read","resource_ref":"O102",
+ "decision":"DENY","reason_code":"OWNER_MISMATCH","policy_version":"order-v3",
+ "time":"2026-01-01T10:00:00Z"}
+~~~
 
-Break-glass 是紧急情况下受控提升权限的通道，应独立身份、强认证、短时授权、范围限制、即时告警与事后复核。它不是藏一个永久超级密码。紧急恢复后必须撤销提升并检查审计，避免应急路径成为长期后门。
+未经验证 token 的 sub/tenant 字段不能作为可信审计身份，记录为 unauthenticated/unknown，必要取样的非可信数据须标记且长度有界。日志中不记录 Access Token、Refresh Token、密码、secret、完整授权头或 nonce/verifier；可用受控内部 correlation ID 与 trace，按数据敏感等级决定最小字段、留存及访问授权。审计记录防篡改与访问隔离，失败是否允许高风险写应预定义，不能默默丢审计。
+
+指标不要拿 subject/orderId/jti 作为标签制造无限基数。用有限原因枚举（invalid_signature、issuer_mismatch、audience_mismatch、expired、missing_scope、object_denied、jwks_unavailable、introspection_timeout）与 route template，分别统计 p95 依赖延迟、429/401/403、缓存命中与刷新失败。具体排查：部署后所有 API 401 上升而 /public/status 无 token 正常，先看公共 key/discovery/issuer/aud/time；某新 endpoint 全 403 且其他 endpoint 正常，先看 chain matcher、authority converter、对象政策；某用户频繁访问不存在/他人订单，结合审计而非单个403判断攻击。不要在生产开会打印完整 token 的 DEBUG 日志。
+
+Break-glass 示例：主 IdP 管理面不可用，预先注册独立受审计紧急账号。操作员以强认证申请 t=0–900s 的特定 tenant A 的 recovery 动作，而不是拿永久 ADMIN Token；执行前在线检查授权记录的审批、时间、范围，记录事件并即时告警。t=901s 再请求应拒绝（紧急授权记录不是普通 JWT 的宽松 skew），事后撤回/轮换凭证、核查所有动作。若 emergency identity/批准链不可用，应选择预先设计的恢复路径，不为了“维护”临时关闭业务安全。完整云平台/运维权限治理见其他章节。
 
 ## 8. 事故推演：验签成功，为何仍然泄露订单
 
-教学场景：API 接受企业发行方签名的所有 JWT，只判断 ROLE_USER。攻击者拿到面向报表服务的 Token，并替换订单 ID，成功读到其他租户订单。
+教学反例：某迁移将 Spring decoder 仅校验 issuer/signature 与时间，方法规则只验证 ROLE_USER；Repository.findById 不绑定租户。固定数据为 §1，报表服务合法签名 token T-report 有 aud=reports-api、sub=alice、tenant=A、ROLE_USER（教学中错误映射）。API 错误接受合法签名 token，并返回 O201。诊断不是“JWT 被破解”，而是两个独立缺口：
 
-这里至少有两处独立缺口：缺 audience 使发给别的资源的授权被错误使用；缺订单/租户政策使一般用户能读任意对象。仅换签名密钥不能修复它们。立即限制受影响入口与权限路径，修复受众验证和带数据范围的查询，再核查访问记录确定影响范围。
+| 修复阶段 | T-report 请求 O201 | orders-api scope 正确的 Alice 请求 O201 | 解释 |
+|---|---|---|---|
+| 初始缺口 | 泄露 | 泄露 | 没aud且没object |
+| 只补 audience | 401 | 泄露 | token misuse 修复，但仍缺对象政策 |
+| 只补对象约束 | 403 | 403 | 这两个请求被拒但 T-report 仍可调用其不应有资格的 API |
+| 同时补 issuer/aud/type/scope + 对象策略 | 401 | 403 | 各自正确阶段拒绝 |
+| 同时补响应缓存与批量策略 | 同上 | 同上 | 不通过缓存和列表重新泄露 |
 
-回归不能只测“正常用户登录成功”。应准备相同 issuer、不同 audience 的有效签名 Token，确认拒绝；准备同 audience 与 scope、不同租户/所有者，确认不能读取；检查批量、导出、缓存键和内部服务入口。缓存也必须包含授权范围或采用安全的数据缓存策略，不能把 A 的响应按订单 ID 缓存后直接发给 B。
+若把密钥 K1 换 K2 而保留错误逻辑，新合法报表 token 仍可能被错误接受。应先限制受影响 endpoint/撤回危险权限，修复验证器及 Repository，核查已知日志/缓存/查询出口确定实际影响；不假设所有潜在订单皆已泄露。检查 gateway 与内部调用，使用同 issuer、正确签名不同 aud 的测试 token 验证401；正确 aud/no scope 验403；正确 aud+scope+错误 tenant/owner 验403无 body；Mary 本租户允许、跨租户拒绝；导出、统计、缓存、异步入口、所属变更也要验证。从机制定位“认证正确但授权错误”，才能避免只换证书/只改变 CORS 的无效补丁。
 
-如果权限先允许、随后账号被禁用，本地 JWT 仍通过，则是撤权窗口设计问题，不应谎称验签故障。应按风险缩短有效期或引入在线状态，明确缓存失效和故障策略。事故复盘要把认证、令牌有效性和业务授权三层分别说明。
+如果修复后离职 Alice 仍可拿旧 AT101 读 O101，这不是签名校验异常，而是 §7.1 撤权状态未同步到策略层。具体定位 t=1010 disable，查询 membership.active 是否 false，是否已禁用刷新，有无旧响应缓存，哪条记录证明在途请求的许可。修复后重新跑回归矩阵：不仅 HTTP status，而且 DB 受影响行数、响应不含目标数据、日志不输出 token。策略变化的时序和故障语义必须可说明。
 
 ## 9. 面试完整回答与追问
 
@@ -901,3 +951,5 @@ Spring 的 mock JWT 测试可验证 authority 与方法政策，但常会绕过�
 - [ChangeSessionIdAuthenticationStrategy.java（固定版本源码）](https://github.com/spring-projects/spring-security/blob/6.5.0/web/src/main/java/org/springframework/security/web/authentication/session/ChangeSessionIdAuthenticationStrategy.java)
 - [RFC 7009：令牌撤销](https://www.rfc-editor.org/rfc/rfc7009.html)
 - [Spring 6.5 Session management](https://docs.spring.io/spring-security/reference/6.5/servlet/authentication/session-management.html)
+
+- [RFC 8693：Token Exchange](https://www.rfc-editor.org/rfc/rfc8693.html)

@@ -3,11 +3,11 @@
   "path": "04-Java后端架构/02-Spring生态/05-Spring-Security、OAuth2、OIDC与方法级鉴权.md",
   "base_commit_sha": "bb5c696e1e49696950c630b6c592ea24bf3363e5",
   "base_blob_sha": "ae72d8eb08cbf61fce2ec35c12929c16d33f66c2",
-  "draft_blob_sha": "2910c25c55da046fc112107891d3e17782d888e2",
+  "draft_blob_sha": "850932ed09512214b559f0618c129c4ed30c2bd7",
   "run_token": "v2-2026-12-23T10:36:04.363Z-j184tfgfjl",
   "lease_epoch": 10,
-  "checkpoint_seq": 4,
-  "previous_checkpoint_commit_sha": "e8ddcf731a638690254a863bf7a03a5f3ca4bd81",
+  "checkpoint_seq": 5,
+  "previous_checkpoint_commit_sha": "c81b3e772bfa581e8add16dd6438dcc2ee983749",
   "knowledge_units": [
     {
       "id": "U1",
@@ -60,8 +60,10 @@
     {
       "id": "U7",
       "title": "撤权、密钥轮换、可用性、审计和事件推演（§7–8）",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "具体撤权 TTL/在线 membership、正常与泄露key轮换时序、缓存刷新依赖/失败策略，固定Nimbus decoder源码；事故4种修复状态、范围/缓存/批量和受控审计，避免跨主题"
+      ]
     },
     {
       "id": "U8",
@@ -71,8 +73,8 @@
     }
   ],
   "pending_issues": [
-    "U7–U8"
+    "U8：面试和自测、运行实验记录、框架复现、全部原主题/链接检查"
   ],
-  "next_action": "撤权与轮换事故推演，面试与实际实验/全章验收",
+  "next_action": "U8：整章验收并发布",
   "final_review": "PENDING"
 }
