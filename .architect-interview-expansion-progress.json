@@ -2562,17 +2562,7 @@
       "10-面试冲刺与检查清单/04-面试前最终检查/04-准备简洁、量化且诚实的项目答案.md",
       "10-面试冲刺与检查清单/04-面试前最终检查/05-保留时间反问架构挑战、团队职责与成功标准.md"
     ],
-    "active": {
-      "path": "04-Java后端架构/02-Spring生态/05-Spring-Security、OAuth2、OIDC与方法级鉴权.md",
-      "base_commit_sha": "bb5c696e1e49696950c630b6c592ea24bf3363e5",
-      "base_blob_sha": "ae72d8eb08cbf61fce2ec35c12929c16d33f66c2",
-      "wip_branch": "architect-interview/v2-wip/1f48197b71916bd9",
-      "run_token": "v2-2026-12-23T10:36:04.363Z-j184tfgfjl",
-      "lease_epoch": 10,
-      "lease_until": "2026-12-23T11:11:44.400Z",
-      "last_checkpoint_commit_sha": "68f3a0f2deafbae5b6449e5c480c418fa1f9b47b",
-      "last_checkpoint_seq": 6
-    },
+    "active": null,
     "lease_epoch": 10,
     "lease_duration_seconds": 900,
     "lease_renew_interval_seconds": 300,
@@ -2852,6 +2842,39 @@
         ],
         "commit_sha": null,
         "checkpoint_commit_sha": "5777e67917f941132a824b9d9f163f5b9d38d2dc"
+      },
+      "04-Java后端架构/02-Spring生态/05-Spring-Security、OAuth2、OIDC与方法级鉴权.md": {
+        "path": "04-Java后端架构/02-Spring生态/05-Spring-Security、OAuth2、OIDC与方法级鉴权.md",
+        "status": "REWRITTEN",
+        "quality_standard_id": "mechanism-scenario-v2",
+        "reviewed_at": "2026-12-23T10:57:12.289Z",
+        "base_blob_sha": "ae72d8eb08cbf61fce2ec35c12929c16d33f66c2",
+        "content_blob_sha": "6b7dd3a0b60a8cac614ae723c1d594d33311787a",
+        "coverage": [
+          "身份、信任边界与对象政策（§1）",
+          "OAuth/OIDC角色、授权码+PKCE、机器身份（§2）",
+          "JWT/JWS验证、ID Token、authority、introspection（§3）",
+          "Servlet安全链、SecurityContext、Bearer配置与HTTP/CORS（§4）",
+          "方法鉴权、代理、数据范围、并发与批量（§5）",
+          "Cookie/CSRF/XSS/BFF、刷新与退出（§6）",
+          "撤权、密钥轮换、可用性、审计和事件推演（§7–8）",
+          "面试与自测、可运行实验、来源与逐节验收（§9–13）"
+        ],
+        "checks": [
+          "固定多租户三行订单，认证/动作/对象/角色政策矩阵、网关与内部入口边界",
+          "RFC9700/7636/OIDC Core、固定 Security6.5.0 ClientRegistration/Resolver/PKCE customizer；具体授权请求、回调、兑换和验证/失败表；实际 Python S256 测试向量及变更验证，机器身份与用户委托分离",
+          "RFC7519/8725/9068/7662与Security6.5.0 JWT validators/converter源码；签名输入、信任key、claims、时钟60s/缺exp、type/issuer/aud、scope优先级及缓存撤销窗口推演，区分实现和协议",
+          "Boot3.5.0固定BOM和decoder源码验证额外validator与audience、jwk-set-uri配置与延迟发现；Servlet filters/Authentication/ThreadLocal、两链匹配、401/403/400、明确Bearer-only完整配置和CORS预检表；框架代码未运行",
+          "Security6.5 method interceptor及官方方法鉴权文档；Pre/Post/Filter执行时间、代理调用、原OrderReader/Service深化为membership/owner/tenant实际SQL+JdbcClient；条件更新竞态、跨行撤权边界、分页批量与缓存；框架代码未运行，后续实验",
+          "CsrfFilter/CookieCsrfTokenRepository/ChangeSessionId固定源码；Cookie条件、同源/同站、CSRF repo/handler与6.x SPA注意、BFF路径及CORS边界、多实例刷新竞争和退出4个状态；RFC9700/7009；未运行浏览器/真实IdP",
+          "具体撤权 TTL/在线 membership、正常与泄露key轮换时序、缓存刷新依赖/失败策略，固定Nimbus decoder源码；事故4种修复状态、范围/缓存/批量和受控审计，避免跨主题",
+          "全文U1–U8逐节验收：原13节和43个标题对应的主题全部保留，原5.2重组为实际SQL/代理与TOCTOU 5.2/5.3；61标题无重复、45组代码围栏闭合、6个相对链接存在，原主题覆盖、机制/参数/失败与业务决策自洽；8组练习与16道带推理答案自测",
+          "官方OAuth/RFC/OIDC及固定Spring Security6.5.0、Boot3.5.0、Framework6.2.7源码核验；核对scope/scp、timestamp、decoder自动装配、method/role、CSRF、JdbcClient、MockMvc API实际行为，补principal_type的明确供应商契约及PKCE resolver",
+          "实际运行OpenJDK21.0.13.1 SignatureLab: PKCE向量、变更verifier、正确RSA签名、错误key、改payload、另一aud正确签名；Python 3.12.16/SQLite3.55.0 policy_lab: owner/admin、other tenant/issuer denied、过时写0行、当前owner写1行、撤管理员拒绝；退出码0，正文内嵌原实验与输出",
+          "未实际运行Spring/IdP/浏览器/Hikari/PG等集成（无框架构建依赖）；提供本地H2/RSA Boot独立复现工程、真实Bearer与mock JWT对照的预期测试，明确区分未运行范围"
+        ],
+        "commit_sha": null,
+        "checkpoint_commit_sha": "68f3a0f2deafbae5b6449e5c480c418fa1f9b47b"
       }
     },
     "checkpoint_protocol": {
