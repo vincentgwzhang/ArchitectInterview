@@ -3,17 +3,19 @@
   "path": "04-Java后端架构/03-API设计/02-分页、过滤、排序、批处理与部分更新.md",
   "base_commit_sha": "e9ac5031477e16f4423416b214c5d93c756af5b7",
   "base_blob_sha": "718beeb6e4174c61e2b377e42a3e7bc3c39c25b4",
-  "draft_blob_sha": "718beeb6e4174c61e2b377e42a3e7bc3c39c25b4",
+  "draft_blob_sha": "64cef6c09bb6ffee3bee37cc3fa87ee3c2266667",
   "run_token": "v2-2026-12-23T14:31:29.535Z-s1dp7mnykm",
   "lease_epoch": 12,
-  "checkpoint_seq": 1,
-  "previous_checkpoint_commit_sha": null,
+  "checkpoint_seq": 2,
+  "previous_checkpoint_commit_sha": "84a0609c546c28d33c17903e49eea3342e1b3683",
   "knowledge_units": [
     {
       "id": "U1",
       "title": "集合契约、Offset、Keyset、反向/混合/NULL分页",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "固定数据、租户/状态、Offset 深度/平局/插删、Keyset strict boundary/探测、逆序取邻居、混合/NULL/精度；PG17 7.6/9.25/11.4 核验，待实际 SQL 实验记录"
+      ]
     },
     {
       "id": "U2",
@@ -47,9 +49,9 @@
     }
   ],
   "pending_issues": [
-    "原文大部分事实正确，需原位强化具体数据/排序、快照、游标契约、过滤和索引/计数推演",
-    "批次事务、取消崩溃及PATCH并发与字段存在需推演，实验可复现，全文验收"
+    "§§4–7 快照、Cursor和过滤/索引/计数待强化",
+    "§§8–17 批处理/PATCH/实验和面试待做"
   ],
-  "next_action": "整改 §§1–3",
+  "next_action": "整改 §§4–7",
   "final_review": "PENDING"
 }
