@@ -2,7 +2,7 @@
 
 > 本章讨论 HTTP/JSON API 的演进与可靠写入。协议基线为 RFC 9110、RFC 9457、RFC 9745 与 RFC 8594；数据库示例以 PostgreSQL 17 为参考。Idempotency-Key 的冲突、重放与保留规则在这里是明确的应用契约，不假设所有平台行为相同。场景和数字均为教学设计。
 
-## 1. 契约的对象不是 JSON，而是调用者能够依赖的行为
+## 1. API 契约：调用者能够依赖的行为
 
 API Contract（接口契约）约束生产者 Provider（服务实现）与消费者 Consumer（SDK、移动端、其它服务）之间的交互：方法、URI、请求和响应的形状、字段的业务单位、默认值、可见资源、状态转换、错误、可重试条件、时限和副作用等。消费者与服务分别编译、部署；生产者不能假定调用者同时升级。
 
@@ -37,7 +37,7 @@ S1=旧服务（只支持 v1 的 totalCents）；S2=新服务；C1=旧消费者�
 
 ### 2.1 新字段、默认值、缺失与 null
 
-旧请求只表达授权（authorize，不执行实际扣款），新能力由 captureMode 控制。旧请求：
+以对现有 O42 的授权操作为例（不同于 §6 的新订单创建；此处仅展示业务字段），旧请求只表达授权（authorize，不执行实际扣款），新能力由 captureMode 控制。旧请求：
 
 ~~~json
 {"orderId":"O42","totalCents":1234}
@@ -109,7 +109,7 @@ Content-Type: application/vnd.example.order.v1+json
 Accept: application/vnd.example.order.v2+json
 Idempotency-Key: k-42
 
-{"totalCents":1234}
+{"merchantOrderRef":"cart-checkout-42","totalCents":1234}
 ~~~
 
 服务用 v1 输入解析器读 1234 欧元分，用统一核心创建资源，选择 v2 响应序列化器并设置 Content-Type: application/vnd.example.order.v2+json。若请求 Content-Type 不支持，则本 API 返回 415（Unsupported Media Type）；若无法提供可接受响应则 406。RFC 9110 的 Accept 协商允许服务器在不愿按首选表述提供时选择 406 或忽略 Accept；这里选择严格模式，避免返回调用者不理解的版本。Content-Type 不认识和 Accept 不满足不是一类问题。
@@ -144,7 +144,7 @@ POST /v2/orders {money:{currency:"EUR",minorUnits:1234}}
                              V1 / V2 ResponseAdapter
 ~~~
 
-核心可用不可变 Money(currency,minorUnits)，以整数最小单位存储，校验金额范围/非负、币种和精度；教学系统只支持 EUR（2 位小数）和 JPY（0 位）。Java long 安全加减/乘法或 BigInteger/BigDecimal（按具体金额精度与约束），不能用 double 从元近似转换为分。V1 兼容映射是 EUR 1234→totalCents=1234；V2 为 {"money":{"currency":"EUR","minorUnits":1234}}。若 JPY 1234 元订单读 v1，则不能映射成 totalCents=1234，因为旧字段意为 EUR 分；不能随意换算汇率。可定义 v1 只可访问历史 EUR 订单的资源范围（明确对旧列表/计数契约的影响），或对无法表达的表示返回明确错误并迁移消费者；本教学部署在迁移前**禁用创建 JPY 订单**，直到旧资金消费者退出或具备处理能力。单纯加 adapter 不会自动解决共享数据/语义表达能力。
+上图省略 merchantOrderRef、捕获模式等非金额字段，只展示金额适配。核心可用不可变 Money(currency,minorUnits)，以整数最小单位存储，校验金额范围/非负、币种和精度；教学系统只支持 EUR（2 位小数）和 JPY（0 位）。Java long 安全加减/乘法或 BigInteger/BigDecimal（按具体金额精度与约束），不能用 double 从元近似转换为分。V1 兼容映射是 EUR 1234→totalCents=1234；V2 为 {"money":{"currency":"EUR","minorUnits":1234}}。若 JPY 1234 元订单读 v1，则不能映射成 totalCents=1234，因为旧字段意为 EUR 分；不能随意换算汇率。可定义 v1 只可访问历史 EUR 订单的资源范围（明确对旧列表/计数契约的影响），或对无法表达的表示返回明确错误并迁移消费者；本教学部署在迁移前**禁用创建 JPY 订单**，直到旧资金消费者退出或具备处理能力。单纯加 adapter 不会自动解决共享数据/语义表达能力。
 
 如果 v1 创建意图仅授权、v2 为立即捕获，两个适配器必须明确转换 captureMode；它们共享可表达这些差异的核心，不是把 if (version==1) 撒到 Repository、领域规则和支付服务。每个长期版本多一套入口映射与契约测试，安全修复要覆盖所有支持版本；核心不变量测试共享，减少组合爆炸。若真实业务无法通过参数表达差异，则分离用例，不为了复用而改变旧流程。
 
@@ -161,7 +161,7 @@ t0：数据库 money 为 old totalCents=1234（固定 EUR），S1/C1 全量；�
 | t3 Enable | 确认所有服务实例能读新表示，所有需消费新状态/币种的消费者准备好 | C2 开始发送新能力 | 允许 JPY 或新状态前验证读写和回滚 |
 | t4 Contract | 到新 Major 或达到公开旧契约退役政策后，移除旧入口与旧存储 | 已迁移或确认停用 | 旧版本不被静默路由新版本 |
 
-采用单一事实：数据库统一 Money，返回 totalCents=1234 与 money.minorUnits=1234（currency EUR），不在两套代码独立计算；否则旧消费者显示 12.34、新消费者显示 12.35。迁移窗口请求双字段允许同时发送时：
+采用单一事实：数据库统一 Money，返回 totalCents=1234 与 money.minorUnits=1234（currency EUR），不在两套代码独立计算；否则旧消费者显示 12.34、新消费者显示 12.35。迁移窗口请求双字段允许同时发送时（只展示金额部分）：
 
 ~~~json
 {"totalCents":1234,"money":{"currency":"EUR","minorUnits":1235}}
@@ -406,9 +406,9 @@ Cache-Control: no-store
  "retryable":false}
 ~~~
 
-type 标识错误类别（不应将 traceId 拼到 type），instance 标识具体一次发生的事件（不要求一定能 GET；如果提供查询必须授权）。traceId 与 key 和资源 ID 的关系见 §6；可以在受控日志关联这些 ID，但不把高基数 ID 当 metrics label。此处不给出原金额或另一客户的响应，不暴露原始 SQL exception、堆栈、连接串或凭证。若校验失败，可使用 400（本 API 选择）+ fieldErrors:[{"pointer":"/money/minorUnits","code":"INTEGER_REQUIRED"}]；pointer 供前端定位字段，格式参照 JSON Pointer（斜线、波浪号转义）。别回显非法的卡号/凭证。可另约定 422 语法可读但领域不能处理；选择后保持含义稳定。
+type 标识错误类别（不应将 traceId 拼到 type），instance 标识具体一次发生的事件（不要求一定能 GET；如果提供查询必须授权）。traceId 与 key 和资源 ID 的关系见 §6；可以在受控日志关联这些 ID，但不把高基数 ID 当 metrics label。此处不给出原金额或另一客户的响应，不暴露原始 SQL exception、堆栈、连接串或凭证。若校验失败，可使用 400（本 API 选择）+ fieldErrors:[{"pointer":"/money/minorUnits","code":"INTEGER_REQUIRED"}]；pointer 供前端定位字段，格式参照 JSON Pointer（每段以 / 分隔，成员名中的 ~ 编码为 ~0，/ 编码为 ~1）。别回显非法的卡号/凭证。可另约定 422 语法可读但领域不能处理；选择后保持含义稳定。
 
-Spring Framework 6.2 ProblemDetail 提供标准字段与扩展属性，Spring MVC 配合 Jackson 的 ProblemDetail mixin 将扩展属性渲染为 JSON 的顶层成员。示意 Java 代码（业务异常已由应用层转换为本领域类型，省略 imports；未在真实 Spring 服务运行）：
+Spring Framework 6.2 ProblemDetail 提供标准字段与扩展属性，Spring MVC 默认以 Jackson2ObjectMapperBuilder 配置 Jackson 的 ProblemDetail mixin（若自定义 ObjectMapper，需核验配置） 将扩展属性渲染为 JSON 的顶层成员。示意 Java 代码（业务异常已由应用层转换为本领域类型，省略 imports；未在真实 Spring 服务运行）：
 
 ~~~java
 @RestControllerAdvice
@@ -502,100 +502,261 @@ Dashboard 按注册 client identity/契约版本展示最后使用、已迁移�
 
 监控应区分 HTTP 传输失败率、业务拒绝、结果 UNKNOWN 的数量/年龄、重复效果（对账发现）、幂等重放/冲突率、按契约版本的调用方；不是 2xx 就证明订单结算正确。对确定仍在 UNKNOWN 的资金动作以业务 SLA 规定核对路径，不用技术自动重试掩盖未知状态。
 
-## 12. 面试完整回答与追问
+## 12. 面试练习（非公司官方真题）：按机制继续追问
 
-### 12.1 “怎样保证 API 向后兼容？”
+### 12.1 怎样证明向后兼容？（概念→状态→发布）
 
-可表达回答：“我把请求接受范围、响应保证和行为语义分开评估。优先增加可选能力，省略时保持旧行为，不删改现有字段单位和含义；未知枚举安全回退。结构检查、真实消费者契约、SDK 和流量观测共同提供证据。破坏性变化采用明确新 Major，并通过扩展—迁移—收缩控制新旧并存和数据回滚风险。”
+**回答：** 先固定旧消费者能发什么、对响应及后续行为有什么承诺，再列新旧服务与新旧消费者四格。例：旧 totalCents=1234 表示 EUR 12.34；改成 12.34 元虽然 number 不变，旧 C1 /100 得 0.1234。S2 保留旧字段及默认 AUTHORIZE_ONLY，新增 money，C2 优先新字段、缺失时回退，滚动部署四格可推演。结构检查、真实 SDK、契约/业务场景测试都需覆盖；无法保持语义的变化提供新 Major。
 
-追问：“新增字段一定兼容吗？”答案：不一定。严格客户端可能拒绝未知属性，签名和完整响应断言也可能依赖旧形状；请求新字段的默认行为也可能改变业务。要验证实际消费者与语义，而不只是 Schema。
+- **追问 1：** 加 optional 字段一定兼容？不一定。严格 C1 拒绝 unknown property，S2 新增字段导致反序列化失败；新增请求字段缺省若从只授权改立即扣款，同样破坏。先验证旧读取器/默认值。
+- **追问 2：** 新枚举怎样处理？例如 REVIEW_REQUIRED，旧 switch 没有分支不能默认 CAPTURED，否则错误发货。展示可降级为待确认，支付/发货业务停止推进并查询或升级。
+- **追问 3：** 新版本已写 JPY，能直接回滚旧服务？不能。旧 EUR 分模型无法无损读 JPY；若尚未开放新数据可回滚，如果已开放则回退到兼容新数据的版本或向前修复，需考虑缓存、消息与在途操作。
 
-### 12.2 “如何实现支付 POST 幂等？”
+### 12.2 URI 与 Header / Media Type 怎样选？（具体 HTTP→缓存→领域适配）
 
-可表达回答：“客户端为业务意图持久保存稳定键，服务端绑定可信租户、操作身份和语义指纹，用数据库唯一约束仲裁并发。本地写入与结果记录同事务提交；响应丢失后同键返回既有结果。外部支付通过稳定下游键、可靠意图记录和查询对账协调，超时视为结果未知，保留期覆盖公开重试窗口。”
+**回答：** URI Major 为不同目标路径，调试和路由直接；Header 和 media type 版本保持同一 URI，但代理传播和 cache variant 复杂。明确缺省版本、拒绝未知/冲突信号。Accept 选输出，Content-Type 描述输入；POST Accept v2、Content-Type v1，可 v1 输入适配为内部 EUR 1234 后生成 v2 响应。若输入媒体不支持 415，严格协商无法给出可接受表述 406。
 
-追问：“Redis SETNX 加过期够吗？”答案：不够。锁可能过期而旧执行者仍运行，业务提交与结果缓存也有崩溃窗口。需要持久业务唯一性、恢复状态机和下游去重，不能把抢锁成功当作恰好一次。
+- **追问 1：** GET /public/prices/P7 第一次 API-Version:1 被缓存，v2 请求为何得到 v1？缓存按 URI 命中，未按该 Header 区分。v1/v2 及缺省都需正确 Vary: API-Version，并核实代理的实际缓存键；敏感订单不共享缓存。
+- **追问 2：** 两版本共用领域服务会迫使写许多 if(version) 吗？边界适配把 totalCents 和 money 转为统一 Money，领域规则不依赖 URI。但新 JPY 不可投影到只支持 EUR 的契约，需要限制能力/旧读取范围或明确不支持。
+- **追问 3：** Pact 全通过是否证明上线安全？仅证明登记的交互匹配。例如只检查 number matcher 仍无法发现分变元；补充固定金额/默认行为、线上旧客户及数据库/故障矩阵。
 
-### 12.3 “URI 与 Header 版本哪个更好？”
+### 12.3 POST 幂等如何防止并发创建两笔？（意图→指纹→事务）
 
-可表达回答：“我按路由可见性、缓存、工具、客户习惯和维护成本选择。URI 直观，Header/媒体类型保留 URI 但需传播和缓存隔离；一致和可验证比形式重要。只有契约破坏才增加 Major，内部构建版本独立；默认版本要稳定，未知版本不静默降级。”
+**回答：** 客户端首次发送前持久化 key 与业务意图；作用域由可信 tenant、actor、operation 和 key 构成，输入按版本适配到业务指令后计算带版本的指纹。PG17 的唯一约束仲裁 INSERT ... ON CONFLICT DO NOTHING RETURNING，只有获得行的事务创建订单，然后记录 COMPLETED + 结果并同事务提交。冲突方 READ COMMITTED 的下一条 SELECT 查看已提交结果、比较指纹，匹配且授权则重放，不同返回 409。
 
-追问：“同一支付从 v1 重试到 v2 呢？”答案：必须按业务意图判断是否是同一操作。若只是新投影/适配，应跨版本关联稳定操作身份并防重复；若语义改变，明确拒绝或要求新意图，不能因路径版本不同自动再次扣款。
+- **追问 1：** 两个 SELECT 都没找到怎么办？不能把 SELECT 作为认领，T1/T2 都可能看到不存在。T1 插入未提交，T2 唯一键检查等待；T1 commit 后 T2 DO NOTHING 返回 0，下一条 SELECT 见到记录。T1 rollback 时 T2 可认领。
+- **追问 2：** T2 插入冲突和查询通过一个 CTE 实现就行吗？不能假定。PG READ COMMITTED 中 ON CONFLICT 可能受命令快照不可见行影响，冲突后需要新语句快照（并处理清理/状态变化）；其他隔离级别可能需整笔重试。
+- **追问 3：** 请求 COMMIT 后断线，接着用新 key？不应。没有确认并非未执行，新键可能产生第二个业务效果；在新连接同键恢复、核对长期 business_ref。只有新业务意图才新建 key。
+- **追问 4：** 同键的 v1/v2 请求字段不同怎么重放？若规范化后都 EUR/1234/AUTHORIZE_ONLY，则同稳定 operation 和 fp、同一 O42，按 v2 投影返回；若 v2 默认 CAPTURE_NOW，则是不同业务指令，409，不再扣款。
 
-### 12.4 “如何退役旧 API？”
+### 12.4 外部支付和 Job 能保证 exactly-once 吗？（故障窗口→接管→成本）
 
-可表达回答：“先登记和观察消费者，再提供迁移清单、SDK/适配、测试环境和时间表，用 Deprecation 与 Sunset 等信号补充沟通。观测窗口覆盖实际低频客户，确认迁移证据和支持安排后再移除。退役响应明确，不静默路由新版本；适配器也有期限与安全维护责任。”
+**回答：** 本地事务无法原子包含远端 HTTP 扣款。订单意图与 Outbox 提交后使用稳定外部键 p-A-42；支付商在丢回执前可能已扣，worker 恢复时同键查状态/重放返回 P9，实际扣一次。没有下游去重或结果查询时，不能断言远端没做，只能 UNKNOWN、核对/人工处理。租约仅为接管判断，本地 epoch fencing 和下游幂等需分别保证。
 
-追问：“没流量能关吗？”答案：不必然。可能有离线或月度任务，应结合消费者登记、业务负责人和公开支持政策，不用短期零流量替代确认。
+- **追问 1：** 如果 W1 停顿 40s，锁 30s 到期，W2 开始，W1 又恢复？W2 获 epoch=2，W1 用 epoch=1 条件更新匹配 0。外部不一定检查 epoch，同一外部稳定键防止两次扣款。仅 Redis EX 不能保护业务提交。
+- **追问 2：** Outbox 已发送为何不直接删除？发送可能成功但确认丢失，若先删除会丢待恢复意图；保存处理结果并可至少一次重试，重复由目标协议处理。
+- **追问 3：** 24h 后 key 清理安全吗？若运行/UNKNOWN 未完成则不能删除。100 新键/秒 24h 为 864 万条、1 KiB 有效负载约 8.24 GiB；需要限额/分批清理/归档，长期 business_ref 或墓碑防止窗口外重复。下游保留期也需覆盖重试窗口。
 
-## 13. 扫雷自测与推理答案
+### 12.5 错误与退役是如何改变消费者恢复的？（API 行为→预算→运营）
 
-### 13.1 金额从分改成元但仍是 number，是否兼容？
+**回答：** 按 HTTP 实际状态+Problem Details 稳定 type/code 解析，401 认证、409 同键不同语义、412 条件失败、429/503 可有 Retry-After 等不同恢复动作。无可靠结果的网络异常按同键查状态，未知错误/非 JSON 不假装成功。Deprecation @epoch 秒提示弃用，Sunset HTTP-date 提示预计退役；确认证据覆盖真实使用周期后按政策切断旧入口。
 
-不兼容。类型相同但数值解释改变，消费者可能误算百倍。使用新明确字段/契约并保留旧语义，结合前后实例验证，不靠 Schema 类型判定。
+- **追问 1：** retryable=true、Retry-After=2、总剩余 0.7s 怎么选？在当前预算内不能等待 2s 再请求，也不能立刻忽略提示重试，交付可恢复结果或调度独立后台预算。三层各 3 次尝试最多 27 次下游尝试。
+- **追问 2：** Body status 409 但代理实际 503 呢？服务生成时应一致；代理改变后的通用语义看真实 HTTP 状态，body status 只作为原始状态线索。不能依据文案或 body 把错误当成功。
+- **追问 3：** 3 月一周没有 v1 请求，可以关？若月结/季度合作方低频使用，零流量并非迁移证据。确认负责人和实际周期、支持期限、在途操作、回退与迁移指引；永久退役可 410，但不能将老 POST 静默导向不兼容新 API。
 
-### 13.2 新枚举 UNKNOWN 回退能否映射为支付成功？
+## 13. 扫雷自测（先独立作答，再核对推理）
 
-不能。未知值可能代表处理中、拒绝或新阶段，映射成功会触发危险业务。应保留未知原值，展示降级或暂停高风险动作，并提供查询/升级路径。
+| 问题 | 答案与原因 |
+|---|---|
+| totalCents 值 1234 改 12.34，都为 number，为何不兼容？ | C1 除以 100 得 12.34→0.1234，类型相同而单位变化。 |
+| S2 提供 money，C1 读取旧字段；C2 要求 money，先发布 C2 如何？ | C2→S1 失败；必须允许回退、能力确认或服务先完全支持。 |
+| Accept=v2,Content-Type=v1，哪种解析器读请求？ | v1；Accept 选响应，Content-Type 描述输入，输出可适配 v2。 |
+| URI 相同且 Header 控制版本，未设 Vary，10s 缓存内 v2 会怎样？ | 可能直接命中 v1，无源站路由；需变体缓存匹配或不共享。 |
+| 两个订单金额相同可直接用 body hash 作为 key 吗？ | 不可；可为两个独立意图。key 是意图身份，fp 核对相同身份的语义输入。 |
+| A k-42 成功，B 持同 key 可读取 A 结果吗？ | 不可；可信租户/主体绑定且每次重新授权。B 仅自己的作用域。 |
+| T1 在提交前崩溃，T2 等唯一键；结果？ | T1 回滚后 T2 可以认领；没有已持久的第一单；分配过的 ID 可有空洞。 |
+| COMMIT 结果未知，T2 查不到就直接创建订单？ | 不能，提交/切换状态未必已定；重新按唯一约束仲裁并核对业务引用。 |
+| 付款 P9 后丢应答，换 key 为什么危险？ | 支付系统认成新意图，可能从 1234 变 2468；保持 p-A-42。 |
+| epoch=2 接管后，epoch=1 worker 还能执行什么？ | 它可能还运行，但受保护的本地条件提交失败；远端需另有稳定键或隔离机制。 |
+| 保存 24h 是否永久防重？ | 非永久。长期业务唯一引用/墓碑可能仍保护，须定义真实恢复窗口。 |
+| 429 Retry-After:2，0.7s 预算还剩，马上重试？ | 不可；提示等待超预算，返回可恢复/异步调度且遵守同 key。 |
+| Deprecation:@1798761600 与 Sunset: Wed, 30 Jun 2027... 是缓存 TTL 吗？ | 不是；分别表示弃用和预计退役信号，缓存新鲜度单独决定。 |
 
-### 13.3 同键同输入但换租户，是否返回原响应？
+## 14. 可复现实验与本次验证边界
 
-不能跨授权范围重放。键要按可信租户/操作等命名空间隔离，当前权限也要重新检查。否则幂等接口本身成为数据泄露通道。
+2026-12-23 在隔离环境实际执行 Python 3.12.16 + SQLite 3.55.0 的内存实验。仅创建进程内临时数据，无外部支付、生产 DB 或网络访问。ID 由 SQLite 分配，用于验证“同一个业务 ID”而非保证具体数字 42。SQL 模型只测试本地提交、回滚、旧 key 重放、不同输入与作用域、长期业务引用以及 epoch 谓词；实际 PostgreSQL 17 的双连接锁/快照时序以官方文档为依据，**没有实跑 PG17**。
 
-### 13.4 两个线程先 SELECT 不存在再各创建订单，为什么不安全？
+下面是本次实际执行脚本。normalize 针对教学指令，不是生产输入完整校验、通用 JCS、授权或权限实现；C1/C2 是固定 EUR 数据的最小消费者逻辑（不支持 JPY，严格模式反例只对比键集合），未使用真实 SDK/Pact。charge 是纯 in-process 模拟，绝不是实际支付代码。
 
-检查与创建之间有竞态，两者可能同时通过。需要数据库唯一约束等原子仲裁，并让业务效果与记录协调提交；应用局部锁也不能保护其他实例。
+~~~python
+import json, hashlib, sqlite3
+from decimal import Decimal
+from datetime import datetime, timezone
+from email.utils import format_datetime
 
-### 13.5 提交后返回前崩溃，客户端应换新键吗？
+def unique_pairs(pairs):
+    out = {}
+    for k, v in pairs:
+        if k in out:
+            raise ValueError("duplicate member")
+        out[k] = v
+    return out
 
-不应。同一业务意图沿用原键，查找已持久的完成结果。换新键可能绕过去重；若提交结果未知，则按恢复协议查询，不直接断言未执行。
+def normalize(raw):
+    x = json.loads(raw, object_pairs_hook=unique_pairs)
+    if not isinstance(x, dict) or set(x) - {"merchantOrderRef",
+             "totalCents", "money", "captureMode"}:
+        raise ValueError("unknown field/shape")
+    ref = x.get("merchantOrderRef")
+    mode = x.get("captureMode", "AUTHORIZE_ONLY")
+    if not isinstance(ref, str) or not ref or mode not in (
+            "AUTHORIZE_ONLY", "CAPTURE_NOW"):
+        raise ValueError("invalid input")
+    money = x.get("money", {"currency":"EUR","minorUnits":x.get("totalCents")})
+    if not isinstance(money, dict) or set(money) != {"currency","minorUnits"}:
+        raise ValueError("invalid money")
+    curr, n = money["currency"], money["minorUnits"]
+    if curr not in ("EUR","JPY") or type(n) is not int or not 0 <= n < 2**63:
+        raise ValueError("invalid amount")
+    if "totalCents" in x and (curr != "EUR" or
+           type(x["totalCents"]) is not int or x["totalCents"] != n):
+        raise ValueError("field conflict")
+    return {"action":"create-order", "merchantOrderRef":ref,
+            "currency":curr, "minorUnits":n, "captureMode":mode}
 
-### 13.6 IN_PROGRESS 租约到期能否立即让新 worker 无条件扣款？
+def fp(raw):
+    return hashlib.sha256(json.dumps(normalize(raw), sort_keys=True,
+                      separators=(",", ":"), ensure_ascii=False).encode()).digest()
 
-不能。旧 worker 未必停止，两个执行者可能并行。需要执行代次隔离/下游稳定幂等键及结果查询，状态机接管不能只依赖时间。
+v1='{"merchantOrderRef":"cart-checkout-42","totalCents":1234}'
+v1b='{"totalCents":1234,"captureMode":"AUTHORIZE_ONLY","merchantOrderRef":"cart-checkout-42"}'
+v2='{"money":{"currency":"EUR","minorUnits":1234},"merchantOrderRef":"cart-checkout-42"}'
+changed=v1.replace("1234","1334")
+assert fp(v1)==fp(v1b)==fp(v2) and fp(v1)!=fp(changed)
+for bad in [
+    '{"merchantOrderRef":"x","totalCents":1,"totalCents":2}',
+    '{"merchantOrderRef":"x","totalCents":1.0}',
+    '{"merchantOrderRef":"x","totalCents":1,"captureMode":null}',
+    '{"merchantOrderRef":"x","totalCents":1,"money":{"currency":"EUR","minorUnits":2}}'
+]:
+    try:
+        normalize(bad)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("invalid request accepted")
+old={"id":"O42","totalCents":1234,"state":"AUTHORIZED"}
+expanded={**old,"money":{"currency":"EUR","minorUnits":1234}}
+def c1(o): return Decimal(str(o["totalCents"])) / 100
+def c2(o): return Decimal(o["money"]["minorUnits"]) / 100 if "money" in o else c1(o)
+assert c1(old)==c1(expanded)==c2(old)==c2(expanded)==Decimal("12.34")
+assert c1({**old,"totalCents":12.34})==Decimal("0.1234")
+assert set(expanded)!=set(old)  # strict field-set reader rejects expansion
+print("compatibility matrix, unit-change, fingerprint, strict input OK")
 
-### 13.7 retryable=true 是否代表 SDK 可以无限重试？
+db=sqlite3.connect(":memory:", isolation_level=None)
+db.executescript("""
+CREATE TABLE orders(id INTEGER PRIMARY KEY,
+  tenant TEXT, actor TEXT, ref TEXT, currency TEXT, amount INTEGER,
+  UNIQUE(tenant,actor,ref));
+CREATE TABLE req(tenant TEXT, actor TEXT, op TEXT, k TEXT, fp BLOB,
+  state TEXT, resource INTEGER, PRIMARY KEY(tenant,actor,op,k));
+CREATE TABLE operations(id TEXT PRIMARY KEY, epoch INTEGER, state TEXT);
+INSERT INTO operations VALUES('op-42',1,'RUNNING');
+""")
+def create(tenant, actor, key, raw, crash=False, lose_response=False):
+    x=normalize(raw); f=fp(raw)
+    scope=(tenant,actor,"create-order",key)
+    db.execute("BEGIN")
+    try:
+        new=db.execute("""INSERT INTO req VALUES(?,?,?,?,?,'IN_PROGRESS',NULL)
+            ON CONFLICT(tenant,actor,op,k) DO NOTHING RETURNING k""",
+            scope+(f,)).fetchone()
+        if new is None:
+            stored,state,rid=db.execute("""SELECT fp,state,resource FROM req
+                WHERE tenant=? AND actor=? AND op=? AND k=?""",scope).fetchone()
+            db.commit()
+            return (201,rid) if stored==f and state=="COMPLETED" else (409,None)
+        rid=db.execute("INSERT INTO orders(tenant,actor,ref,currency,amount) VALUES(?,?,?,?,?)",
+            (tenant,actor,x["merchantOrderRef"],x["currency"],x["minorUnits"])).lastrowid
+        if crash:
+            raise RuntimeError("simulated failure before commit")
+        assert db.execute("""UPDATE req SET state='COMPLETED',resource=?
+             WHERE tenant=? AND actor=? AND op=? AND k=?""",(rid,)+scope).rowcount==1
+        db.commit()
+    except sqlite3.IntegrityError:
+        db.rollback()
+        return (409,None)  # simplified business-reference conflict
+    except Exception:
+        db.rollback()
+        raise
+    if lose_response:
+        raise TimeoutError("simulated response loss after commit")
+    return (201,rid)
 
-不能。还受幂等性、次数、剩余预算、限流和业务意图约束。服务端提示只提供部分依据，每层自动重试还会乘法放大下游负载。
+try: create("A","merchant-A","k-42",v1,crash=True)
+except RuntimeError: pass
+else: raise AssertionError("failure missing")
+assert db.execute("SELECT COUNT(*) FROM req").fetchone()==(0,)
+assert db.execute("SELECT COUNT(*) FROM orders").fetchone()==(0,)
+try: create("A","merchant-A","k-42",v1,lose_response=True)
+except TimeoutError: pass
+else: raise AssertionError("response loss missing")
+res=create("A","merchant-A","k-42",v2)
+assert res[0]==201 and res==create("A","merchant-A","k-42",v1b)
+assert create("A","merchant-A","k-42",changed)==(409,None)
+assert create("A","merchant-A","new-k",v1)==(409,None)
+assert db.execute("SELECT COUNT(*) FROM orders").fetchone()==(1,)
+assert create("B","merchant-B","k-42",v1)[0]==201
+assert db.execute("SELECT COUNT(*) FROM orders").fetchone()==(2,)
+assert db.execute("UPDATE operations SET epoch=2 WHERE id='op-42' AND epoch=1").rowcount==1
+assert db.execute("UPDATE operations SET state='SUCCEEDED' WHERE id='op-42' AND epoch=1").rowcount==0
+print("transaction rollback, lost response, cross-version replay, scope, unique business ref, fencing predicate OK")
 
-### 13.8 保存 24 小时是否等于永久不会重复？
+# Pure in-process model of the external system; no real charge.
+ledger={}
+def charge(key, amount):
+    if key in ledger:
+        old, pid=ledger[key]
+        if old!=amount: raise ValueError("conflict")
+        return pid
+    pid="P"+str(len(ledger)+1)
+    ledger[key]=(amount,pid)
+    return pid
+p=charge("p-A-42",1234)  # response lost
+assert charge("p-A-42",1234)==p
+assert sum(v[0] for v in ledger.values())==1234
+charge("p-A-43",1234)
+assert sum(v[0] for v in ledger.values())==2468
+dep=datetime(2027,1,1,tzinfo=timezone.utc)
+sun=datetime(2027,6,30,23,59,59,tzinfo=timezone.utc)
+assert "@"+str(int(dep.timestamp()))=="@1798761600"
+assert format_datetime(sun,usegmt=True)=="Wed, 30 Jun 2027 23:59:59 GMT"
+assert sun>=dep
+print("simulated provider stable key vs new key, dates OK")
+print("SQLite",sqlite3.sqlite_version)
+~~~
 
-不等于。超出窗口，键记录可能不存在；若需要更长期约束，应保留业务唯一键/墓碑及必要查询能力。保留期要覆盖实际恢复需求并对外公开。
+实际输出（全部断言通过）：
 
-### 13.9 契约测试全部通过，能否跳过真实故障演练？
+~~~text
+compatibility matrix, unit-change, fingerprint, strict input OK
+transaction rollback, lost response, cross-version replay, scope, unique business ref, fencing predicate OK
+simulated provider stable key vs new key, dates OK
+SQLite 3.55.0
+~~~
 
-不能。它主要证明记录的交互和消费者预期，不证明提交后断连、并发同键、数据库切换、身份撤销或资源预算。还需按真实故障模型验证关键窗口。
+本地故障前后由显式异常模拟而非真正 kill 进程；并发唯一锁等待与 MVCC、真实数据库故障切换、实际 HTTP 头/缓存代理、Spring Java 代码、Pact 合同、远程支付及多 Worker 接管均未执行，不以模拟结果宣称生产可用。完整实现还要在隔离预生产环境追加：
 
-## 14. 验证方案与本次执行边界
+| 目标环境 | 输入/步骤 | 通过条件 |
+|---|---|---|
+| 真实 Web SDK + 旧新服务 | 四格部署、未知字段/枚举/默认值、JPY、查询与错误响应 | 旧合法调用含义不变，未知资金状态安全停 |
+| HTTP 缓存与网关 | v1 后 v2、无 Header 与有 Header、Accept 与 Content-Type 不同、非 JSON 503 | 无跨变体/租户泄露；正确 406/415/恢复 |
+| PG17 两连接 | T1 插入未提交，T2 同键；分别 commit/rollback；断连与 lock_timeout | 仅一笔持久业务，重读正确快照/最新记录 |
+| 真实幂等 API | 变更指纹、过期与清理、撤权、业务引用冲突、版本切换 | 不泄露/不再次执行，相同意图按契约重放 |
+| 故障模拟支付商 + worker | 远端成功回执丢失、两 epoch、外部 key 保留期内外 | 仅已证实效果推进，未知进入对账，旧 worker 不能越权写终态 |
+| Problem Details 和弃用 | Java 序列化、未知扩展、实际 Retry-After、202/410、日期信号 | 稳定 type/code、不暴露 cause、日期与公开契约一致 |
 
-兼容矩阵覆盖旧/新服务与旧/新消费者共存：字段新增/缺失/null、未知枚举、单位、默认值、同步/异步、错误与重试；请求双字段冲突要拒绝，不能因序列化顺序随机决定。适配测试应断言业务不变量与金额精度，而不仅 JSON 快照相等。
+## 15. 面试前速记与章节边界
 
-幂等测试覆盖同键并发、不同载荷、跨租户、事务提交前崩溃、提交后响应丢失、COMMIT 结果未知、过期清理与处理中记录。故障注入还应覆盖旧 worker 接管后继续运行、外部支付成功但回执丢失、跨版本重试及灾难恢复后本地记录缺失。
+- 契约不只是 Schema：请求接受范围、响应保证、金额单位、默认副作用、错误/恢复。按实际四格组合验证。
+- URI、Header、Media Type 是选择契约的方式；Accept 与 Content-Type 分离；变体缓存要匹配选择 Header。
+- Expand→Migrate→Contract，先兼容读写再开放不能回滚的新状态；旧契约无法无损表达时不用伪造值。
+- Key 固定业务意图，fingerprint 固定语义输入，namespace 体现授权/操作，业务引用长期防重。唯一约束仲裁、事务内协调结果，冲突后新语句读取。
+- 超时/COMMIT 未确认不是未执行。Outbox 交付可能重复，外部稳定键及真实状态查询/对账必不可少。epoch 保护本地写，不自动保护远端。
+- 错误 type/code 稳定、人类 detail 可变；retryable 受幂等、总预算和下游成本约束。Deprecation 与 Sunset 表达不同日期，观察真实使用周期及负责人证据。
 
-错误测试验证稳定码、公众消息脱敏、未知错误回退和网关非 JSON；弃用测试确认日期格式、作用范围、文档链接、实际使用观测与退役后的预期响应。监控不得输出令牌、支付凭证或完整敏感请求。
+进一步学习（本章已经解释必要前置）：[HTTP 状态和基础语义](01-REST资源建模、HTTP语义与状态码.md)、[分页与部分更新、If-Match](02-分页、过滤、排序、批处理与部分更新.md)、[OpenAPI 及消费者驱动契约测试](04-OpenAPI、Contract-First与消费者驱动契约测试.md)、[ACID、事务边界与锁](../04-数据与持久化/03-ACID、事务边界、乐观锁与悲观锁.md)、[超时、重试、熔断、隔离与限流](../05-后端性能与可靠性/03-超时、重试、熔断、隔离与限流.md)。Outbox、Saga 及跨服务的一致性恢复在 05 微服务的相关独立章节，不复制完整实现。
 
-本次 SQL、HTTP、并发与支付恢复方案未在真实服务/数据库/支付平台运行；它们是教学设计，不是可直接部署的完整实现。已人工核对原主题、逐节自足性、状态与事务窗口、版本/错误一致性和 Markdown 结构。容量数字为推导假设，不能当作生产 benchmark。
+## 16. 一手来源与版本范围
 
-## 15. 面试前速记
+所有链接供核验及可选追溯；正文的 key scope、窗口、操作名、冲突码、示例数据/单位与部署计划是教学应用契约，不是 HTTP 规范统一规定。
 
-- API 契约包含行为、单位、默认、错误和恢复，不止 Schema。
-- 兼容方向分请求接受与响应保证，新增可选也要真实消费者证据。
-- Major 隔离破坏变化，内部构建号独立；版本边界适配，核心语义不撒满 if。
-- 扩展—迁移—收缩，回滚同时考虑已写数据、消息、缓存与在途请求。
-- Key 固定业务意图，指纹固定语义输入，唯一约束仲裁并发，事务协调结果。
-- 超时是结果未知，换新键可能重复；锁过期不是旧执行者停止。
-- 外部副作用靠下游幂等、可靠意图与对账，本地事务不覆盖 HTTP。
-- 错误码稳定、文案可变，retryable 受预算与幂等限制，诊断不泄密。
-- Deprecation 与 Sunset 不同；先有使用证据与迁移支持，再移除。
-
-## 16. 一手来源与范围
-
-下列来源用于核验和可选追溯，正文已解释必要机制与推理。应用幂等记录、冲突状态、版本策略与保留期需以项目公开契约为准。
-
-- [RFC 9110：HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110.html)：方法幂等性与状态/恢复语义。
-- [RFC 9457：Problem Details](https://www.rfc-editor.org/rfc/rfc9457.html)：标准问题字段与应用扩展。
-- [RFC 9745：Deprecation Header，2025-03](https://www.rfc-editor.org/rfc/rfc9745.html)：弃用信号与结构化日期。
-- [RFC 8594：Sunset Header](https://www.rfc-editor.org/rfc/rfc8594.html)：退役时间与迁移链接，文档类别为 Informational。
-- [RFC 8785：JSON Canonicalization Scheme](https://www.rfc-editor.org/rfc/rfc8785.html)：确定性 JSON 表示；不等于任意 JSON 排序。
-- [PostgreSQL 17：INSERT / ON CONFLICT](https://www.postgresql.org/docs/17/sql-insert.html)：唯一冲突处理；其他数据库需验证各自语义。
-- [Pact 官方：How Pact Works](https://docs.pact.io/getting_started/how_pact_works)：消费者测试与提供方验证的责任。
+- [RFC 9110：HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110.html)（方法幂等性 §9.2.2、Retry-After §10.2.3、协商 §12、状态 §15），[RFC 9111：HTTP Caching §4.1](https://www.rfc-editor.org/rfc/rfc9111.html)（Vary 与缓存匹配）。
+- [RFC 9457：Problem Details](https://www.rfc-editor.org/rfc/rfc9457.html)，[RFC 6585：429 与 428](https://www.rfc-editor.org/rfc/rfc6585.html)，[RFC 6901：JSON Pointer](https://www.rfc-editor.org/rfc/rfc6901.html)。
+- [RFC 9745：Deprecation Header](https://www.rfc-editor.org/rfc/rfc9745.html)（2025-03，Structured Field Date），[RFC 8594：Sunset Header](https://www.rfc-editor.org/rfc/rfc8594.html)（Informational）。
+- [RFC 8785：JSON Canonicalization Scheme](https://www.rfc-editor.org/rfc/rfc8785.html)；确定性表示不等价于业务语义规范化。
+- [PostgreSQL 17 INSERT / ON CONFLICT / RETURNING](https://www.postgresql.org/docs/17/sql-insert.html)，[PG 17 Transaction Isolation](https://www.postgresql.org/docs/17/transaction-iso.html)；本文的 READ COMMITTED 冲突可见性不能推广为所有数据库实现。
+- [Pact 官方：How Pact works](https://docs.pact.io/getting_started/how_pact_works)（消费者交互与提供方验证的角色；具体工具版本依项目）。
+- [Spring Framework 6.2 ProblemDetail Javadoc](https://docs.spring.io/spring-framework/docs/6.2.x/javadoc-api/org/springframework/http/ProblemDetail.html)（标准字段及 JSON 扩展属性；JDK/Spring 服务未运行）。

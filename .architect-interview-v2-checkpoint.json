@@ -3,11 +3,11 @@
   "path": "04-Java后端架构/03-API设计/03-API版本、向后兼容、幂等性与错误模型.md",
   "base_commit_sha": "41b4c742284933db312d26e95be4049633b299fd",
   "base_blob_sha": "fe7a901614d752428738131e52cef93e6d9bd097",
-  "draft_blob_sha": "805470603339d265036e43de4e39f733e09bb73c",
+  "draft_blob_sha": "21ead367760cf8e0ee20869d40bf5819a3ce2709",
   "run_token": "v2-2026-12-23T16:27:22.975Z-7q4kfit38ca",
   "lease_epoch": 13,
-  "checkpoint_seq": 4,
-  "previous_checkpoint_commit_sha": "d5cf4cacb04534cb4e50fe402567180e6f934523",
+  "checkpoint_seq": 5,
+  "previous_checkpoint_commit_sha": "11ac3e61d29de9c48840fc7e1135cf22e86ab5fd",
   "knowledge_units": [
     {
       "id": "U1",
@@ -52,13 +52,13 @@
     {
       "id": "U6",
       "title": "面试、自测、实验、逐节验收和来源（§12–16）",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "五组连续深度面试、13 道扫雷自测完整答案；Python 3.12.16/SQLite 3.55.0 实测四格兼容、金额单位、FP、重复字段/类型/默认拒绝、事务回滚、响应丢失、跨版本重放、作用域、业务唯一引用、epoch 条件、纯模拟外部稳定键与弃用日期；16 节逐节审查原知识覆盖，21 对围栏、7 JSON 解析、5 相对链接均存在、标题不重复；12 一手链接；PG17双连接/JDK/Spring/HTTP/Pact/真实支付未运行明确边界"
+      ]
     }
   ],
-  "pending_issues": [
-    "U6 面试、自测、可重复实验及逐节最终验收"
-  ],
-  "next_action": "完成 §§12–16 与最终核验",
-  "final_review": "PENDING"
+  "pending_issues": [],
+  "next_action": "整章通过，发布默认分支",
+  "final_review": "PASSED"
 }
