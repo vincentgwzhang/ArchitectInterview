@@ -18,6 +18,25 @@ IoC（Inversion of Control，控制反转）表示对象创建、协作装配或
 
 它不能自动消除业务耦合。若接口暴露供应商专有请求结构，换实现仍会影响调用者；若接口粒度过大，只是把实现依赖换成同样不稳定的抽象。架构师要先确定变化边界，再用容器装配，而不是为每个类机械造接口。
 
+**同一个对象图，两种组装路径。** 假定业务输入orderId=42，通知实现A写入名单，B向企业通知网关发请求（这里只推演，不访问外部）。
+
+~~~java
+interface Notifier { void send(String message); }
+final class OrderService {
+    private final Notifier notifier;
+    OrderService(Notifier notifier) {
+        this.notifier = java.util.Objects.requireNonNull(notifier);
+    }
+    void submit(long id) { notifier.send("order=" + id); }
+}
+// 组合根（main 或配置类）做以下装配，业务不认识实现类型：
+// List<String> sent = new ArrayList<>();
+// OrderService test = new OrderService(sent::add);
+// test.submit(42);  // sent == ["order=42"]
+~~~
+
+容器装配时，可把 OrderService 注册为 `@Service`（单构造器时在Framework 6.2无需标注@Autowired），把Notifier实现注册为Component或Bean；容器负责选择构造器、解析Notifier并传入对象。手动装配时相同构造器由main或测试调用，不需要启动Spring。若把选择写进submit中 `new EmailNotifier()`，每次处理都可能创建实例、无法替换或共享相应资源，测试还可能触发真实网络；不是IoC必须使用接口才成立，关键是依赖选择与对象创建控制权从业务转移出去。
+
 ### 1.2 Constructor、Setter与Field Injection
 
 构造器注入适合必要依赖：对象创建时必须具备所有协作对象，可用final字段固定引用，普通单元测试直接new即可。final引用不保证被引用对象不可变，也不让整个Service自动线程安全。
@@ -26,11 +45,23 @@ Setter适合真正可选或需要后续配置的依赖，但对象可能出现�
 
 构造器参数很多也不是改字段注入的理由，可能表示职责过多或依赖层次混乱。应检查是否能拆领域能力，而不是用一个大Context对象把所有依赖再藏起来。
 
+| 初始状态及操作 | 对象状态与失败位置 |
+|---|---|
+| 构造器必须接收非null Notifier，容器没有候选 | OrderService无法创建，依赖错误通常在eager singleton启动时暴露 |
+| 使用无参构造 + @Autowired字段，在构造器中读取字段 | 注入发生在实例化后，构造时仍为null；即使容器最终成功也来不及修复该读取 |
+| 直接new此字段注入类再调用submit | 不经容器，不自动赋值，不会自动代理；可能NPE |
+| Setter带默认no-op，缺失配置 | 仍可创建对象，但业务有意选择忽略通知；若通知必须发生，就不应这样设计 |
+| final Notifier指向内部可变List实现，两个线程调用submit | 引用不可重新赋值，但List仍可竞争；不是线程安全保证 |
+
+@Value也是注入的一类：容器读取Environment/表达式，再将结果转换成参数类型，例如 `@Value("${demo.timeout-ms:1000}") int timeoutMs` 对缺失属性使用1000；若配置为abc，转换成int会失败而不是默默使用默认。类型化属性与来源优先级在下一章展开。对必需依赖用构造器，将可选的默认行为写清楚，不用 `@Autowired(required=false)` 把真实错误隐藏掉。
+
 ### 1.3 Service Locator为何难维护
 
 在业务代码中调用applicationContext.getBean按名称取依赖，是Service Locator风格：方法签名看不出依赖，错误可延后到运行时，核心逻辑与容器耦合。对稳定业务协作优先显式注入。
 
 插件选择、按需多实例或框架基础设施可能确需运行时定位。可把定位限制在适配层，使用明确接口、ObjectProvider或策略注册表，并写清缺失/多候选行为。不是所有getBean都错误，问题是它是否把业务依赖和生命周期隐藏到无法推理。
+
+例如处理渠道channel=email/sms，两个Notifier分别接受不同渠道。与其业务调用 `context.getBean(channel)`（输入直接变为容器名称，未知/内部bean都可能被访问），更合适是在组合根构造白名单Map，例如 email→emailNotifier、sms→smsNotifier，业务查Map，未知channel明确拒绝；不把外部输入交给全容器。若每次任务需要新的实例，注入`ObjectProvider<TaskState>`比把BeanFactory传入全领域层更窄。Service Locator仍有用，如插件宿主在配置时选择策略，关键是让查找范围和失败行为可测试。
 
 ## 二、BeanDefinition到对象图：容器的工作单位是什么
 
@@ -42,6 +73,25 @@ Bean是由容器管理生命周期的对象；BeanDefinition是创建配方，�
 
 父子Context可能各有定义和实例，类型与名称查找还受层级可见性规则影响。Spring singleton是每容器、每Bean定义的共享实例，不是整个JVM或所有微服务节点全局唯一。
 
+**定义与实例的区别能用容器操作验证。** 以下为Framework6.2 API的独立教学片段，假定Notifier和OrderService如1.1（依赖spring-context等，尚未运行）。
+
+~~~java
+try (var ctx = new org.springframework.context.annotation.AnnotationConfigApplicationContext()) {
+    ctx.registerBean("customer", Notifier.class, () -> msg -> {});
+    ctx.registerBean(OrderService.class);
+    // 此时注册了配方，还没执行完整 refresh
+    ctx.refresh();
+    Notifier a = ctx.getBean("customer", Notifier.class);
+    Notifier b = ctx.getBean("customer", Notifier.class);
+    if (a != b) throw new AssertionError();
+    ctx.getBean(OrderService.class).submit(42);
+}
+~~~
+
+注册阶段产生名称→BeanDefinition，工厂在refresh期间或按需构造并记录singleton；相同名称的两次getBean取得同一管理实例（也可能是同一代理）。若又注册 `audit` 同类型定义，则名字不同、实例边界独立；原来唯一候选的OrderService在没有消歧规则时可能启动失败。如果有两个独立Context都注册customer，两者分别创建和缓存，不共享实例（除非你的工厂刻意返回同一个全局对象）。`getBean("customer", Notifier.class)` 是按名称再校验类型；`getBean(Notifier.class)` 需要按类型选唯一候选。别用 `containsBeanDefinition` 推断当前已有对象，`containsSingleton` 与定义查询是不同问题；FactoryBean及父级还会改变查找视图。
+
+**BeanFactory、ApplicationContext、FactoryBean三者不是一回事。** BeanFactory是查找和创建对象的容器接口，ApplicationContext是带刷新、资源、Environment、事件等生命周期的容器。FactoryBean<T>本身则是容器内的特殊工厂对象，例如名为client的FactoryBean<Client>，其 `getObject()` 生产Client，`getObjectType()` 提供容器可预测的产品类型，`isSingleton()` 声明产品是否共享。若工厂本身singleton且产品声明singleton，通常容器缓存该产品；`ctx.getBean("client")` 返回产品，`ctx.getBean("&client")` 返回FactoryBean本身，不能将这两者强转混用。普通 @Bean 工厂方法不等于实现FactoryBean接口。FactoryBean产品的资源释放需工厂明确安排，容器通常管理的是FactoryBean本身；不能假定任意getObject产品会获得所有完整常规Bean生命周期回调。
+
 ### 2.2 BeanFactoryPostProcessor与BeanPostProcessor
 
 BeanFactoryPostProcessor在实例化普通Bean前修改定义等配置元数据，例如调整属性配方；BeanPostProcessor围绕对象创建/初始化处理实例，可实现注入、生命周期注解处理或代理包装。两者操作对象不同，不能把“后置处理器”全部当成new完以后执行的回调。
@@ -50,11 +100,47 @@ BeanFactoryPostProcessor在实例化普通Bean前修改定义等配置元数据�
 
 普通业务多数不需写后置处理器。能用显式@Bean、配置属性或切面表达时更易理解；使用扩展点需解释运行阶段、顺序与对其他Bean的影响，不把容器当业务流程引擎。
 
+**refresh是分阶段推进，而不是扫描到一个类立即new。** Framework 6.2.0 源码 AbstractApplicationContext.refresh、DefaultListableBeanFactory、ConfigurationClassPostProcessor 可验证以下主线（省略特定扩展路径）：
+
+| 阶段 | 关键入口及状态 | 订单案例 |
+|---|---|---|
+| 注册初始定义 | register/扫描/配置入口进入registry | OrderConfig、Notifier等定义可被枚举 |
+| 解析配置及扩展定义 | invokeBeanFactoryPostProcessors；BeanDefinitionRegistryPostProcessor可先新增定义 | ConfigurationClassPostProcessor解析@Configuration、@Import、@Bean、扫描等；产生更多定义 |
+| 修改定义 | BeanFactoryPostProcessor.postProcessBeanFactory | 替换某定义属性、校验配置元数据；通常不该提前getBean |
+| 注册实例处理器 | registerBeanPostProcessors | AutowiredAnnotationBeanPostProcessor处理注入点；CommonAnnotation处理生命周期；AutoProxyCreator准备代理 |
+| 创建常规单例 | finishBeanFactoryInitialization / preInstantiateSingletons | Notifier、OrderService按依赖创建（非lazy）；singleton缓存最终对象 |
+| 完成刷新 | finishRefresh | 生命周期启动、刷新事件；之后Boot再执行runner等 |
+
+假设BFPP修改名为notifier的构造属性prefix，从demo改为corp。只要尚未实例化，之后创建的LoggingNotifier使用corp；若BFPP先getBean导致实例提前创建，后改配方不会自动替换已经缓存的实例，也可能缺失尚未注册的BPP与AOP处理。用BPP的before/after方法可观察对象类型，并允许返回包装对象；缓存的最终可能是包装器而非原实例。如果BPP本身依赖普通OrderService，创建BPP时可能把OrderService提前拉起，这就是“不具备全部BeanPostProcessor处理资格”警告的根因之一。定义扩展与实例包装分别解决不同层次问题。
+
+避免过早创建的简单做法：将声明BFPP的@Bean方法写为static，处理器只依赖元数据和必要基础设施；不要在注册/后处理期间发业务请求。Spring还允许InstantiationAwareBeanPostProcessor在实例化前/属性填充时干预，SmartInstantiationAwareBeanPostProcessor参与早期代理预测，不能把常规流程当所有Bean唯一分支。
+
 ### 2.3 @Configuration方法调用的特殊边界
 
 完整@Configuration默认可对@Bean方法调用做增强，使同配置类中直接调用@Bean方法时获取受管理语义。proxyBeanMethods=false取消这种方法拦截，直接Java调用可能创建额外对象；普通@Component中的@Bean方法也不应按完整配置增强理解。
 
 更清晰方式是把依赖写成@Bean方法参数，由容器解析。自动配置通常采用不依赖配置类自调用的方式，避免为配置类子类代理付出不必要复杂度。配置类增强与Spring AOP业务代理是不同用途，不要混为“所有方法有代理”。
+
+具体比较同配置内两个Bean的引用（教学代码仅需spring-context，未实际运行）：
+
+~~~java
+@Configuration // 默认 proxyBeanMethods=true
+class FullConfig {
+    @Bean Notifier notifier() { return new LoggingNotifier("demo"); }
+    @Bean OrderService orderService() { return new OrderService(notifier()); }
+}
+~~~
+
+定义默认singleton。容器按工厂方法创建notifier时，增强子类识别“容器正在调用该工厂方法”，执行方法体得到N1；当orderService()中的notifier()由增强配置实例自调用时，拦截器改为按名称从BeanFactory取得N1（未创建则按规则创建）。因此orderService持有N1且 `ctx.getBean("notifier")==N1`。改变一个条件：
+
+| 配置形式 | orderService持有 | getBean("notifier") | 后果 |
+|---|---|---|---|
+| 完整@Configuration | N1 | N1 | 同一个受管理对象 |
+| @Configuration(proxyBeanMethods=false) | 直接执行方法体产生额外N2 | 容器定义创建N1 | N2未作为独立Notifier Bean经过相应处理/销毁 |
+| 手动new FullConfig().orderService() | 手动创建N3 | 与容器无关 | 注解不会自动使Java实例变成增强配置 |
+| lite配置且 `@Bean OrderService orderService(Notifier n)` | 容器传入N1 | N1 | 不依靠配置类自调用，依赖显式 |
+
+对象创建顺序可能相反，但引用身份关系不变。上述 new LoggingNotifier 是新对象，不是无状态lambda的身份比较。完整配置类需要能够子类化及覆盖相关@Bean方法；不要将其final/private化。Framework6.2.0 ConfigurationClassEnhancer的BeanMethodInterceptor正是用当前工厂方法上下文区分“创建”与“查询”。这不是6.3节业务AOP自调用失效的反例，因为配置增强的被调用对象与调用机制不同。使用方法参数作为默认设计，既利于单测也能使用lite配置。
 
 ## 三、依赖解析：歧义、可选项、集合与循环
 
@@ -64,11 +150,54 @@ BeanFactoryPostProcessor在实例化普通Bean前修改定义等配置元数据�
 
 例如客户通知与审计通知都是Notifier，但语义不同，可用限定符或更明确接口，不能只为了消启动错误随意把任一个设Primary。注入List<Notifier>或Map<String,Notifier>可构建策略注册表，但需要定义顺序、键稳定性与空集合行为。
 
+**候选推演（单Context、两个常规候选、参数名不匹配，未启用其它优先规则）。** 列表是候选筛选语义，不是声称所有6.x版本内部固定同一算法。OrderService需要一个Notifier；定义emailNotifier带`@Qualifier("customer")`、auditNotifier带`@Qualifier("audit")`。假定两个工厂方法返回具体实现，均实现Notifier。
+
+| 注入点或变更 | 候选/结果 |
+|---|---|
+| OrderService(Notifier n) | 两个类型匹配，无唯一决策，NoUniqueBeanDefinitionException（通常包在UnsatisfiedDependencyException） |
+| emailNotifier标@Primary，依然单参数 | emailNotifier |
+| `OrderService(@Qualifier("audit") Notifier n)` | 限定符先缩小候选，auditNotifier，即使email为primary |
+| 两个同级候选都标@Primary且无其它筛选 | 仍歧义，不能靠注册先后 |
+| `List<Notifier> all` | 两个都注入，Primary不排除其它；可用@Order/Ordered表达列表顺序 |
+| `Map<String,Notifier> all` | 两个，键为容器bean名称（不是Qualifier字符串） |
+| 将audit标@Fallback（6.2新增）、email普通且无Primary | 单候选解析可选唯一非fallback；集合仍含两者 |
+| 两个均不存在且注入必须单个Notifier | NoSuchBeanDefinitionException，创建依赖方失败 |
+
+若 `Notifier emailNotifier` 是真实参数名且编译保留 `-parameters`，当没有更强消歧条件时Spring可按参数名与Bean名匹配。6.2还存在条件满足时的按名快捷路径，不要把参数名巧合当稳定业务契约。对于多个泛型实现 `Handler<Order>` 与 `Handler<Invoice>`，注入`Handler<Order>`可通过ResolvableType等泛型元数据缩小候选，而不是实例通过擦除后猜出类型；工厂返回裸Handler/Object会削弱定义可预测信息。前提是类型及泛型元数据确实可获取；反射与擦除详见第一章参考文件。
+
+实现上Framework6.2.0 DefaultListableBeanFactory.doResolveDependency以DependencyDescriptor表示成员/参数及类型、注解、required；处理已解析shortcut、@Value、名称快捷路径、集合解析和候选筛选，必要时调用determineAutowireCandidate选唯一候选再getBean。具体分支顺序与版本相关。注入集合没有候选时，常规必需字段/方法与单构造器或工厂方法的特殊空集合处理可不同；如业务必须至少一个策略，显式校验`!list.isEmpty()`并测试实际注入点。不要把List注入一定非空或一定返回空作为跨API保证。
+
 ### 3.2 Optional与Provider怎样体现真实语义
 
 Optional<Notifier>适合缺失时有明确定义的可选能力，不适合把必须的付款网关隐藏为可选。ObjectProvider可延迟解析、按需取得实例或在缺失时选择行为；它把获取时机变成运行时决策，也把部分错误延后，需要测试。
 
 构造器注入prototype对象只在singleton创建时解析一次，不会每次业务调用自动new。确需每次获取新prototype，可注入Provider并在任务边界取得，且自行处理需要关闭的资源。Provider解决生命周期获取问题，不能当规避所有循环依赖的魔法。
+
+Provider的实际API边界（假定匹配类型为Notifier、缺失不代表创建其他Bean失败）：
+
+| API | 0候选 | 1候选 | 2候选都无优先条件 |
+|---|---|---|---|
+| Optional<Notifier>注入 | Optional.empty | Optional.of(N) | 歧义，不是empty |
+| ObjectProvider.getObject() | 缺失异常 | N | 歧义异常 |
+| getIfAvailable() | null | N | 歧义异常 |
+| getIfUnique() | null | N | null |
+| orderedStream() | 空流 | N | 全部符合候选规则、按顺序消费 |
+
+如果两候选存在唯一Primary或其它明确选择，单候选API可成功，getIfUnique并非简单判断候选计数恰好为1；初始化本身抛错也不等同于“没有候选”，不能靠getIfAvailable吞掉。Provider延迟直到实际解析，且每次调用根据Scope获取对象。
+
+~~~java
+@Component
+@Scope("prototype")
+class JobState { int count; }
+@Service
+class JobService {
+    private final ObjectProvider<JobState> states;
+    JobService(ObjectProvider<JobState> states) { this.states = states; }
+    int execute() { return ++states.getObject().count; }
+}
+~~~
+
+教学推演单线程执行execute两次：Provider每次取得P1、P2，count分别从0到1，输出1,1。如果改为构造器直接注入JobState state，长期持有P1，输出1,2；多个线程会竞争count。若Provider指向的是singleton而非prototype，也不能得到新对象。资源型prototype应在execute边界自行关闭，不因Provider自动关闭。
 
 ### 3.3 循环依赖为什么优先改边界
 
@@ -77,6 +206,26 @@ A构造时必须有B，B构造时必须有A，容器无法先造出完整任一�
 真实原因可能是双向业务职责混合：订单服务调用通知，通知又同步回调订单服务。可提取查询接口、把协调移到第三个应用服务或改成符合业务语义的事件边界。异步事件同时改变事务、失败和一致性，不能只为启动成功机械“解环”。
 
 @Lazy或Provider有时可延迟获取，但循环仍存在，只是首次调用时才显现；初始化期间再访问还可能失败。面试应说明何时延迟合理、失败怎样暴露，而不是回答“加Lazy就行”。
+
+**为什么所谓三级缓存主要只能解决部分单例属性循环。** Framework6.2.0 对允许循环的普通singleton，DefaultSingletonBeanRegistry维护三种不同状态：
+
+- singletonObjects：创建完成、对外发布的最终Bean。
+- earlySingletonObjects：已经生成的早期引用，可能是代理，也可能是未初始化目标。
+- singletonFactories：可按需产生早期引用的ObjectFactory，通过getEarlyBeanReference让相关处理器有机会提供正确包装。它不是第三份已初始化对象。
+
+假设A、B都是singleton无参构造，字段分别需要B和A；显式允许循环，普通依赖填充且代理处理器能维持引用一致性。
+
+| 步骤 | A | B | 缓存/结果 |
+|---|---|---|---|
+| 1 getBean(A) | 标记创建中、new A0 | 不存在 | 注册A早期工厂 |
+| 2 填A.b | 等B | 标记创建中、new B0 | 注册B早期工厂 |
+| 3 填B.a→getBean(A) | A0尚未初始化 | 得到早期A引用A* | A早期工厂取出生成A*，放early |
+| 4 B初始化完成 | 等B | B*可发布 | B*进完成缓存，移除早期条目 |
+| 5 A.b=B*、A初始化 | 完成 | 已发布 | A最终引用与早期A*兼容，清理并发布 |
+
+注意B的@PostConstruct可能在步骤4调用A，此时A.b未填，业务仍可失败。若B拿到了A的裸目标而A最终被另一处理器包装成不同代理，Spring可能抛BeanCurrentlyInCreationException而不是让同一Bean对外出现两个不一致版本。三级缓存是实现机制，不能保证所有循环能解。构造器循环时步骤1在new A之前就必须取得B，步骤3又要A但尚无A0，根本无法注册早期工厂。prototype缺少上述共享单例的早期缓存。Boot3.5默认 `spring.main.allow-circular-references=false`，因此即使字段循环也默认失败；Framework裸容器与Boot配置不要混淆。
+
+如果A构造接收ObjectProvider<B>但只存引用、创建完成后再getObject，B此时可注入A；若A构造中直接调用getObject，则仍在创建中，原环可能重现。@Lazy注入点可创建延迟解析代理，同样不能在初始化里马上反向调用。更可靠的改法：通知业务只依赖参数化的OrderSnapshot而不是调用OrderService；由协调者先提交订单再通知，消除B→A边；是否允许异步重试要另按一致性章节讨论。
 
 ## 四、Bean生命周期：概念顺序与真实扩展点
 

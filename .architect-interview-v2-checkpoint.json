@@ -3,29 +3,35 @@
   "path": "04-Java后端架构/02-Spring生态/01-IoC、DI、AOP、Bean生命周期与自动配置.md",
   "base_commit_sha": "4d1f5be9e2cb12d761f18544b75fb436c283c699",
   "base_blob_sha": "03274021847b8545b8fc8294720ee58a9007444e",
-  "draft_blob_sha": "03274021847b8545b8fc8294720ee58a9007444e",
+  "draft_blob_sha": "0cfcc07cb415295cae6df1d903d9094b1fbbf417",
   "run_token": "v2-2026-12-23T02:33:49.003Z-uj4mk1ix7s",
   "lease_epoch": 6,
-  "checkpoint_seq": 1,
-  "previous_checkpoint_commit_sha": null,
+  "checkpoint_seq": 2,
+  "previous_checkpoint_commit_sha": "95030431b9ef730760008b3e23aa00e3d41dec3f",
   "knowledge_units": [
     {
       "id": "U1",
       "title": "IoC、DI、构造器/Setter/Field与服务定位",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "手动DI和容器DI同对象图、创建/注入失败时机、可选依赖、Service Locator白名单"
+      ]
     },
     {
       "id": "U2",
       "title": "BeanDefinition、refresh、后处理器、FactoryBean及@Configuration",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "Framework6.2.0 AbstractApplicationContext、ConfigurationClassEnhancer源码核验；refresh阶段、BeanDefinition与实例/FactoryBean，配置自调用身份推演"
+      ]
     },
     {
       "id": "U3",
       "title": "依赖候选、泛型、集合、Provider与循环",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "DefaultListableBeanFactory、DefaultSingletonBeanRegistry、AbstractAutowireCapableBeanFactory源码核验；候选矩阵、@Fallback、Provider与prototype、三级缓存/代理/构造器环推演；Boot3.5默认禁止循环"
+      ]
     },
     {
       "id": "U4",
@@ -71,8 +77,8 @@
     }
   ],
   "pending_issues": [
-    "原文已通读，10个知识单元待验收与机制场景整改"
+    "U4–U10待整改；来源章节需补源码链接；Java独立实验待验证"
   ],
-  "next_action": "IoC、对象图、容器后处理、配置类方法与依赖解析",
+  "next_action": "生命周期、Scope、AOP链",
   "final_review": "PENDING"
 }
