@@ -1,0 +1,54 @@
+{
+  "quality_standard_id": "mechanism-scenario-v2",
+  "path": "04-Java后端架构/03-API设计/03-API版本、向后兼容、幂等性与错误模型.md",
+  "base_commit_sha": "41b4c742284933db312d26e95be4049633b299fd",
+  "base_blob_sha": "fe7a901614d752428738131e52cef93e6d9bd097",
+  "draft_blob_sha": "fe7a901614d752428738131e52cef93e6d9bd097",
+  "run_token": "v2-2026-12-23T16:27:22.975Z-7q4kfit38ca",
+  "lease_epoch": 13,
+  "checkpoint_seq": 1,
+  "previous_checkpoint_commit_sha": null,
+  "knowledge_units": [
+    {
+      "id": "U1",
+      "title": "契约、双向兼容和变更矩阵（§1–2）",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U2",
+      "title": "版本路由、协商/缓存、适配、迁移及契约验证（§3–5）",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U3",
+      "title": "请求身份、规范化、指纹及并发事务（§6–7）",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U4",
+      "title": "远端支付、重放、跨版本与保留期（§8）",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U5",
+      "title": "错误与恢复、弃用、综合事故（§9–11）",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U6",
+      "title": "面试、自测、实验、逐节验收和来源（§12–16）",
+      "status": "PENDING",
+      "checks": []
+    }
+  ],
+  "pending_issues": [
+    "原文多处仅概念与建议，须原位展开可推演场景及实际验证"
+  ],
+  "next_action": "重写 §§1–5 双向兼容及版本迁移",
+  "final_review": "PENDING"
+}
