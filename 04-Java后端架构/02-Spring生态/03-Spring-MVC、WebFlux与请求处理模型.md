@@ -522,6 +522,21 @@ WebFlux codec 的内存聚合上限限制某些解码/聚合操作，不是全�
 
 安全校验与业务校验分层：认证（Authentication）确认身份；授权（Authorization）检查该身份能否访问这一个资源；参数校验确认输入结构和范围。合法 UUID 不代表用户拥有这个订单，反之授权也不能代替数量范围检查。不要先查询所有数据再在返回端过滤越权记录。
 
+**区分三个尺寸限制。** 假定 API 允许 1MiB 解压后的 request body、一批最多100对象、单个 JSON token/嵌套结构受限。场景 A 2MiB Content-Length，入口可在读 body 前拒绝413；B 分块上传没有 Content-Length，读过累计1MiB时才知超限；C 200KiB 压缩数据解压为5MiB，若只检查 wire bytes 就放过过大数据（在哪层解压就在哪层设 expanded limit）；D 50KiB JSON 含101条小对象，字节检查通过但业务批次校验失败。深层嵌套或超长字符串还要限制 parser（如 Jackson StreamReadConstraints 按实际版本配置），不能只监控总长度。入口/应用错误契约要约定413 vs 参数/业务400；交付前读取阶段可改状态，已经部分响应时不能随意更改（第5.3节）。
+
+Boot 3.5.0 对自动配置的 codecs 使用 spring.http.codecs.max-in-memory-size（旧版 spring.codec 前缀注意版本迁移）。示例限制聚合内存256KiB：
+
+~~~properties
+spring.http.codecs.max-in-memory-size=256KB
+spring.servlet.multipart.max-file-size=2MB
+spring.servlet.multipart.max-request-size=3MB
+~~~
+
+前者对 Boot 自动配置 WebFlux server/WebClient codecs 起作用，不是所有自行构建客户端的全局限制；后两者是 MVC multipart，不能作为普通 JSON 请求或 WebFlux multipart 限制。WebFlux multipart 有独立 spring.webflux.multipart.* 内存、每 part 磁盘、parts 数量策略。若使用第4节手建 WebClient.builder，可显式配置 `.codecs(c -> c.defaultCodecs().maxInMemorySize(256 * 1024))`，避免误以为自动定制器注入所有 builder。单次聚合300KiB JSON 对象可能 DataBufferLimitException，若响应是流式数组，解码器按对象解析则可能成功处理1000个1KiB对象；后接 collectList 又累计约1MiB payload（对象更大），没有由 codec limit 自动终止。该异常也不必然映射413，若在消费下游响应时发生则是服务消费错误，而非用户 request 过大。
+
+MVC 示例 `@RequestBody byte[]`/MultipartFile#getBytes() 会一次性持有数据，处理大文件应以流式读取到有界输出/隔离存储、按块计数；Servlet blocking read 会占线程，WebFlux raw DataBuffer 则有第6节的引用释放边界。仅检查 request.getContentLengthLong() 在 absent 时可能得到 -1，不能用负数当实际大小。业务身份与资源访问应先检查（例如 user=A 的 /orders/42 属于 B，DTO 合法也必须403或按业务隐藏策略404），而非将全量订单读入再于输出端过滤。这一节仅界定请求执行顺序；鉴权策略详见 Spring Security 章节。
+
+
 ### 5.2 Deadline 比零散 Timeout 更容易保持预算
 
 Timeout 是某一步允许等待多久；Deadline 是整个操作最晚完成的时刻。若入口预算 1 秒，三个调用每个都设 1 秒并顺序执行，整体可能超过 3 秒。应根据已消耗时间计算剩余预算，预留响应编码和网络时间，向下游传播受控截止信息。
@@ -529,6 +544,21 @@ Timeout 是某一步允许等待多久；Deadline 是整个操作最晚完成的
 外部传入的 deadline 不能无限信任，应裁剪到服务策略范围。已无剩余时间就不要再排队或重试。连接池等待、业务线程池等待和下游读取都要计入，而不是只有 socket 超时。
 
 超时后的服务端处理可能继续运行，尤其不可中断 SDK 和远程写操作。因此需要把响应超时率与“响应后仍在工作的任务数”关联观察；否则客户端早已收到错误，服务还在后台耗资源。
+
+**给定 deadline 逐步扣除。** 外部入口请求开始1000ms为总预算，使用 monotonic clock（System.nanoTime 测本地 elapsed，不比较不同机器的 nanoTime；跨服务传递协议约定的绝对截止或剩余预算要考虑时钟误差并裁剪）。本服务最大预算1000ms，即使不可信调用方传10s也要截断为1s。分配响应编码/出站余量100ms：
+
+| 时刻 | 已发生 | 剩余可用于业务调用（1000 - elapsed - 100） |
+|---|---|---:|
+| t=0 | 收请求 | 900ms |
+| t=120 | 参数/授权完 | 780ms |
+| t=320 | 池等待及连接获取再耗200ms | 580ms |
+| t=620 | 第一次下游调用消耗300ms并可重试失败 | 280ms |
+| t=720 | 抖动退避100ms后 | 180ms |
+
+若该调用至少需要200ms才合理（例如一次查询的策略最小预算），t=720 已没有一次可接受的重试窗口，应直接失败并留编码时间。若退避只有50ms，剩230ms，可把下一次调用 timeout 截断到230ms（前提操作幂等且有必要）。若 SDK timeout 仍固定1s，入口可能先返回失败，后台线程又执行数百毫秒。把总截止作为显式参数传给各资源边界，而非使用 ThreadLocal 中永久不变的“每次 timeout=1s”。
+
+示意代码计算本地余量：`remaining = budgetNanos - (System.nanoTime() - startedNanos) - reserveNanos`，若 <=0 不启动下一步；每次重试重新计算；从用户 header 读到巨大/负值应拒绝或按策略截断，不能在 duration 转换前溢出。对于 Mono 终止时的 timeout 还需记得客户端实际写入在其之后。对于 Flux timeout 常限制相邻元素之间的间隔（首元素也有等待约束），不能用它表达“总流必须在1s内完整”；长连接通常本来不需要1s总时限，但需要 idle/heartbeat/最大存活策略。
+
 
 ### 5.3 响应提交前后，错误映射能力不同
 
@@ -538,11 +568,23 @@ MVC 可以用 @RestControllerAdvice/@ExceptionHandler，WebFlux 注解控制器�
 
 响应头和部分响应体一旦发送，通常不能再把状态从 200 改成 500，也不能在已发送的 JSON 后追加另一份 Problem Details。流式协议应预先定义中途失败信号，或关闭连接并让客户端按游标重连。日志要区分“完整成功交付”和“开始输出后失败”，否则成功率可能虚高。
 
+**响应状态机。** 在 Servlet API，response.isCommitted() 表示状态与头已发送/提交；flushBuffer 或写满容器缓冲可提交。WebFlux ServerHttpResponse.isCommitted() 与 beforeCommit(Supplier<? extends Mono<Void>>)、writeWith(Publisher<DataBuffer>) 相关，AbstractServerHttpResponse 的实现包含 NEW、COMMITTING、COMMITTED 等状态；提交前可用 beforeCommit 注册异步动作，不能在任意时刻无视状态改变头。HTTP/2 状态等协议细节不改变头先于 body 的基本事实。
+
+例：GET /export 返回流式 NDJSON（每行一个 JSON），初始 status=200 未提交，t=10 读第一行出错，可在尚未提交前映射500 ProblemDetail；若 t=10 已成功发送 headers，t=20 已发送第1、2行，t=30 DB 抛错，则状态仍200，后续只可能断流或按已约定的 in-band error event 终止。若是普通 JSON 数组已输出 "[" 和两个元素，随便追加另一份错误 JSON 会产生无效协议。错误处理中检查 committed，不尝试同时写第二个响应。成功指标区分 response-start 与 response-complete，记录传送字节、终止原因和游标；用客户端校验结束标志或预期完整性，而不是看到200就确认整批数据已收完。HTTP 错误契约与状态码更多见[REST 与 HTTP 语义](../03-API设计/01-REST资源建模、HTTP语义与状态码.md)。
+
+
 ### 5.4 客户端断开不是业务回滚
 
 客户端断开后，WebFlux 链可能收到取消；MVC 中常在后续写入或容器通知时发现，不应假设瞬间检测。释放订阅、定时器和流式资源很重要，不能指望一个 finally 自动覆盖所有异步生命周期。
 
 对于读取流，可以终止无用查询并关闭游标；对于已提交的订单事务，取消不能撤销数据库提交。事务提交后通知客户端失败，重试必须通过幂等键返回已有结果。若业务要求异步处理，请先可靠接受任务、持久化状态并返回可查询标识，而不是把长事务绑定到浏览器始终在线。
+
+**写入与断开的分离时间线。** 使用虚构订单 ID=42，客户端发送幂等键 K，数据库事务原子写订单与 K→result。场景：
+- t=10 POST 进入 → t=50 尚未提交，客户端断开；如果取消实际传到当前事务且事务管理器响应，有机会回滚；如果业务已脱离连接或驱动不可中断，可能继续完成；
+- t=100 COMMIT 成功 → t=101 客户端断开 → t=110 server 写响应失败。此刻订单仍存在，不能通过重新抛出异常自动撤回已提交事务；
+- t=250 客户端使用同键 K 重试，服务查询已持久化结果返回订单42；若使用新键或仅以内存 Map 去重（服务在 t=120 崩溃重启），可能重复创建。
+
+因此要将“取消已传播、DB transaction aborted、HTTP reply lost、已提交”分别观测。即使检查请求是否断开，也无法把 HTTP delivery 与数据库 commit 原子化。可靠异步接口在落任务/状态（与唯一请求键同一持久边界）后返回202，然后可以断开查询，不使用 Controller 中的裸 subscribe 冒充持久队列。更完整幂等与错误模型见[API 幂等与兼容性](../03-API设计/03-API版本、向后兼容、幂等性与错误模型.md)。
 
 ## 6. 背压、流式传输与内存边界
 
@@ -554,6 +596,50 @@ MVC 可以用 @RestControllerAdvice/@ExceptionHandler，WebFlux 注解控制器�
 
 例如实时仪表盘可只保留最新状态；支付事件不能任意丢弃，应通过持久化日志/消息系统保存并控制消费；批量导出可限制并发与导出大小。这些选择由业务数据语义决定，而不是默认加 onBackpressureBuffer。
 
+**真正的 demand 怎么演化？** 对遵循 Reactive Streams 的同步 cold Flux.range(1,5)，下游在 onSubscribe 时先不 request：
+
+| 动作 | 可用下游 demand | range 传递 |
+|---|---:|---|
+| subscribe | 0 | onSubscribe，不发元素 |
+| request(2) | 2 | onNext(1), onNext(2)，发送后 demand=0 |
+| request(1) | 1 | onNext(3)，然后停 |
+| request(10) | 10 | onNext(4), onNext(5), onComplete；剩余额度不会凭空制造数据 |
+| 若在第2步后 cancel | — | 不再请求新值；已在途信号可能有竞态，不能假设远端执行一定停止 |
+
+onError 与 onComplete 是终止信号，不要求正 demand；onNext 不能超过累计 request、信号串行。request(0) 或负数违反协议，应向下游错误终止；Reactor Test/官方 Reactive Streams TCK 比手写特殊 publisher 更适合验证规范，不能指望无效 request 的所有非合规实现都一致。普通 subscribe(consumer) 通常请求 Long.MAX_VALUE（无界 demand），并不自动体现慢消费需求。
+
+最小需求实验（需 Reactor 3.7.x，此环境未运行）：
+
+~~~java
+Flux.range(1,5)
+    .doOnRequest(n -> System.out.println("upstream request " + n))
+    .subscribe(new BaseSubscriber<Integer>() {
+        @Override protected void hookOnSubscribe(Subscription s) { request(2); }
+        @Override protected void hookOnNext(Integer value) {
+            System.out.println(value);
+            if (value == 2) request(1);
+            if (value == 3) cancel();
+        }
+        @Override protected void hookFinally(SignalType t) {
+            System.out.println("terminal=" + t);
+        }
+    });
+~~~
+
+imports：reactor.core.publisher.Flux、BaseSubscriber、SignalType，org.reactivestreams.Subscription。同步 range 无额外异步边界时，预期数字1,2,3，最终 CANCEL，不会输出4/5或下游 onComplete。此 cancel 只是该订阅。给它插入 publishOn(scheduler,2)，上游可能提前获取或缓存元素，doOnRequest 观测会变，不应把上述1:1 demand 推断延伸到整个链。
+
+**背压是方向和单位转换，不是万能限流。** 假定 `source.publishOn(scheduler, 8).map(...)`，publishOn 可向上游先 request(8) 并缓冲，慢下游只请求2时，上游仍可能已有8个元素进入队列；消费一定比例后操作符补充需求（Reactor 实现细节，不应依赖精确阈值设计业务 SLA）。`buffer(10)` 下游请求2个 List 可能向上游请求20个元素；`limitRate(8)` 分割下游大 demand，不代表整个网关每秒只允许8个请求。flatMap(concurrency,prefetch) 中 concurrency 约束同时处理的 inner 数量，prefetch 控制每个 inner 的请求批量；二者都不是总字节限制。
+
+| 无法减速的 hot source，1秒产100事件，消费者20/s，队列容量40 | t≈0.5s | t≈1s（流体估算） |
+|---|---|---|
+| 无界队列 | 积压40 | 积压80，再1秒约160，长期不稳定 |
+| 有界40且溢出 error | 达容量边界 | 之后溢出失败，不能偷偷丢订单 |
+| 有界队列+DROP 最新到达 | 接近满 | 只保留20已消费+40等待，其余约40丢失 |
+| latest 单槽 | 只保留最近未消费状态 | 旧状态反复覆盖，适合允许跳过中间帧的 gauge |
+
+实际时点取决于离散到达/消费顺序，不是实测吞吐。Reactor `onBackpressureBuffer(maxSize)` 在上游无法继续被需求限制时提供有限缓冲（默认溢出报错，查看具体重载策略），无参不限大小不应放在不受控热源；onBackpressureDrop/onBackpressureLatest 改变数据交付语义，需做丢弃计数和资源释放（原始 DataBuffer 特别注意）。支付事件必须可恢复，应落持久消息系统并保证消费位点/幂等；不把内存缓冲当零丢失保证。TCP 流量控制按字节，socket/channel 内存水位与元素 demand 可相互影响但不是同一协议；数据库 driver 可能预取 N 行，不能靠 request(1) 就断言服务端仅执行一行查询。
+
+
 ### 6.2 collectList、flatMap 与慢客户端如何隐藏积压
 
 Flux 不代表恒定内存。collectList 在完成前保留全部元素；flatMap 高并发会让许多请求和结果在途；缓存、预取与按序合并也会保存尚未交付的数据。若每条数据很大，按元素计数的容量还可能低估字节占用。
@@ -562,11 +648,62 @@ Flux 不代表恒定内存。collectList 在完成前保留全部元素；flatMa
 
 Server-Sent Events（SSE）适合服务器向客户端单向持续发送事件；WebSocket 适合双向消息交互。两者都要设计心跳、空闲超时、最大连接数和重连。SSE 的事件 ID 可辅助恢复，但客户端重连不自动得到 exactly-once：服务端需要保留可重放数据，客户端也可能重复处理，应按事件 ID 去重。
 
+**并发和字节预算推演。** 100个正在导出的 HTTP 请求，各自 `flatMap(loadPage, 4, 8)`（每个 inner 为 Flux<Row>），每行序列化后约10KiB。假设每个 inner 都填满一次8元素 prefetch，且消费者停滞，单请求 inner 预取 payload 约4×8×10KiB=320KiB，100个约31.25MiB；这只是预取这一层的数量级，不含 outer source、融合队列、结果重排、DTO、DataBuffer、socket，不能当实际上限。把 concurrency 从4到16，理想同时订阅的 inner 数与预取需求增4倍，下游最大在途也增加。若每个 inner 只是单值 Mono，prefetch=8 不表示每个 inner 真有8个元素。collectList 再将所有1000行保留到完成，即便上游 chunked，1000×10KiB≈9.77MiB/请求，100请求≈977MiB payload；不能靠调小 publishOn prefetch 修掉 collectList 聚合。
+
+SSE 的具体契约：
+
+~~~java
+@GetMapping(path="/events", produces=MediaType.TEXT_EVENT_STREAM_VALUE)
+Flux<ServerSentEvent<String>> events() {
+    return Flux.range(101,3)
+        .map(n -> ServerSentEvent.builder("state-"+n)
+            .id(Integer.toString(n)).event("update").build());
+}
+~~~
+
+imports: org.springframework.web.bind.annotation.GetMapping、org.springframework.http.MediaType、org.springframework.http.codec.ServerSentEvent、reactor.core.publisher.Flux。这里只演示帧，非真实无限事件源。初始客户端收到 id101、102，id103 写到一半断开；若浏览器记录最后处理 id=102 后以 Last-Event-ID: 102 重连，支持 replay 的服务可以重新从103开始，而不是永远只给当前最新值。该静态 demo 不处理 header，不具备 replay。生产协议必须明确游标来自有持久或有界重放能力的数据源，例如保留101..200；当请求 Last-Event-ID=80 而历史已淘汰，返回协议约定的 reset/snapshot，不能静默从101假装完整。若客户端已完成处理103但没保存游标，重连从102重读103，应按事件 ID 去重。心跳可穿过中间代理的 idle timeout（仍需确认代理不缓冲 SSE），不能无限延长资源不释放。
+
+WebSocket 双向消息、独立关闭/TCP/帧；SSE 基于 HTTP 单向 server→client，普通请求可另走 HTTP POST。两者不自动具有业务 ack/replay；心跳成功不等于业务数据追上。对于需要持续订阅的应用，不要用无界 Flux 维持每个连接的全部历史，消息源保留范围、最大连接数、每连接字节/元素上限和 slow consumer 处置须独立定义。MVC SSE 可用 SseEmitter 在异步Servlet生命周期内发送（写仍可能阻塞，清理 emitter 注册表/onCompletion/onTimeout），WebFlux 用 Flux<ServerSentEvent<T>>，两者都受真实客户端与代理消费速度约束。
+
+
 ### 6.3 资源释放与数据缓冲
 
 流式数据库游标、文件句柄和网络响应体应随正常完成、异常和取消都释放。Reactor 可用 using/usingWhen 表达资源生命周期，doFinally 观察完成/错误/取消；不要把观察回调当成自动事务补偿。若清理本身异步，需要把清理结果正确组合，不能仅在 doFinally 中启动一个无人管理的异步任务。
 
 使用 Netty 等引用计数缓冲时，自行截断、丢弃或变换底层 DataBuffer 需要遵守释放约定，否则可能产生直接内存泄漏；反过来过早释放会导致访问已释放内存。普通 JSON DTO 场景优先让 codec 管理缓冲，只有确需操作原始数据时才承担这层复杂性。
+
+**资源所有权必须能说清楚。** 假定订阅时获取 cursor C，已发送行1、2；客户端在第2行后取消。不能只用 `.doOnComplete(C::close)`，因为 cancel 不产生 onComplete。对每订阅独立、同步可安全关闭的资源可以用 `Flux.using(open, cursor -> rows(cursor), close)`；若关闭返回 Mono<Void> 则 `usingWhen(acquire, use, closeOnComplete, closeOnError, closeOnCancel)` 将异步释放作为生命周期的一部分，而不是丢弃未订阅的 close Publisher。Reactor Core 3.7.6 的 Flux.usingWhen 与 Mono.usingWhen 在终止/值交付时机有差异；正常 Flux 元素可以在 cleanup 前发出，终止信号需等异步 cleanup，若 cleanup 失败会影响终止结果，Mono.usingWhen 连值的发出也等清理成功。不要依赖 cleanup 失败仍能得到成功信号；取消后已没有正常下游接收者，清理失败要有监控。
+
+例如只读流 cursor（伪接口，假设驱动真的提供异步 open/rows/close）：
+~~~java
+Flux<Row> output = Flux.usingWhen(
+    cursorFactory.open(),     // Mono<Cursor>
+    cursor -> cursor.rows(),  // Flux<Row>
+    Cursor::closeAsync,
+    (cursor, error) -> cursor.closeAsync(),
+    Cursor::closeAsync);
+~~~
+初始没有 cursor，订阅后 acquire 一个；消费成功→消耗至完成→closeAsync→完成；读错误→closeAsync→错误；取消→closeAsync（仍需验证底层驱动）；若 open 本身出错则没有已获取资源可关闭。close 应幂等、可观察且有界；这是资源关闭不是撤销已提交数据。若 open 实际是阻塞 JDBC，不能因为返回 Flux 就称为异步，仍需隔离并处理取消。using 中的资源源一定要按订阅获取，不在 controller 单例字段共享同一 cursor。
+
+**DataBuffer 引用计数推演（Netty pooled buffer）。** 假设 decoder 得到 B1，refCnt=1。
+- 正常只读并复制所需 bytes 后 DataBufferUtils.release(B1) → count降到0，可回收到池；不能再从 B1 读。
+- 将 B1 交给下游异步写入器且由写入器接收所有权：不要在交付后自行 release 同一份引用；如果还要同时自己持有并在异步回调使用，先 retain 增 count（2），两方分别 release 各自份额，最终0。
+- 某个支持 discard 的 filter 丢弃 B2 或 publishOn 缓存 B3 后取消，若没有释放丢弃的持有份额，直接内存可能泄漏，即使 JVM 堆表现正常。
+
+自定义有界读取例，只需要每个 DataBuffer 大小（不保存引用，处理完立即释放）：
+~~~java
+Flux<Integer> sizes = body
+    .filter(b -> b.readableByteCount() > 0)
+    .map(b -> {
+        try {
+            return b.readableByteCount();
+        } finally {
+            DataBufferUtils.release(b); // 本消费者拥有并消耗的引用
+        }
+    })
+    .doOnDiscard(DataBuffer.class, DataBufferUtils::release);
+~~~
+body 是本消费端取得所有权的 Flux<DataBuffer>；DataBuffer、DataBufferUtils 在 org.springframework.core.io.buffer。doOnDiscard 对支持该 hook 的上游操作符负责被丢弃项，不是所有错误/所有第三方自定义 operator 都自动释放；不要多处注册释放同一份引用或额外对已移交的对象 release。若需将 body 合成一个有上限的 buffer，DataBufferUtils.join(body, maxByteCount) 可在超限抛 DataBufferLimitException 并处理累积输入释放，但返回聚合 buffer 的消费方仍需释放其所有权。正常 JSON DTO 让 codec 管理，避免自己操作 refCnt。验证慢流或取消场景可结合 Netty leak detection（测试环境开启，可能有开销）、direct memory 指标及具体 DataBuffer 生命周期；不以 GC 自动清池引用当保证。
 
 ## 7. Context、日志与事务：请求不等于线程
 
@@ -583,6 +720,55 @@ Mono<String> message = Mono.deferContextual(context ->
 这里读取在订阅时发生。不要把线程名作为 traceId，也不要把不受信任的外部追踪头直接视为可信身份。日志桥接应使用与当前 Micrometer/Reactor 集成兼容的机制，验证跨调度、取消和错误路径后信息仍正确且能清理。只在入口 MDC.put 一次不足以覆盖异步链。
 
 事务也有同样问题：JDBC 的传统声明式事务通常依赖线程绑定，不能在其内部随意切线程并假设仍属同一事务。响应式事务需要响应式事务管理器和兼容驱动，其上下文随响应式链传播。R2DBC 是响应式关系数据库访问 API，不意味着 SQL 更快，也不与任意 JPA 代码互换。迁移必须重新验证事务边界、连接生命周期和库支持。
+
+### 7.1 Context 的方向与两次订阅的隔离
+
+Context 是 Reactor 每个 Subscriber 关联的不可变 key/value 容器；contextWrite 从**下游向上游**给该订阅写入值，不是 onNext 中额外传一个 Map，也不绑定某个线程。Context 自身不可变，不保证其中任意可变对象也线程安全。给定两个 key 相同的写入：
+
+~~~java
+Mono<String> chain = Mono.deferContextual(c -> Mono.just(c.get("traceId").toString()))
+    .contextWrite(c -> c.put("traceId", "inner"))
+    .contextWrite(c -> c.put("traceId", "outer"));
+~~~
+
+subscribe 时从尾部向头部传播，先写 outer，再靠近 source 的 inner 覆盖，deferContextual 读到 inner。若把 deferContextual 放在写入的下游（例如上游 contextWrite(...) 后面 concatWith(Mono.deferContextual(...))），下游 reader 不一定看到上游的写入；它不是任意位置赋值的全局线程上下文。flatMap 内部订阅中的 contextWrite 一般只作用自身内链，不应依赖修改外层上下文。Context 中 key 冲突要用约定键，避免两个库互相覆盖。
+
+模拟两个请求，各自在不同或同一 scheduler：
+~~~java
+Mono<String> identify = Mono.deferContextual(c ->
+    Mono.just("request=" + c.get("traceId")))
+    .publishOn(Schedulers.parallel());
+
+Mono<Tuple2<String,String>> pair = Mono.zip(
+    identify.contextWrite(c -> c.put("traceId","R1")),
+    identify.contextWrite(c -> c.put("traceId","R2")));
+~~~
+imports reactor.util.function.Tuple2、reactor.core.publisher.Mono、reactor.core.scheduler.Schedulers。预期 pair 第1项 request=R1，第2项 request=R2，具体线程顺序不重要。identify 虽是同一个装配对象，两次订阅各有 Context。若把 traceId 放共享 volatile String，R1 写后 R2 覆盖，R1 回调可能读 R2；线程安全读写不是请求级隔离。若简单 MDC.put 在入口线程 E0，后续回调到 E1 不保证继承；同一 E0 还会处理多个请求，忘记 remove 会串数据。
+
+WebFilter 可先由受控 tracing 生成/验证 traceId，再 `return chain.filter(exchange).contextWrite(c -> c.put("traceId", trustedTraceId));`，不要靠 client header 自称某身份。需要把 Context 桥接给使用 ThreadLocal 的 logger/Micrometer instrumentation 时，使用相应 context propagation 与 accessor（Micrometer Context Propagation + Reactor 支持）；自动传播模式必须在应用启动时配置、验证已注册的 accessor，且不能认为任何 ThreadLocal 自动复制。也可在有限回调内按读到的 Context 设置 MDC 并在 finally 恢复原值/清理。若跨线程使用安全身份、租户等，优先使用框架提供的上下文绑定，不能只传播字符串然后把它当授权（WebFlux ReactiveSecurityContextHolder 和 Servlet SecurityContextHolder 不同）。日志不可输出敏感凭证或完整 body。
+
+### 7.2 事务为何取决于执行模型
+
+假设传统 Spring 声明式事务业务方法 transfer() 在线程 W1 进入代理，DataSourceTransactionManager/JpaTransactionManager 绑定当前线程连接/EntityManager，T1 update A 后提交异步调用给 W2 update B。W2 没有 W1 资源绑定，可能开新连接/事务；T1 在 W1 回滚并不能撤销 W2 已提交的 B。即使捕获 Future 等它，也不等于两个 update 在同一事务；不要把 JPA EntityManager 在异步任务间共享（也不是线程安全组件）。如果一个虚拟线程承载同步方法整个调用栈，ThreadLocal 仍附着该虚拟线程，carrier 切换不会自然丢掉它；开启新虚拟线程执行另一个子任务则仍是新逻辑线程。事务传播和连接池详细机制见[Spring Data JPA 与事务](04-Spring-Data-JPA、事务传播与连接池.md)。
+
+R2DBC 兼容 reactive transaction 所有者的状态放在 Reactor subscriber Context。Spring 的 ReactiveTransactionManager 在订阅时取得资源，TransactionalOperator 将 Publisher 的生命周期与 commit/rollback 联系起来。假设初始 DB A=100, B=0；以下为机制示意（repo 是 R2DBC repository，返回完成或 error 的 Mono，不是 JPA/阻塞库）：
+
+~~~java
+Mono<Void> operation = repo.debit("A", 10)
+    .then(repo.credit("B", 10))
+    .then();
+Mono<Void> withinTx = operation.as(transactionalOperator::transactional);
+return withinTx; // 让 WebFlux 订阅，不在这里自行 subscribe
+~~~
+
+具体取决于 repo 是否在执行时检查更新行数与余额约束、同一个 transaction manager/resource factory，下面假设二者属于同一合法 DB 事务且出错都会回滚。
+- 未订阅：没有开始 reactive 事务，也没有扣款（repository 应是 cold 执行描述）；
+- debit 成功、credit 成功、operation 正常完成：管理器完成事务 commit，此后 A=90/B=10；
+- debit 成功、credit error 在事务内部向外传播：rollback，可回到 A=100/B=0；
+- 如果把 onErrorResume 放在 transaction 内吞掉 credit 失败并改为正常完成，可能被当作成功而提交部分业务写（某些数据库错误已使事务不可提交则不同）。要在边界外映射错误，或明确 rollbackOnly/传播失败。
+- Spring 5.3+ 响应式 TransactionalOperator 对在事务尚未成功完成的取消通常发起 rollback（6.2.7 源码使用 Flux.usingWhen 的 cancel cleanup 路径）；不能承诺取消一定赢过已经开始的 commit、也不能保证外部系统副作用撤回。对多值事务 Publisher，下游 take(1) 可能提前 cancel，不能因为收到第一行就断言 commit 成功；读取持久结果确认。
+
+R2DBC 与 JDBC 仍共享数据库容量与隔离约束；在单连接事务中 flatMap 并发发多条 SQL 也未必被驱动支持或有你想要的顺序，依赖关系用 then/concatMap 顺序组合。外层 subscribe 内部再裸 subscribe 会切断 Context/事务边界；返回同一组合链而非脱离事务的并行任务。注意 R2DBC 没有 JPA persistence context/懒加载完全等价能力，不把迁移理解为把返回类型从 List 换 Flux。完整事务传播/SQL 详见下一章。
 
 ## 8. 怎样选择：先找约束，再比较方案
 

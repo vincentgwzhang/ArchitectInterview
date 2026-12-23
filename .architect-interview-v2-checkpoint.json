@@ -3,11 +3,11 @@
   "path": "04-Java后端架构/02-Spring生态/03-Spring-MVC、WebFlux与请求处理模型.md",
   "base_commit_sha": "91566b8ebb878a596aa50f4c03c8f226d22481ba",
   "base_blob_sha": "fc3cf2cfa87c39f3e5aa1c5e3deb2e80e3eb2226",
-  "draft_blob_sha": "14c424acd4f0ca8036aa5e0d87387b35d52bec5f",
+  "draft_blob_sha": "56f051be8bceca9bebbaeeaf8f7aef99bf0fc889",
   "run_token": "v2-2026-12-23T06:30:38.919Z-ie2jd1zw55a",
   "lease_epoch": 8,
-  "checkpoint_seq": 3,
-  "previous_checkpoint_commit_sha": "1506ecc6e8821abb483657e6bbd4c759e0d88fd3",
+  "checkpoint_seq": 4,
+  "previous_checkpoint_commit_sha": "53510f929655c4e4d32cf76a98f4f632dacbe079",
   "knowledge_units": [
     {
       "id": "U1",
@@ -52,20 +52,26 @@
     {
       "id": "U6",
       "title": "输入限制、Deadline、提交状态、断连与副作用",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "Boot3.5.0 HttpCodecsProperties、v6.2.7 response状态源码；四类输入限制、deadline 逐步扣除、响应提交和业务提交窗口推演，引用后续API章节"
+      ]
     },
     {
       "id": "U7",
       "title": "背压、prefetch、并发与流式协议、资源释放",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "具体 demand/预取/flatMap容量、hot source及SSE重连场景，Flux/Mono usingWhen差异与DataBuffer所有权、引用计数及discard；官方6.2 DataBuffer文档与固定源码核验"
+      ]
     },
     {
       "id": "U8",
       "title": "ThreadLocal/Reactor Context、事务和日志",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "Reactor immutable Context写入方向及两订阅隔离、Servlet thread-bound与R2DBC transaction 状态，v6.2.7 TransactionalOperatorImpl cancel rollback源码；未运行 Spring/Reactor 实验"
+      ]
     },
     {
       "id": "U9",
@@ -81,8 +87,8 @@
     }
   ],
   "pending_issues": [
-    "U6–U10待完成"
+    "U9 容量选型排障；U10 面试、自测、可运行实验与全章检查"
   ],
-  "next_action": "U6 输入限制、deadline、响应生命周期；U7 背压和资源；U8 Context/事务",
+  "next_action": "U9 实际容量与诊断链，U10 验证发布",
   "final_review": "PENDING"
 }
