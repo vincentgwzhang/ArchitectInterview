@@ -1,0 +1,60 @@
+{
+  "quality_standard_id": "mechanism-scenario-v2",
+  "path": "04-Java后端架构/03-API设计/05-REST、GraphQL、gRPC与异步API的选择.md",
+  "base_commit_sha": "1f569932a36c4fdff75d443d92ae0de6685f7e87",
+  "base_blob_sha": "68ca896b7896d06ac6dd24eaa4220e46b9c5a581",
+  "draft_blob_sha": "68ca896b7896d06ac6dd24eaa4220e46b9c5a581",
+  "run_token": "v2-2026-12-23T20:33:44.860Z-1fmuxterubcj",
+  "lease_epoch": 15,
+  "checkpoint_seq": 1,
+  "previous_checkpoint_commit_sha": null,
+  "knowledge_units": [
+    {
+      "id": "U1",
+      "title": "交互层次与成功时刻（第一节）",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U2",
+      "title": "REST 报文、缓存与聚合选择（第二节）",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U3",
+      "title": "GraphQL 类型、执行、加载、成本、非空、订阅（第三节）",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U4",
+      "title": "gRPC IDL 线格式、生成Stub、流、期限与重试、浏览器和代理（第四节）",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U5",
+      "title": "异步 API: 状态/事件、Outbox、交付、积压、契约（第五节）",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U6",
+      "title": "选型矩阵、组合迁移、故障定位（六–七节）",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U7",
+      "title": "面试与自测、官方来源与整章最终验证（八–十一节）",
+      "status": "PENDING",
+      "checks": []
+    }
+  ],
+  "pending_issues": [
+    "原文完整阅读；保留正确细节，原位深化 API/操作/状态推演、工具验证与选型，所有单元待检查"
+  ],
+  "next_action": "先整改第一、二节，然后GraphQL。",
+  "final_review": "PENDING"
+}
