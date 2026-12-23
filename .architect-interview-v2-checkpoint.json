@@ -3,23 +3,30 @@
   "path": "04-Java后端架构/04-数据与持久化/01-关系型数据库建模、范式与反范式.md",
   "base_commit_sha": "29c63445f4a09c79c8edd2aa80360353efb978a8",
   "base_blob_sha": "aa8532ad8bf9b014de1180cc8690a637904614b2",
-  "draft_blob_sha": "aa8532ad8bf9b014de1180cc8690a637904614b2",
+  "draft_blob_sha": "50f844f9ae9f65ac25f3b664e3d3af97fd7c8af3",
   "run_token": "v2-2026-12-23T22:29:03.841Z-2wkt897lc06",
   "lease_epoch": 16,
-  "checkpoint_seq": 1,
-  "previous_checkpoint_commit_sha": null,
+  "checkpoint_seq": 2,
+  "previous_checkpoint_commit_sha": "25b31ee95a9f25898e928b6401b6305d0d1ccd3e",
   "knowledge_units": [
     {
       "id": "U1",
       "title": "业务事实、ER基数、约束与所有权（一）",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "一节新场景：租户1/2重复本地ID、订单/明细事务、唯一作用域、历史快照；概念/逻辑/物理模型",
+        "实体、值对象、基数和所有权保持；ER和PK/FK/UNIQUE/NULL落地，FK不能保证父至少一子；与JPA交叉引用"
+      ]
     },
     {
       "id": "U2",
       "title": "候选键/函数依赖/1NF–BCNF、无损与依赖保持（二）",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "四条明细实际FD、闭包、候选键最小性，租户范围，异常/1NF/2NF/3NF按输入拆分",
+        "二元无损判据、错误拆分虚假元组、BCNF/依赖保持反例、独立多值依赖；数据库教材第7版核验",
+        "Python3.12.16穷举OL与SC/ST候选键、集合join两条虚假元组及同课程双教师断言通过"
+      ]
     },
     {
       "id": "U3",
@@ -53,8 +60,12 @@
     }
   ],
   "pending_issues": [
-    "原文完整阅读；保留正确核心，深化实体/关系、FD具体演算、DDL/RDBMS限制、投影事务与重建、类型与迁移并发；各组仍待复审"
+    "U3 PostgreSQL DDL/约束",
+    "U4 投影与历史",
+    "U5 类型/身份/审计",
+    "U6 迁移与工程选型",
+    "U7 面试/自测和最终审查"
   ],
-  "next_action": "先整改第一、二节，实验FD闭包、无损与反例。",
+  "next_action": "下一步第三节 DDL 正负例、约束行为、并发唯一及保留下单快照。",
   "final_review": "PENDING"
 }
