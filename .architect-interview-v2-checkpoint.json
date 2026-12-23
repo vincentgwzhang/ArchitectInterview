@@ -3,23 +3,29 @@
   "path": "04-Java后端架构/03-API设计/05-REST、GraphQL、gRPC与异步API的选择.md",
   "base_commit_sha": "1f569932a36c4fdff75d443d92ae0de6685f7e87",
   "base_blob_sha": "68ca896b7896d06ac6dd24eaa4220e46b9c5a581",
-  "draft_blob_sha": "68ca896b7896d06ac6dd24eaa4220e46b9c5a581",
+  "draft_blob_sha": "cd93cd36d59f0d388061e425c6464c6d32263db4",
   "run_token": "v2-2026-12-23T20:33:44.860Z-1fmuxterubcj",
   "lease_epoch": 15,
-  "checkpoint_seq": 1,
-  "previous_checkpoint_commit_sha": null,
+  "checkpoint_seq": 2,
+  "previous_checkpoint_commit_sha": "384b786fe0cf0445d53480ed0c4adc4f947f30db",
   "knowledge_units": [
     {
       "id": "U1",
       "title": "交互层次与成功时刻（第一节）",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "全文第一节：交互层次、三个成功时刻、命令与事件、相同超时不同提交状态、原子幂等与非阻塞边界；推演检查"
+      ]
     },
     {
       "id": "U2",
       "title": "REST 报文、缓存与聚合选择（第二节）",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "RFC 9110/9111 核验 HTTP 方法、If-Match/If-None-Match、304、Vary、freshness",
+        "Python 3.12.16 loopback 实验实际 200/304/200/200、304空主体、语言及价格变化；非 CDN 实验",
+        "五请求依赖图与串并行预算、BFF/fields/批量对比、身份隔离及真实目录交叉引用"
+      ]
     },
     {
       "id": "U3",
@@ -53,8 +59,12 @@
     }
   ],
   "pending_issues": [
-    "原文完整阅读；保留正确细节，原位深化 API/操作/状态推演、工具验证与选型，所有单元待检查"
+    "U3 GraphQL",
+    "U4 gRPC",
+    "U5 异步 API",
+    "U6 选型/组合/故障",
+    "U7 整章验收（含验证说明更新）"
   ],
-  "next_action": "先整改第一、二节，然后GraphQL。",
+  "next_action": "第三节 GraphQL，重点执行请求和非空传播、DataLoader、成本模型及订阅。",
   "final_review": "PENDING"
 }
