@@ -264,6 +264,29 @@ Controller 返回 Mono 后，框架负责订阅并把结果写到响应。业务
 
 反例是事件循环回调里执行 JDBC、Thread.sleep、文件读取或阻塞 SDK。一个回调占住线程时，与该线程关联的其他连接也无法及时推进。表现可能是很多不相关接口一起出现尾延迟，而不是只有那条慢 SQL 的请求慢。线程名只是线索，应结合线程栈和实际耗时验证。
 
+**服务器、框架、客户端三层不能混淆。** Boot 3.5.0 中，starter-web 通常引入 Servlet MVC/Tomcat，starter-webflux 通常引入 WebFlux/Reactor Netty。两者同时存在时，Boot 的 WebApplicationType 推断一般选择 SERVLET（DispatcherServlet 存在时不选择 reactive）；要启动 WebFlux server，应移除不必要的 MVC 依赖或显式设置 spring.main.web-application-type=reactive，并检验上下文和实际服务器。MVC 使用 WebClient 不改变这种推断。WebFlux 可以适配支持非阻塞请求 I/O 的其他服务器，包含 Servlet non-blocking API 适配形式，但编程模型不是 DispatcherServlet。不能通过 `Mono` 类是否在 classpath 判断 server 模型。
+
+~~~text
+Reactor Netty channel / event loop
+  -> HttpHandler adapter
+  -> HttpWebHandlerAdapter (ServerWebExchange：request/response/attributes/session...)
+  -> ExceptionHandlingWebHandler / WebFilter chain
+  -> DispatcherHandler (WebHandler)
+     -> HandlerMapping.getHandler(exchange) -> Mono<handler>
+     -> HandlerAdapter.handle(exchange,handler) -> Mono<HandlerResult>
+        -> argument resolver / HttpMessageReader / Controller
+     -> HandlerResultHandler -> HttpMessageWriter -> Mono<Void>
+  -> response write / completion / cancellation
+~~~
+
+这是 WebFlux 6.2.7 的典型注解模型；函数式路由 RouterFunction/HandlerFunction 也可被相应 mapping/adapter/result handler 接入，不需要手写 DispatcherHandler。WebFilter 接收 ServerWebExchange 而非 Servlet request，返回 Mono<Void> 描述 filter 及下游何时结束；例如 `return chain.filter(exchange).doFinally(signal -> record(signal))` 可以观察整个后续处理的终止，不应在 filter 内手动 subscribe 再返回一个独立的 Mono.empty。正如 MVC Filter，WebFilter 可通过不调用下游链直接设置响应；在失败时 WebExceptionHandler 处理位于 Controller 之外的异常，Controller 的 @ExceptionHandler 不自动截获任意 WebFilter 抛错。
+
+DispatcherHandler 在 v6.2.7 源码中依次查询 handler mappings，取第一个有效 handler，再调用适配器并进入 result handler；未找到走 not found 错误。ServerWebExchange 是一次 HTTP 逻辑交换的对象，可存 request attributes 供链内共享；但响应式上下文是每次订阅的 Context，二者含义不同。request body 是可增量读取的 Publisher<DataBuffer>；一个请求体不能假定可重复消费。如果日志 filter 先订阅读完并丢弃 body，Controller 再读时可能拿不到数据。需要重放时必须在有界尺寸内缓存并装饰 request（同时处理引用计数），默认不记录敏感 body。
+
+**事件循环具体退化：** 假定 E0/E1 各处理3个已分配连接。C1/C2/C3 在 E0，C4/C5/C6 在 E1。t=0 时 C1 的 SDK 调用阻塞 E0 300ms；C2 在 t=20 收到可读事件，C3 在 t=50 已有响应待编码，它们的业务 callback 都至少等到 E0 释放，额外等待约280/250ms（不含其他队列工作）。C4–C6 若无共享锁/下游瓶颈可继续在 E1 处理。这是“CPU并不高却大批请求 p99 升高”的一种解释，不是每个请求全局都被锁住；若 E0/E1 都被同样 SDK 阻塞，整个实例的进展都受影响。把 SDK 移到有界阻塞池后，E0 只做提交和后续回调，池中饱和仍会引起该类请求排队/拒绝，但不应再阻塞共享 event loop。Reactor Netty 默认 server/client 可能共享 event-loop 资源；不能依赖“客户端会自动单独给我开线程”。
+
+Spring Framework 6.1+ WebFlux 还提供 `WebFluxConfigurer.configureBlockingExecution(BlockingExecutionConfigurer configurer)`，配置 AsyncTaskExecutor 与可选 predicate；6.2.7 RequestMappingHandlerAdapter 对匹配 handler 的调用链应用订阅调度。默认判断以不被 ReactiveAdapterRegistry 识别的返回类型（排除 Kotlin suspending function）为阻塞候选，实际还要有配置的 executor。它可以处理传统同步 Controller 方法调用，不会分析方法内部所有 I/O；返回 Mono 的控制器在 lambda 中调用 JDBC，不能期望被这条默认 predicate 自动迁移。为具体阻塞源使用下面的显式桥接，避免仅凭 method 返回类型推断线程。
+
 ### 3.2 哪些写法只是把阻塞藏起来
 
 ~~~java
@@ -295,6 +318,22 @@ Scheduler blockingScheduler() {
 
 timeout 发出错误并取消上游订阅，不保证 JDBC 驱动立即停止查询。还需要 SQL/驱动超时、连接池等待上限，且必须观察取消后真实资源是否释放。桥接的代价是多了调度、排队和上下文传播；若大部分业务本来就是阻塞，MVC 往往更容易维护。
 
+**惰性与调度的可观察区别：** 假定 load 每次执行将计数器加1并返回 "A"，它无外部副作用，只为推演：
+
+| 代码 | 尚未订阅 | 第1/第2次订阅 | 为什么 |
+|---|---:|---|---|
+| Mono.just(load()) | count=1 | 值 A/A，count 仍1 | Java 参数在 assemble 时已求值 |
+| Mono.fromCallable(this::load) | count=0 | 每次各自执行，count=2 | cold source 的求值延迟 |
+| Mono.defer(() -> Mono.just(load())) | count=0 | count=2 | 每订阅重新创建内层 Mono |
+| Mono.fromCallable(this::load).cache() | count=0 | 正常成功后第2个订阅读缓存，count=1 | 共享缓存改变每订阅计算；若放成单例跨用户缓存需核对 key/TTL/error 缓存 |
+
+如果 load() 抛异常，第一行会在 assemble 时抛普通 Java 异常，不能靠挂在尚未创建的 Mono 后的 onErrorResume 捕获；fromCallable 则通常在订阅时转为 onError（不把 JVM 致命错误当业务异常）。fromCallable 返回 null 会空完成，不会发 onNext(null)。本文的 load 约定非 null；确实可缺失时显式 switchIfEmpty 转领域结果。不要无意中因空源而让 HTTP 200 空体掩盖 not found。
+
+Reactor Core 3.7.6 的 newBoundedElastic(16, 64, "legacy-db") 具体含义为最多16 backing threads，每个 backing thread 的待执行任务提交上限64（不是16+64个全局请求，也不是精确1024个等待请求 SLA；worker 分配可能不均，调度器可在某个 backing thread 更早拒绝）。过载抛 RejectedExecutionException，不能给 event loop 绑定 CallerRuns 回退去执行 JDBC。若同一数据库连接预算8，最好先为该服务设置不超过8个实际 DB permit/查询连接；16工作线程仍可能有8个等连接。入口 20 并发且只支持一批短等待的策略，应独立定义允许在途/等待的请求数和总预算；用非阻塞准入（例如 tryAcquire 或有限异步队列），不能在事件循环上 semaphore.acquire() 无限等。permit 必须与实际资源释放配对；只在响应 timeout 的 doFinally 释放可能让仍占数据库连接的旧查询与新查询重叠。以实际执行单元完成为准，取消若未停止执行仍占容量。
+
+newBoundedElastic 的命名实例应随 ApplicationContext 销毁，不在请求中创建。Reactor shared boundedElastic 在3.7 可选 JDK21 虚拟线程模式（系统属性 reactor.schedulers.defaultBoundedElasticOnVirtualThreads）；上面 newBoundedElastic 是平台线程实现，Boot server 虚拟线程开关不会自动更换它。调度器切换也有队列、上下文与生命周期成本，通常只隔离确需阻塞的操作。
+
+
 ### 3.3 subscribeOn、publishOn 与并行度
 
 subscribeOn 主要影响向源订阅的执行位置，适合把阻塞源移走；publishOn 从其位置开始把后续信号处理切换到指定 Scheduler。不能把 publishOn 随意放在链尾，就期待前面已经执行的阻塞查询被移动。
@@ -302,6 +341,32 @@ subscribeOn 主要影响向源订阅的执行位置，适合把阻塞源移走�
 flatMap 可以让多个内部异步操作同时在途，合并结果时不保证原顺序。限制 concurrency 参数是限制同时订阅数量的一种手段；需要按序输出可考虑 concatMap，但它减少并发，慢项会拖住后续项。若业务要求保序又希望并行，还要评估结果缓冲成本，不能把“保序”和“无限并发”同时免费获得。
 
 在 Controller 内手动 subscribe 通常是错误信号：它创建与 HTTP 生命周期脱离的订阅，框架不知道何时完成、怎样传播错误和取消。一般返回组合好的 Publisher，由框架订阅。真正后台任务应交给有持久化、重试和停机语义的任务机制，不能把一次裸 subscribe 当作可靠消息队列。
+
+**用位置推断，而非“整条链哪个线程”。** 假定两个自定义 single Scheduler A/B 分别命名 source/after，下面实验在普通 main/test 线程 block，仅用于验证，不放到 WebFlux handler。所有源是同步标量（无 timer、网络或额外异步边界）。
+
+~~~java
+Scheduler a = Schedulers.newSingle("source");
+Scheduler b = Schedulers.newSingle("after");
+try {
+    Mono<String> pipeline = Mono.fromCallable(() -> {
+        return Thread.currentThread().getName();
+    }).subscribeOn(a)
+      .map(t -> t + " / map1=" + Thread.currentThread().getName())
+      .publishOn(b)
+      .map(t -> t + " / map2=" + Thread.currentThread().getName());
+    System.out.println(pipeline.block(Duration.ofSeconds(2)));
+} finally {
+    a.dispose();
+    b.dispose();
+}
+~~~
+
+预期线程前缀：source-… / map1=source-… / map2=after-…，具体数字后缀不是合同。将 publishOn(b) 放到 map1 之前，map1/map2 都在 after-…；去掉 subscribeOn(a)，同步 Callable 一般在订阅者 main/test 线程执行。若换掉 Callable 为非阻塞 HTTP 客户端，响应信号可能由网络 event loop 产生，subscribeOn 不保证所有回调都在 a，仍可在需要的边界 publishOn 明确后续处理。相反 `Mono.just(load()).subscribeOn(a)` 已在 Java 调用 a 之前求值，永远无法搬走已经发生的 load。Reactor 在标记 NonBlocking 的线程上阻止某些 block()/blockFirst()/blockLast() 操作，但任意 JDBC/锁/第三方同步方法仍可能阻塞，不能以“没有抛 IllegalStateException”当非阻塞证明。
+
+**有序与吞吐的三种推演。** 设上游按 [1,2,3,4] 发 ID，分别调用耗时 [300,50,100,10]ms 的异步查询，每次返回一个非空值，CPU开销忽略。flatMap(mapper,2) 第1/2同时订阅；2 t=50完成，立即开始3，3 t=150完成，开始4，4 t=160完成；1 t=300完成。输出 [2,3,4,1]，耗时约300ms。concatMap 同一时间仅订阅一个，输出 [1,2,3,4]，完成时间约460ms。flatMapSequential(mapper,2) 同时预订阅前两个，但保序发元素；2 的结果需缓存等1，不能假定上面的4个调用还会完全同一时刻启动，因为保序 inner 的消费及需求也限制推进；输出仍 [1,2,3,4]，慢头项阻塞后续交付。一般选法：业务只看独立结果→flatMap 有界并发；有因果顺序/每步依赖前一步→concatMap；可并行但输出必须保序→flatMapSequential 并估计缓冲。若实际源是同步阻塞调用，flatMap 并不会凭空创建并行执行线程，应先隔离/变为非阻塞源。
+
+T1/T2 只是两次独立 HTTP 请求，flatMap 的 concurrency=2 是每次订阅内部的并行 inner 上限，不是全服务最多2个下游请求。100个 HTTP 请求各自 flatMap(...,2) 可产生约200个在途子调用，须对共享客户端池和下游服务再设全局容量。
+
 
 ## 4. 一个端到端非阻塞聚合示例
 
@@ -358,6 +423,94 @@ zip 需要两边各有一个值才能形成产品视图，空完成并不等于�
 若库存失败可以展示“库存暂不可用”，降级应该在库存子流中产生带状态的领域结果，不能直接填 0。0 表示确定无库存，与不知道库存不同。价格不可用可能必须整体失败，这由业务决定。对聚合整体 onErrorReturn 一个“正常商品”会掩盖来源和错误范围。
 
 一边失败或总超时时，其他订阅会被取消，但取消是否抵达远端、远端是否停止工作不受这里保证。对写操作必须有幂等键、状态查询与补偿设计。非阻塞只改变等待方式，不提供分布式事务。
+
+### 4.1 可画出每个信号及失败时刻
+
+假设没有连接等待、两端都是冷网络源，订阅后正常各发一个值再完成，0ms 为 HTTP 请求开始订阅：
+
+| 库存 stock | price | zip 及 HTTP 结果（忽略编码误差） |
+|---|---|---|
+| 120ms 返回 available=7 | 300ms 返回 cents=2999 | stock 值先暂存，300ms 组合 (7,2999)，正常200 |
+| 120ms 返回 HTTP 204/空体 | 300ms 将成功 | stock bodyToMono 无值，switchIfEmpty 转 error，zip 失败，取消 price（若已订阅） |
+| 500ms 将成功 | 100ms HTTP 503 | retrieve 默认映射 WebClientResponseException.ServiceUnavailable，zip 100ms error、取消 stock；这不自动成为聚合服务 HTTP 503，要定义错误映射 |
+| 900ms 返回值 | 300ms 返回值 | 800ms 总 timeout onError(TimeoutException)，不仅取消 stock，还丢已暂存 price；若远端不可取消仍可能继续 |
+| 两端均已成功但编码时客户端断开 | — | 客户端可能没收到完整商品 JSON；不能把成功 zip 直接记为已交付 |
+
+当用 Mono.zip(empty(), other) 或 source 在订阅时立即失败，短路可能使某些后继源根本没被订阅，尤其嵌套 zip；不能靠 zip 保证每个副作用源都会执行。Mono<Void> 无 onNext，即使正常完成也无法提供 zip 的元素；只关心完成用 Mono.when(a,b)，但它只聚合终止、普通 when 遇错也 fail-fast，不保证两步原子提交。要在所有正常完成后返回值，使用 `Mono.when(a,b).thenReturn(reply)`；若期待两个不同数据库操作的原子性，该操作符不提供事务。两路查询均失败时，普通 zip 只需要交付一个终止错误；不依赖每个异常都进入对外响应。
+
+**定义业务降级而非伪成功。** 若允许库存不可知：用 record StockView(Integer available,String state) 表达 OK(7)、UNKNOWN(null)。在 stock 子流仅对明确的临时下游异常（例如指定 HTTP 503/超时）onErrorResume 得到 UNKNOWN，保留其他协议/解析错误，不把 404/401 也当库存未知。stock 子流的默认预算 250ms、小于整体800ms；若 t=250 库存超时，价格 t=400 成功，则 t≈400 得到 available=null,state=UNKNOWN，调用方可禁用立即下单。若价格是核心数据且 t=500 返回503，仍整体错误；不要在 zip 之后 onErrorReturn 一个看似正常但无法解释来源的商品。对写请求取消与幂等语义见第5节。
+
+### 4.2 WebClient 的连接详解与可验证配置
+
+WebClient 是异步 HTTP 客户端 API，不仅仅是语法糖。Reactor Netty connector 的典型动作：WebClient 创建 request spec → 订阅 ExchangeFunction → 获取/创建连接 → DNS/connect/TLS（新连接）→ 写请求 → 收响应头 → decode 或流式消费响应体 → 连接可复用时归还池；中途失败/取消时按协议处理连接和缓冲。WebClient.retrieve() 提供 ResponseSpec，默认将 >=400 错误状态转换为异常，onStatus 可覆盖；exchangeToMono/exchangeToFlux 适合按状态选择解码，回调结束后未消费的响应体会由框架尝试释放，不要将未消费 ClientResponse 留到回调外再处理或自己无控制地订阅 body。
+
+固定供应商教学配置：一个局部进程使用同一个 WebClient 访问同一测试 host（HTTP/1.1，无 pipelining）。实际下游应是授权测试 URL，以下默认 localhost stub，不访问生产。与原 ProductController 一起放到 Boot WebFlux 应用扫描包；默认 3.5 starter 管理 Reactor Netty 依赖。连接池与 client 由应用统一管理：
+
+~~~java
+package example.webflux;
+import java.time.Duration;
+import io.netty.channel.ChannelOption;
+import reactor.netty.http.client.HttpClient;
+import reactor.netty.resources.ConnectionProvider;
+import org.springframework.context.annotation.*;
+import org.springframework.http.client.reactive.ReactorClientHttpConnector;
+import org.springframework.web.reactive.function.client.WebClient;
+
+@Configuration
+class ClientConfiguration {
+    @Bean(destroyMethod = "dispose")
+    ConnectionProvider productPool() {
+        return ConnectionProvider.builder("product")
+            .maxConnections(4)
+            .pendingAcquireMaxCount(2)
+            .pendingAcquireTimeout(Duration.ofMillis(100))
+            .build();
+    }
+    @Bean WebClient productClient(ConnectionProvider productPool) {
+        HttpClient http = HttpClient.create(productPool)
+            .option(ChannelOption.CONNECT_TIMEOUT_MILLIS, 150)
+            .responseTimeout(Duration.ofMillis(400));
+        return WebClient.builder()
+            .baseUrl("http://127.0.0.1:18080")
+            .clientConnector(new ReactorClientHttpConnector(http))
+            .build();
+    }
+}
+~~~
+
+Reactor Netty 1.2.6 官方 API 区分：
+- maxConnections=4 针对连接池，实际分池受远端地址等因素影响，HTTP/2 可在连接上多路复用 stream，不能把连接数等同 HTTP/2 的请求并发；
+- pendingAcquireMaxCount=2 表示该池中等待 acquire 的注册请求上限，-1 表示无上限；pendingAcquireTimeout=100ms 只是获取连接等待；
+- CONNECT_TIMEOUT_MILLIS=150 约束 TCP connect，DNS/TLS 有不同阶段配置，并非整个连接获取流程；
+- responseTimeout=400ms 约束响应期间两次网络读之间最大间隔（包含等待响应开始的读取阶段），不是整条响应必在400ms内完成；
+- Controller 末尾 timeout(800ms) 对本 Mono 结果等待设总边界，通常包含上述等待、解码和组合；HTTP 响应最终 flush 还可能在该 Mono 后发生，入口总 deadline 要留余量。
+
+连接饱和推演：t=0 同一 HTTP/1.1 地址接收两个商品请求，库存/价格共4个连接占满，假设都需要250ms。t=10 第三个产品请求的两次 acquire 排队（2个 pending）；t=20 第四个请求的第一个 acquire 立即因 pending 满失败，zip 取消已启动的其它子调用（不能假定第二个一定已订阅）。t=110 第三个请求的 waiting acquire 超过100ms，传播 pool acquire timeout，取消其他子流；到250ms前四个完成。若设置 pendingAcquireTimeout=300ms，第三个有机会在 t=250 取得释放连接但总耗时增加，第四个仍应饱和失败。若延迟是响应体慢速持续每300ms到一段，400ms responseTimeout 可能始终不触发；Mono 超时在800ms截断等待完整体（具体取消不保证远端终止）。不要只是把四种 timeout 一起调大。
+
+排障按阶段观察：pending acquire↑且 active=max → pool/下游响应/过量扇出；新 connect 异常 → 目标监听/路由/握手；read timeout → 响应间隔；total timeout → 整体请求预算耗尽。级联重试会再次获取连接，应在明确幂等与剩余 budget 下才允许。连接池快拒绝通常优于无限等待；每种失败向客户端映射稳定错误（勿暴露 URL、凭证或内部栈），并保存 cause 供追踪。
+
+### 4.3 本地 HTTP 契约实验的初始状态
+
+为避免真实支付/库存依赖，可在独立测试进程（同一套 Boot WebFlux 依赖）启动以下虚构 stub，server.port=18080；不要把它装配进 ProductController 应用。它返回教学 JSON 与可控延迟，不依赖阻塞 sleep：
+
+~~~java
+@RestController
+class StubController {
+    @GetMapping("/inventory/{id}")
+    Mono<ResponseEntity<Map<String,Integer>>> stock(@PathVariable String id) {
+        if (id.equals("empty")) return Mono.just(ResponseEntity.noContent().build());
+        if (id.equals("fail")) return Mono.just(ResponseEntity.status(503).build());
+        return Mono.delay(Duration.ofMillis(id.equals("slow") ? 1000 : 120))
+            .map(t -> ResponseEntity.ok(Map.of("available", 7)));
+    }
+    @GetMapping("/prices/{id}")
+    Mono<Map<String,Long>> price(@PathVariable String id) {
+        return Mono.delay(Duration.ofMillis(300)).map(t -> Map.of("cents",2999L));
+    }
+}
+~~~
+
+所需 import：java.time.Duration、java.util.Map、org.springframework.http.ResponseEntity、org.springframework.web.bind.annotation.*、reactor.core.publisher.Mono。Stub 与应用需各有 @SpringBootApplication 主类/独立运行；应用 ProductController 包应与启动类扫描范围一致。执行 curl /products/42 预期 {"id":"42","available":7,"cents":2999}；/products/empty 预期显式空体异常、/products/fail 预期下游状态异常，/products/slow 在此连接配置下通常先命中400ms read timeout 而不是800ms total timeout。要单独验证800ms total timeout，实验时把 responseTimeout 调到1500ms，其他条件不变，慢端仍1000ms，就能看到 total timeout 先发生。在实际 HTTP 状态测试中增加各异常映射器；原 ProductController 没有自定义 advice，不能声称它天然返回503/504。需记录下游尝试次数、取消与连接归还，不仅 curl 的状态。当前环境未运行该 Spring/Netty 实验。
 
 ## 5. 请求生命周期中的工程边界
 

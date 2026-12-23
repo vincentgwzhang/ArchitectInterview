@@ -3,11 +3,11 @@
   "path": "04-Java后端架构/02-Spring生态/03-Spring-MVC、WebFlux与请求处理模型.md",
   "base_commit_sha": "91566b8ebb878a596aa50f4c03c8f226d22481ba",
   "base_blob_sha": "fc3cf2cfa87c39f3e5aa1c5e3deb2e80e3eb2226",
-  "draft_blob_sha": "8f9c369448aee635b39e18e3e043311fa6e63d75",
+  "draft_blob_sha": "14c424acd4f0ca8036aa5e0d87387b35d52bec5f",
   "run_token": "v2-2026-12-23T06:30:38.919Z-ie2jd1zw55a",
   "lease_epoch": 8,
-  "checkpoint_seq": 2,
-  "previous_checkpoint_commit_sha": "76300ee679c15cf5a2d198349a5942da804310ff",
+  "checkpoint_seq": 3,
+  "previous_checkpoint_commit_sha": "1506ecc6e8821abb483657e6bbd4c759e0d88fd3",
   "knowledge_units": [
     {
       "id": "U1",
@@ -36,14 +36,18 @@
     {
       "id": "U4",
       "title": "WebFlux 请求链、EventLoop和订阅调度、阻塞桥接",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "v6.2.7 DispatcherHandler/RequestMappingHandlerAdapter/HttpWebHandlerAdapter 与 Boot WebApplicationType、Reactor 3.7.6 Schedulers/Mono/Flux 源码核对；对象链、两 event loop 阻塞场景、惰性源/线程/保序推演与有界隔离"
+      ]
     },
     {
       "id": "U5",
       "title": "端到端 WebClient 聚合、zip、错误/空/超时与取消",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "保留 ProductController，补 zip 值/空/错误/取消对照、Reactor Netty 1.2.6 pool/responseTimeout 官方源码、可控 localhost stub 和四阶段 timeout；框架测试未运行"
+      ]
     },
     {
       "id": "U6",
@@ -77,8 +81,8 @@
     }
   ],
   "pending_issues": [
-    "U4–U10待完成"
+    "U6–U10待完成"
   ],
-  "next_action": "U4 WebFlux分派、事件循环、调度及阻塞桥接；U5 WebClient聚合",
+  "next_action": "U6 输入限制、deadline、响应生命周期；U7 背压和资源；U8 Context/事务",
   "final_review": "PENDING"
 }
