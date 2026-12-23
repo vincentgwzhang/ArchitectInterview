@@ -3,29 +3,35 @@
   "path": "04-Java后端架构/01-Java核心与JVM/05-GC算法、内存泄漏、性能分析与JVM调优.md",
   "base_commit_sha": "e43996d3151ba55976166314d958cbfa3da78af4",
   "base_blob_sha": "2199fa005420611ce1e99732c61152d07608488c",
-  "draft_blob_sha": "2199fa005420611ce1e99732c61152d07608488c",
+  "draft_blob_sha": "4456e01bd4a9382c5da2d417ee395b24013b7ffe",
   "run_token": "v2-2026-12-23T00:38:41.178Z-8z4z0acmtzj",
   "lease_epoch": 5,
-  "checkpoint_seq": 1,
-  "previous_checkpoint_commit_sha": null,
+  "checkpoint_seq": 2,
+  "previous_checkpoint_commit_sha": "2428a9e8c5896c71434ff6da2d68ae1dda4c1bf1",
   "knowledge_units": [
     {
       "id": "U1",
       "title": "性能目标与GC成本、容量模型",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "20ms暂停、800/s到达与1000/s服务的逐段队列演算，确认恢复80ms、过载情形、p99口径"
+      ]
     },
     {
       "id": "U2",
       "title": "可达性、标记、清扫、复制、整理",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "逐步追踪根及环、32单位碎片/整理/复制及空间不足，保留原算法取舍"
+      ]
     },
     {
       "id": "U3",
       "title": "分代、卡表、RSet、并发标记与安全点",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "G1外入边卡片与RSet推演、三色SATB漏标反例、并发与STW边界；核对JDK21官方G1文档及相关章节路径"
+      ]
     },
     {
       "id": "U4",
@@ -71,8 +77,8 @@
     }
   ],
   "pending_issues": [
-    "十个单元待逐节核验和整改"
+    "U4–U10待整改与验证"
   ],
-  "next_action": "先补足GC成本模型、算法及并发标记机制",
+  "next_action": "收集器版本、G1周期、晋升与容量",
   "final_review": "PENDING"
 }
