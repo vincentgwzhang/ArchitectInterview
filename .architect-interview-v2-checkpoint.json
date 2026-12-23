@@ -3,11 +3,11 @@
   "path": "04-Java后端架构/03-API设计/02-分页、过滤、排序、批处理与部分更新.md",
   "base_commit_sha": "e9ac5031477e16f4423416b214c5d93c756af5b7",
   "base_blob_sha": "718beeb6e4174c61e2b377e42a3e7bc3c39c25b4",
-  "draft_blob_sha": "c093df138126aa840535ad1ddedc5c5b6833df23",
+  "draft_blob_sha": "cf1aa401612c6b6f802c175cee557ba78b4848a9",
   "run_token": "v2-2026-12-23T14:31:29.535Z-s1dp7mnykm",
   "lease_epoch": 12,
-  "checkpoint_seq": 5,
-  "previous_checkpoint_commit_sha": "0dc0e6df03807d79c42fd298fe6e979393afe273",
+  "checkpoint_seq": 6,
+  "previous_checkpoint_commit_sha": "619386f1637ea50dd741b3e4fd7990ac9fbd2d88",
   "knowledge_units": [
     {
       "id": "U1",
@@ -52,14 +52,13 @@
     {
       "id": "U6",
       "title": "面试、逐节验收、实际实验、来源与速记",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "五组连续面试推演、12项逐题自测；Python 3.12.16/SQLite 3.55.0 实测分页、父JOIN、事务回滚/逐项提交、旧版本谓词、Merge Patch、重复追加/Pointer/HMAC；原17节逐节自足审查；22围栏配对、8 JSON解析、3相对链接存在、标题不重复；PG17/JDBC/HTTP/Job 未端到端运行已标明；官方资料与章节边界核验"
+      ]
     }
   ],
-  "pending_issues": [
-    "U6 面试实验验收",
-    "运行 SQLite/Python 机制对照，非 PG17 并发"
-  ],
-  "next_action": "完成 §§13–17 并逐节复验",
-  "final_review": "PENDING"
+  "pending_issues": [],
+  "next_action": "整章通过，发布默认分支",
+  "final_review": "PASSED"
 }
