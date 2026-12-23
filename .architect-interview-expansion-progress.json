@@ -2562,17 +2562,7 @@
       "10-面试冲刺与检查清单/04-面试前最终检查/04-准备简洁、量化且诚实的项目答案.md",
       "10-面试冲刺与检查清单/04-面试前最终检查/05-保留时间反问架构挑战、团队职责与成功标准.md"
     ],
-    "active": {
-      "path": "04-Java后端架构/03-API设计/03-API版本、向后兼容、幂等性与错误模型.md",
-      "base_commit_sha": "41b4c742284933db312d26e95be4049633b299fd",
-      "base_blob_sha": "fe7a901614d752428738131e52cef93e6d9bd097",
-      "wip_branch": "architect-interview/v2-wip/a05e8bf7e88b7c67",
-      "run_token": "v2-2026-12-23T16:27:22.975Z-7q4kfit38ca",
-      "lease_epoch": 13,
-      "lease_until": "2026-12-23T16:59:18.775Z",
-      "last_checkpoint_commit_sha": "2d3f07c4ae46ae9d8a3f4eeae757debccb2e02c0",
-      "last_checkpoint_seq": 5
-    },
+    "active": null,
     "lease_epoch": 13,
     "lease_duration_seconds": 900,
     "lease_renew_interval_seconds": 300,
@@ -2939,6 +2929,32 @@
         ],
         "commit_sha": null,
         "checkpoint_commit_sha": "1f2d03d46936fa5cce7cf37e2e9b31204850c2c4"
+      },
+      "04-Java后端架构/03-API设计/03-API版本、向后兼容、幂等性与错误模型.md": {
+        "path": "04-Java后端架构/03-API设计/03-API版本、向后兼容、幂等性与错误模型.md",
+        "status": "REWRITTEN",
+        "quality_standard_id": "mechanism-scenario-v2",
+        "reviewed_at": "2026-12-23T16:44:55.050Z",
+        "base_blob_sha": "fe7a901614d752428738131e52cef93e6d9bd097",
+        "content_blob_sha": "21ead367760cf8e0ee20869d40bf5819a3ce2709",
+        "coverage": [
+          "契约、双向兼容和变更矩阵（§1–2）",
+          "版本路由、协商/缓存、适配、迁移及契约验证（§3–5）",
+          "请求身份、规范化、指纹及并发事务（§6–7）",
+          "远端支付、重放、跨版本与保留期（§8）",
+          "错误与恢复、弃用、综合事故（§9–11）",
+          "面试、自测、实验、逐节验收和来源（§12–16）"
+        ],
+        "checks": [
+          "EUR 金额、两版服务/消费者四格矩阵、请求默认/缺失/null、严格响应与枚举失败、性能安全语义；保留原主题",
+          "URI/Header/media type 请求/响应协商及错误、Vary 缓存碰撞、Money 适配与 JPY 反例、扩展迁移回滚时序、Pact 双侧及组合；RFC9110/9111/Pact 来源核验",
+          "HTTP 幂等定义、作用域/标识/指纹、v1/v2 规范化与重复 JSON；PG17 原子认领 SQL、T1/T2 commit/rollback/快照、未知提交、异步 epoch；核对 RFC9110、8785、PG17",
+          "同键远端支付吞回执重放、Outbox 边界、无下游能力的 UNKNOWN、跨版本/投影与当前授权、保留期容量计算、长期业务引用/清理；未真实支付",
+          "RFC9457 字段及扩展、Spring 6.2 ProblemDetail 错误映射、HTTP 与应用错误恢复策略、deadline/27次重试放大、RFC9745/8594 日期实算、客户迁移矩阵与事故重放；未运行 Spring/外部服务",
+          "五组连续深度面试、13 道扫雷自测完整答案；Python 3.12.16/SQLite 3.55.0 实测四格兼容、金额单位、FP、重复字段/类型/默认拒绝、事务回滚、响应丢失、跨版本重放、作用域、业务唯一引用、epoch 条件、纯模拟外部稳定键与弃用日期；16 节逐节审查原知识覆盖，21 对围栏、7 JSON 解析、5 相对链接均存在、标题不重复；12 一手链接；PG17双连接/JDK/Spring/HTTP/Pact/真实支付未运行明确边界"
+        ],
+        "commit_sha": null,
+        "checkpoint_commit_sha": "2d3f07c4ae46ae9d8a3f4eeae757debccb2e02c0"
       }
     },
     "checkpoint_protocol": {
