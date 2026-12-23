@@ -3,29 +3,35 @@
   "path": "04-Java后端架构/02-Spring生态/03-Spring-MVC、WebFlux与请求处理模型.md",
   "base_commit_sha": "91566b8ebb878a596aa50f4c03c8f226d22481ba",
   "base_blob_sha": "fc3cf2cfa87c39f3e5aa1c5e3deb2e80e3eb2226",
-  "draft_blob_sha": "fc3cf2cfa87c39f3e5aa1c5e3deb2e80e3eb2226",
+  "draft_blob_sha": "8f9c369448aee635b39e18e3e043311fa6e63d75",
   "run_token": "v2-2026-12-23T06:30:38.919Z-ie2jd1zw55a",
   "lease_epoch": 8,
-  "checkpoint_seq": 1,
-  "previous_checkpoint_commit_sha": null,
+  "checkpoint_seq": 2,
+  "previous_checkpoint_commit_sha": "76300ee679c15cf5a2d198349a5942da804310ff",
   "knowledge_units": [
     {
       "id": "U1",
       "title": "阻塞/异步/非阻塞及资源占用模型",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "具体两请求/单worker/event-loop时序、资源占用与Little's Law假设；区分异步/真正非阻塞/虚拟线程"
+      ]
     },
     {
       "id": "U2",
       "title": "Servlet MVC 分派链、参数/返回值/异常和过滤拦截",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "v6.2.7 DispatcherServlet 源码核对；分派/绑定/校验/返回值/异常/Filter与Interceptor顺序，具体请求与状态；Spring代码未执行"
+      ]
     },
     {
       "id": "U3",
       "title": "Servlet 异步分派、Callable/DeferredResult、虚拟线程",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "WebAsyncManager/DeferredResult固定版本源码及官方异步文档；REQUEST/ASYNC及结果竞争、固定队列容量场景与虚拟线程版本边界；未执行Spring样例"
+      ]
     },
     {
       "id": "U4",
@@ -71,17 +77,8 @@
     }
   ],
   "pending_issues": [
-    "U1 阻塞/异步/非阻塞及资源占用模型",
-    "U2 Servlet MVC 分派链、参数/返回值/异常和过滤拦截",
-    "U3 Servlet 异步分派、Callable/DeferredResult、虚拟线程",
-    "U4 WebFlux 请求链、EventLoop和订阅调度、阻塞桥接",
-    "U5 端到端 WebClient 聚合、zip、错误/空/超时与取消",
-    "U6 输入限制、Deadline、提交状态、断连与副作用",
-    "U7 背压、prefetch、并发与流式协议、资源释放",
-    "U8 ThreadLocal/Reactor Context、事务和日志",
-    "U9 选型、容量与事故排障",
-    "U10 完整面试与自测、可运行实验、官方来源、全文验收"
+    "U4–U10待完成"
   ],
-  "next_action": "U1–U3 机制审查与原位补写",
+  "next_action": "U4 WebFlux分派、事件循环、调度及阻塞桥接；U5 WebClient聚合",
   "final_review": "PENDING"
 }

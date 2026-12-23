@@ -1,6 +1,6 @@
 # 03. Spring MVC、WebFlux 与请求处理模型
 
-> 基线：Spring Framework 6.2.x、Spring Boot 3.5.x；虚拟线程部分要求 Java 21+。Reactor 示例使用这些版本所支持的常见 API，不依赖某个调度器默认线程数。场景与容量数字均为教学假设，不代表真实项目或基准测试。
+> 基线：Spring Framework 6.2.x、Spring Boot 3.5.x、Reactor Core 3.7.x（实验固定 Boot 3.5.0，按其 BOM 解析）；虚拟线程部分要求 Java 21+。场景与容量数字均为教学假设，不代表真实项目或基准测试。本文用具体请求、线程、订阅、连接和响应状态推演。底层并发 API 与 Reactive Streams 通用原理见[前一组 Java 并发章节](../01-Java核心与JVM/03-CompletableFuture、虚拟线程与响应式编程.md)；本章聚焦 Web 请求的框架执行边界，事务细节与安全鉴权分别见后续 Spring 章节。
 
 ## 1. 先区分阻塞、异步与响应式
 
@@ -11,6 +11,29 @@
 面试判断的核心是：等待发生在哪里，哪个资源在等待期间被占用，超过容量后在哪里排队，以及失败如何终止。MVC 与 WebFlux 都可以构建正确系统，也都可能因无限排队、阻塞依赖和错误重试而过载。框架选择无法取消下游数据库的容量边界。
 
 例如商品详情请求并行读取库存和价格：同步写法可能顺序等待两次；异步可以让等待重叠，但总调用数仍是两次。若每个请求额外扇出十个子请求，即使使用非阻塞，连接、下游 QPS 和响应缓存仍可能先耗尽。应先减少不必要调用，再讨论承载等待的线程模型。
+
+**把一次 HTTP 请求拆成资源占用。** 以下均假设连接已建立，不含 TLS、编解码与调度额外开销。R1 在 t=0 到达，需 5ms CPU 建请求、向库存发 I/O 等 200ms、用 5ms CPU 处理响应；R2 在 t=10 到达，只需 10ms CPU。假设只有一条平台工作线程（并无下游容量限制），两种执行关系为：
+
+| 时间 | 同步阻塞 Servlet worker W1 | 单 event loop E1（真正非阻塞 I/O） |
+|---|---|---|
+| 0–5 | R1 发库存请求 | R1 发请求、登记回调 |
+| 5–205 | W1 等库存，R2 进入可用 worker 等待队列 | E1 可处理 R2，10–20ms 输出 R2 |
+| 205–210 | R1 得到数据并编码输出 | 库存就绪，E1 编码 R1 |
+| 210–220 | W1 处理 R2 | E1 已可继续服务 |
+
+这里 R1 延迟都是约210ms，非阻塞改善的是 R2 无需排在 R1 后面，不是把200ms 下游等待变为零。若 R1 调用 Thread.sleep(200) 或同步 SDK 而不是注册非阻塞 I/O，E1 与 W1 一样被占据。反过来若 R1 的 CPU 阶段本身耗200ms，E1 也不能在其间处理 R2。OS 调度有抢占，但同一 event loop 不会自动将一个业务回调拆成可交错执行的两段。若把 R1 发到另一个 worker 并返回 Future，W1 通常可以离开，但那个 worker 仍等200ms（异步而阻塞）。这三条路径必须分开描述。
+
+| API/行为 | 结果何时交付 | 谁承担等待 |
+|---|---|---|
+| JDBC query | 同一调用栈返回 | 执行 JDBC 的线程/虚拟线程，通常仍占连接 |
+| executor.submit(syncQuery) | Future 以后完成 | executor 中的执行线程等 JDBC |
+| CompletableFuture.get / Mono.block | 在当前调用栈等待 | 当前线程；不要在事件线程使用 |
+| 非阻塞 WebClient + Mono 组合 | 数据就绪经 onNext/onComplete 通知 | 网络连接及状态仍在途，事件线程在等待期间可做别事 |
+| 虚拟线程同步 JDBC | 同一调用栈返回 | 虚拟线程保持栈/引用；受支持阻塞可卸载 carrier，但连接不释放 |
+
+连接、数据库会话、任务/请求状态、CPU、数据缓冲与线程是不同资源。稳定系统中，Little's Law（L = 到达/完成率 λ × 平均在系统时间 W）用于估算平均在途量：100 requests/s × 0.2s = 20。若每个请求持有一个数据库连接200ms，则也约占20个连接；将 worker 从20增至1000 或把平台线程改成虚拟线程不改变实际 DB 单连接服务时间。已经过载时 L 不再能作为实际稳定并发测量；要观察队列是收敛还是持续增长。
+
+Reactor 信号的方向：Subscriber 先获得 Subscription，request(n)/cancel 从下游向上游传播，onNext/onError/onComplete 从上游向下游传播。装配（assembly）创建描述；订阅（subscription）才使冷源开始运行。这里先建立这个模型，第3、6节将它落到服务器请求、调度和数据传输。
 
 ## 2. MVC：一次请求如何走过 Servlet 栈
 
@@ -24,6 +47,102 @@ HandlerMapping 根据路径、HTTP 方法和媒体类型寻找处理器；Handle
 
 HandlerInterceptor 位于 MVC 处理器周围，可用于业务无关的处理器级观察，但不能替代完整安全过滤链。异步分派时还要考虑再次进入拦截器和 Filter 的条件，日志不得重复统计一次请求为两次。
 
+**真实对象链（Servlet MVC，Spring Framework v6.2.7）。**
+
+~~~text
+HTTP request bytes
+  -> Servlet container (HttpServletRequest / HttpServletResponse)
+  -> Filter chain: Filter#doFilter(request,response,chain)
+  -> DispatcherServlet#doDispatch
+     -> HandlerMapping.getHandler -> HandlerExecutionChain(handler, interceptors)
+     -> interceptor.preHandle
+     -> HandlerAdapter.handle (RequestMappingHandlerAdapter for annotated methods)
+        -> HandlerMethodArgumentResolver / WebDataBinder / HttpMessageConverter
+        -> invoke Controller -> HandlerMethodReturnValueHandler
+            -> @ResponseBody: choose converter, write response
+            -> view name/ModelAndView: resolve view, render
+     -> interceptor.postHandle (if synchronous successful invocation path)
+     -> processDispatchResult / HandlerExceptionResolver
+     -> interceptor.afterCompletion
+  <- Filter unwinds (conditionally)
+~~~
+
+这并不是所有 handler 必然执行的固定清单。DispatcherServlet 是前端控制器（Front Controller），不直接做 Controller 的反射参数解析。HandlerMapping 返回 handler + interceptor 列表，多个映射器按顺序查询，HandlerAdapter 按支持的 handler 类型选取。注解控制器由 RequestMappingHandlerAdapter 承担调用；同一 dispatcher 可以适配其他类型 handler。Spring 在 Servlet MVC 中的反射调用仍可能穿过 Controller Bean 代理。返回值处理器决定是否渲染 View：普通 @Controller 返回 String 通常为视图名，@RestController（包含 @ResponseBody）中 String 通常为响应体文本；ResponseEntity 同时携带状态、头和 body。Jackson JSON 转换器把对象编码成响应字节，Content-Type/Accept 决定支持的媒体类型；不是所有 String 都被 JSON 化。
+
+**输入及约束各在何阶段检查？** 独立的 MVC 教学控制器，依赖 spring-boot-starter-web 与 spring-boot-starter-validation（Boot 3.5.0；示例不需要真实订单库）。放入 Boot 扫描包，以下两个方法使用同一个路由；create 只是返回接收输入，不执行真实持久化。
+
+~~~java
+package example.mvc;
+
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.Min;
+import org.springframework.http.*;
+import org.springframework.web.bind.annotation.*;
+
+@RestController
+@RequestMapping(path = "/orders", produces = MediaType.APPLICATION_JSON_VALUE)
+public class DemoOrderController {
+    public record OrderView(long id, int quantity) {}
+    public record CreateOrder(@Min(1) int quantity) {}
+
+    @GetMapping("/{id}")
+    public OrderView find(@PathVariable("id") long id,
+                          @RequestParam(name="quantity", defaultValue="1") int quantity) {
+        if (id != 42) throw new OrderMissing(id);
+        return new OrderView(id, quantity);
+    }
+
+    @PostMapping(consumes = MediaType.APPLICATION_JSON_VALUE)
+    public ResponseEntity<OrderView> create(@Valid @RequestBody CreateOrder input) {
+        return ResponseEntity.status(HttpStatus.CREATED)
+            .body(new OrderView(42, input.quantity()));
+    }
+
+    static class OrderMissing extends RuntimeException {
+        OrderMissing(long id) { super("order " + id + " missing"); }
+    }
+}
+
+@RestControllerAdvice
+class OrderAdvice {
+    @ExceptionHandler(DemoOrderController.OrderMissing.class)
+    ProblemDetail missing() {
+        var p = ProblemDetail.forStatusAndDetail(HttpStatus.NOT_FOUND, "Order not found");
+        p.setProperty("code", "ORDER_NOT_FOUND");
+        return p;
+    }
+}
+~~~
+
+以下推演假定没有安全 Filter 拦截或其他自定义映射，序列化器与默认异常解析器已装配：
+
+| 请求（Content-Type/Accept 无冲突，除明确注明） | 依次发生什么 | 结果、是否进入业务方法 |
+|---|---|---|
+| GET /orders/42?quantity=2 | 映射匹配，字符串转 long、int，调用 find，序列化 | 200，{"id":42,"quantity":2}，进入 |
+| GET /orders/42 | quantity 缺失，使用 defaultValue | 200，quantity=1 |
+| GET /orders/abc | PathVariable 转长整数失败，MethodArgumentTypeMismatchException | 400，不进入 |
+| GET /orders/99 | 解析成功，find 抛 OrderMissing，Advice 返回 ProblemDetail | 404，code=ORDER_NOT_FOUND，进入 |
+| POST /orders，JSON {"quantity":0} | converter 解析；@Valid 校验 @Min 失败（MethodArgumentNotValidException） | 400，不进入 |
+| POST /orders，JSON 缺右括号 | HttpMessageNotReadableException | 400，不进入 |
+| POST /orders，Content-Type:text/plain | 不满足 consumes 条件 | 415，不进入 |
+| GET /orders/42，Accept: application/xml（只声明 produces JSON） | 不匹配 produces | 406，不进入 |
+| DELETE /orders/42 | 路径匹配但方法不支持 | 405，不进入 |
+| POST /orders，JSON {"quantity":3} | 绑定与校验通过；返回 ResponseEntity | 201，JSON quantity=3 |
+
+普通 GET quantity=0 在上例可通过，因为该方法并未对它设置范围校验，不能把 POST DTO 的 @Min 误当全局规则。Spring 6.1+ 内置方法级校验，如直接注解 @RequestParam @Min(1) int quantity（且适用内置方法校验而非类级 @Validated AOP），可能抛 HandlerMethodValidationException；@Valid DTO 参数校验则是 MethodArgumentNotValidException。错误映射应覆盖实际两条路径，格式也不应假设由默认框架自动相同。
+
+**Filter 与 Interceptor 的实际生命周期。** 举例有 F1 日志 Filter、F2 安全 Filter，I1/I2 两个 MVC 拦截器，均为已注册顺序：
+
+| 条件 | 调用顺序及可见性 |
+|---|---|
+| 正常同步返回 | F1 before → F2 before → I1 pre → I2 pre → handler → I2 post → I1 post → I2 afterCompletion → I1 afterCompletion → F2 after → F1 after |
+| F2 直接设置401、不调用 chain.doFilter | I1/I2 不运行；F1 finally 可记录拒绝状态 |
+| I2 preHandle 返回 false 且已写拒绝响应 | 不进入 handler；I2 自身不会获 afterCompletion；先前 pre 返回 true 的 I1 会获 afterCompletion |
+| handler 抛错，被 Advice 成功处理 | 不走正常 postHandle；进入异常解析；afterCompletion 的异常参数可能为 null，因为异常已被解析；日志不要依赖该参数判断 HTTP 成功 |
+| 结果写入后报错 | exception resolver 可能无法改已提交响应；Filter/拦截器不能保证补写有效 JSON |
+
+preHandle 只作用于成功找到的 handler；Filter 域可覆盖例如容器错误、资源和不同 Servlet，实际匹配由 mapping、dispatcher type 决定。异步路径在下一节不同。DispatcherServlet 的处理器选择靠匹配规则，而 Filter 在它之前，安全决策放在 Spring Security filter chain 更能覆盖 MVC 之外的入口；详见[Spring Security](05-Spring-Security、OAuth2、OIDC与方法级鉴权.md)。@ExceptionHandler 局部或全局可将领域异常映射为 HTTP；其他 resolver 包括 ResponseStatusExceptionResolver、DefaultHandlerExceptionResolver，均不是“所有异常等于500”的规则。Filter 外抛异常不会自动进入 DispatcherServlet 绑定异常处理器。
+
 ### 2.2 每请求一线程的含义与边界
 
 传统同步 Servlet 请求通常在一个容器工作线程中执行；调用 JDBC 或阻塞 HTTP SDK 时，该线程也在等待。线程池有上限，过多并发会进入队列或被拒绝。平台线程还占栈等内存，因此不是把线程数调到几万就一定提高吞吐。
@@ -32,6 +151,92 @@ HandlerInterceptor 位于 MVC 处理器周围，可用于业务无关的处理�
 
 响应写入仍有自己的容量和容器行为，尤其慢客户端和流式输出不能只看 Controller 已经返回。异步超时应设置，异步执行器必须有界并监控队列；只把等待从容器池搬到一个无界业务池，会把线程耗尽变成内存积压。
 
+**Servlet async 不是新 HTTP 请求，也不是开启无限线程。** Servlet 3+ 支持 async context。Spring MVC 使用 WebAsyncManager 管理并发结果和重新分派；Filter/Servlet 都必须允许 asyncSupported；第二次进入容器常是 DispatcherType.ASYNC，不能假设普通 REQUEST Filter 必然再跑一次。
+
+给一个初始空闲 W1/W2 的容器，应用异步执行器只允许 A1 一个工作线程且有界等待队列。R1 返回 Callable，工作耗200ms。R2 为简单同步请求：
+
+~~~text
+REQUEST T1: W1 -> F/I pre -> Controller -> Callable 对象
+                    -> WebAsyncManager.startCallableProcessing
+                    -> request.startAsync / 提交 A1
+                    -> 原 W1 退出（不是 close response）
+A1: 200ms blocking load -> 保存 concurrent result -> AsyncContext.dispatch()
+ASYNC T2: W2 -> DispatcherServlet 再匹配处理器
+                    -> adapter 取保存的 result，包装成并发返回值
+                    -> converter 写响应 -> 完成 async / afterCompletion
+~~~
+
+原 Controller 方法不会为同一次 async dispatch 再执行一遍业务体；但映射/拦截器阶段可能再次运行。初次异步退出时 AsyncHandlerInterceptor 的 afterConcurrentHandlingStarted 代替通常的 postHandle/afterCompletion，重新分派才有常规结束处理。日志以 request attribute 关联同一 HTTP 请求计数与开始时刻，并用 AsyncListener/结束钩子处理超时、错误、无第二次业务分派等路径。W2 可能恰好也是先前的 W1，线程标识不能用作请求唯一 ID。
+
+- Callable：MVC 负责提交任务到 AsyncTaskExecutor（可用 WebMvcConfigurer.configureAsyncSupport 指定），调用线程与执行线程分离。WebAsyncTask 可对单请求指定 timeout/执行器/回调。
+- DeferredResult<T>：MVC 不替你启动生产任务；它挂起响应，其他线程（消息/回调/外部任务）调用 setResult 或 setErrorResult，触发分派。setResult 返回 boolean 表示是否接受，不能反复提交。onTimeout/onError/onCompletion 用来管理资源；超时和正常完成竞争，要让副作用幂等并清理。
+- 返回 Mono<T> 到 MVC 控制器：Spring 通过 ReactiveAdapterRegistry 等桥接单值异步结果；多值 streaming（如 SSE）与 JSON 收集有不同处理。Servlet 写入通常仍用阻塞语义、流式写需要专门执行器，不等同于 WebFlux non-blocking server。
+
+**可操作的 Servlet 实验**（放在 MVC 教学工程扫描包内，不访问任何外部服务；尚未在当前环境运行）：
+
+~~~java
+package example.mvc;
+import java.util.concurrent.Callable;
+import java.util.concurrent.ThreadPoolExecutor;
+import org.springframework.context.annotation.*;
+import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
+import org.springframework.web.bind.annotation.*;
+import org.springframework.web.context.request.async.AsyncRequestTimeoutException;
+import org.springframework.web.context.request.async.DeferredResult;
+import org.springframework.web.servlet.config.annotation.*;
+
+@Configuration
+class AsyncConfig implements WebMvcConfigurer {
+    @Bean("mvcAsyncExecutor")
+    ThreadPoolTaskExecutor mvcAsyncExecutor() {
+        var e = new ThreadPoolTaskExecutor();
+        e.setCorePoolSize(1);
+        e.setMaxPoolSize(1);
+        e.setQueueCapacity(1);
+        e.setThreadNamePrefix("mvc-async-");
+        e.setRejectedExecutionHandler(new ThreadPoolExecutor.AbortPolicy());
+        return e; // Spring 管理初始化与销毁
+    }
+    @Override public void configureAsyncSupport(AsyncSupportConfigurer c) {
+        c.setTaskExecutor(mvcAsyncExecutor());
+        c.setDefaultTimeout(500);
+    }
+}
+
+@RestController
+class AsyncDemo {
+    @GetMapping("/call")
+    Callable<String> call() {
+        return () -> {
+            Thread.sleep(200); // 模拟可中断阻塞，仅教学
+            return "OK";
+        };
+    }
+
+    @GetMapping("/callback")
+    DeferredResult<String> callback() {
+        var out = new DeferredResult<String>(300L);
+        out.onTimeout(() -> out.setErrorResult(new AsyncRequestTimeoutException()));
+        // 生产者可在任意线程 out.setResult(...); 此例故意没有生产者
+        // 真实业务需在 onCompletion 中注销监听者/清理持有引用
+        return out;
+    }
+}
+~~~
+
+在上述代码且容器可及时分派、未自定义错误处理的假设下：t=0 R1 /call 进入 A1，t=10 R2 /call 排队，t=20 R3 /call 被拒绝（1 active、1 queued），不能假定默认自动返回429，显式映射 TaskRejectedException/RejectedExecutionException 到约定的503或429。R1 t≈200 保存结果；R2 t≈400 得到结果，各自离开时都要加分派/写耗时。初始 Servlet async timeout 500ms，排队也占用超时预算。若 R1 占用600ms，R1 可能先发生 async timeout，R2 未开始时也可能超时；Callable 的 timeout 路径可尝试取消 Future，但不能保证底层不可中断 I/O 实际结束。DeferredResult /callback 无生产者，约300ms后触发超时回调，默认 AsyncRequestTimeoutException 解析为503（响应尚未提交）；若 t=100 成功 setResult("OK") 被接受，则初始超时路径不能改写正常结果，t=350 再 setResult 失败。真实调度/超时并不保证毫秒精度。
+
+验证 MVC 生命周期用 MockMvc：
+~~~java
+// JUnit + MockMvc，假设已注册 AsyncDemo 和 AsyncConfig
+MvcResult pending = mockMvc.perform(get("/call"))
+    .andExpect(request().asyncStarted()).andReturn();
+mockMvc.perform(asyncDispatch(pending))
+    .andExpect(status().isOk()).andExpect(content().string("OK"));
+~~~
+这里 get/request/asyncDispatch/status/content 来自 MockMvcRequestBuilders 与 MockMvcResultMatchers 静态导入，MvcResult 来自 org.springframework.test.web.servlet。MockMvc 手动触发 asyncDispatch，不能替代真实 Servlet 容器的异步超时/客户端断开测试。Thread.sleep 只便于隔离实验；精确饱和测试应使用 latch 保持 A1 不退出，而不是靠请求恰好赶在200ms之前。
+
+
 ### 2.3 虚拟线程改善什么
 
 Java 虚拟线程（Virtual Thread）让大量等待型任务以较低线程管理成本保留顺序代码。Boot 3.5 在 Java 21+ 可通过 spring.threads.virtual.enabled=true 启用其支持的虚拟线程集成，但具体组件是否采用它仍需按目标服务器和执行器核实。自建线程池、第三方 SDK 和连接池不会因此自动改变。
@@ -39,6 +244,15 @@ Java 虚拟线程（Virtual Thread）让大量等待型任务以较低线程管�
 关键资源仍需配额：数据库最大连接、支付接口并发、文件描述符和请求内存。若数据库只允许 50 个连接，让 5000 个虚拟线程同时抢连接，只会得到大量等待者。需要入口并发限制、池等待超时和请求截止时间，不能通过廉价线程掩盖过载。
 
 CPU 密集计算没有因为等待线程便宜而变快，应限制并行度以匹配 CPU。Java 21 下还需评估某些同步/本地调用导致载体线程无法释放的情况；后续 JDK 对锁相关固定问题有变化，不应把 Java 21 的结论泛化到所有版本。用目标 JDK、实际依赖和负载验证，比只凭“已开虚拟线程”可靠。
+
+**容量对照，不用虚构性能结果。** 假定一应用有80个 Servlet 平台 worker、数据库连接池50、平均每个查询持连接100ms、其余业务 CPU5ms/request（仅教学）。当100个请求同时进入：
+- 同步平台线程：最多80个占用 worker，其中最多50持有连接，其余最多30等池，20等 worker/准入（实际容器队列不是固定此数）；
+- 虚拟线程：若服务器采用每请求虚拟线程，不再由80个平台 worker 上限约束；100个可进入但仍最多50持连接，剩余50等待；如果下游变慢为1s，池服务能力理想上界从 50/0.1=500次/s 降到50/1=50次/s；
+- WebFlux + R2DBC：可以降低等待期间占线程数，但数据库只有同样50连接，不能凭 reactive API 增加事务并发。若仍用 JDBC 则需额外阻塞桥接。
+
+所以目标入口1000次/s而每查询100ms、只有50连接时，单查询负载下都不能达到：理想容量500次/s。解决 SQL/缓存/查询合并/减少负载或扩展数据库，结合准入和超时，而非更改线程上限。虚拟线程不应模仿固定大小的线程池来限并发，独立使用 Semaphore/限流器或有界 admission；等待 permit 也需 deadline，否则它仍然是无界等待集合。
+
+Boot 3.5 配置 spring.threads.virtual.enabled=true 在 Java 21+ 可让 Boot 支持的自动配置执行器使用虚拟线程，且支持的 Servlet server integration 需核对实际实现；自建 MVC async executor 如前面的 ThreadPoolTaskExecutor 还是平台线程，不会被一个全局属性改写。可打印 `Thread.currentThread().isVirtual()` 在普通 Controller、Callable、SDK 回调三处分别验证。如果 Lock/池等待期间持有 synchronized monitor，Java 21 的部分阻塞会 pin 住载体；JDK 24 JEP 491 改善 monitor 相关 pinning，但 native 等边界仍存在。因此对线程模型的选择必须绑定目标 JDK/库版本。用 JFR/线程栈确认，不依据线程数量猜测 pinning。
 
 ## 3. WebFlux：事件循环与订阅链怎样协作
 
