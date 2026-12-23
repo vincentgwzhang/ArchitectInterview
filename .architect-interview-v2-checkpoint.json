@@ -3,11 +3,11 @@
   "path": "04-Java后端架构/02-Spring生态/02-Spring-Boot配置、Starter、Profile与Actuator.md",
   "base_commit_sha": "d3d1e603e73ca00a92d134adc8be8afb015e0c7c",
   "base_blob_sha": "62b9ce6c61933c1bd41723ceb5bb3fab80d4f57c",
-  "draft_blob_sha": "26b206e6a7dab963344544ae29099178e358e0f8",
+  "draft_blob_sha": "ca4fc565cda14c90b38317437a8d5052838a574d",
   "run_token": "v2-2026-12-23T04:32:29.777Z-dqncuidvr6e",
   "lease_epoch": 7,
-  "checkpoint_seq": 3,
-  "previous_checkpoint_commit_sha": "c0f983a47f57170c491e0a72ffac5eab10d6f1fa",
+  "checkpoint_seq": 4,
+  "previous_checkpoint_commit_sha": "f67c5240523e8abc98001da6ca42c23ee7f3aafe",
   "knowledge_units": [
     {
       "id": "U1",
@@ -68,14 +68,18 @@
     {
       "id": "U8",
       "title": "健康状态、探针与优雅退出时序",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "Boot3.5 Actuator probe/graceful-shutdown 官方文档、Kubernetes probe文档；HealthIndicator、聚合/HTTP状态、startup/ready/live逐步时序、共享DB与停机预算"
+      ]
     },
     {
       "id": "U9",
       "title": "动态配置原子快照、资源切换、Feature Flag与事故推演",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "保留原动态配置治理、Secret、Flag与事故主题，增加版本CAS/请求快照、资源acquire/swap/release竞态、稳定分桶和具体容量/超时事故；纯JDK验证待U10"
+      ]
     },
     {
       "id": "U10",
@@ -85,8 +89,8 @@
     }
   ],
   "pending_issues": [
-    "U8健康状态/探针/停机，U9动态快照/事故，U10实际Java实验、面试及全文验收"
+    "U10完成实际Java验证、面试跟进/自测、官方来源、全文核对"
   ],
-  "next_action": "补足探针HTTP与Kubelet时序、原子配置及事故模型",
+  "next_action": "实际Java验证、面试题、源码来源和完整验收",
   "final_review": "PENDING"
 }
