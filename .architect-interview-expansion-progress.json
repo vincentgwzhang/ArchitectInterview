@@ -2562,17 +2562,7 @@
       "10-面试冲刺与检查清单/04-面试前最终检查/04-准备简洁、量化且诚实的项目答案.md",
       "10-面试冲刺与检查清单/04-面试前最终检查/05-保留时间反问架构挑战、团队职责与成功标准.md"
     ],
-    "active": {
-      "path": "04-Java后端架构/02-Spring生态/02-Spring-Boot配置、Starter、Profile与Actuator.md",
-      "base_commit_sha": "d3d1e603e73ca00a92d134adc8be8afb015e0c7c",
-      "base_blob_sha": "62b9ce6c61933c1bd41723ceb5bb3fab80d4f57c",
-      "wip_branch": "architect-interview/v2-wip/6d0a9fe7ae4521db",
-      "run_token": "v2-2026-12-23T04:32:29.777Z-dqncuidvr6e",
-      "lease_epoch": 7,
-      "lease_until": "2026-12-23T04:59:00.414Z",
-      "last_checkpoint_commit_sha": "f91cd46c06c145d57b0215c399cd1d8a3da181ec",
-      "last_checkpoint_seq": 4
-    },
+    "active": null,
     "lease_epoch": 7,
     "lease_duration_seconds": 900,
     "lease_renew_interval_seconds": 300,
@@ -2744,6 +2734,42 @@
         ],
         "commit_sha": null,
         "checkpoint_commit_sha": "ec5a45ae4f31b093f65c02cebffa054bbc7d1241"
+      },
+      "04-Java后端架构/02-Spring生态/02-Spring-Boot配置、Starter、Profile与Actuator.md": {
+        "path": "04-Java后端架构/02-Spring生态/02-Spring-Boot配置、Starter、Profile与Actuator.md",
+        "status": "REWRITTEN",
+        "quality_standard_id": "mechanism-scenario-v2",
+        "reviewed_at": "2026-12-23T04:47:28.458Z",
+        "base_blob_sha": "62b9ce6c61933c1bd41723ceb5bb3fab80d4f57c",
+        "content_blob_sha": "e0f37db297249d21429afe16e73b1d5cf59e0bc7",
+        "coverage": [
+          "配置模型、Environment与PropertySource优先级、启动过程",
+          "ConfigData位置/导入、Profile文件与列表/Map绑定、排障",
+          "Binder、类型转换、校验、可运行测试与失败行为",
+          "Profile激活/表达式/组、凭证边界与组合验证",
+          "Starter/BOM/依赖解析、发布契约与升级测试",
+          "Actuator访问/暴露/权限/脱敏与实际HTTP请求",
+          "Micrometer度量类型、标签、采集及容量",
+          "健康状态、探针与优雅退出时序",
+          "动态配置原子快照、资源切换、Feature Flag与事故推演",
+          "面试/自测、官方来源、运行验证及全文验收"
+        ],
+        "checks": [
+          "Boot 3.5官方外部配置文档、v3.5.0 ConfigDataEnvironmentPostProcessor/ConfigDataEnvironment源核验；启动时序、来源表、CLI/JSON/null/环境变量/JVM五层推演、对象默认值和产物兼容",
+          "位置/位置组/导入/缺失/configtree、List替换/Map合并和索引原始键反例；实际排障时序，Boot官方文档核验",
+          "v3.5.0 Binder、ConfigurationPropertiesBindingPostProcessor、DurationStyle源码及Jakarta 3.0约束；类型/单位/构造绑定、完整固定版本Maven项目和验证矩阵；Spring未运行，纯Java领域实验留U10",
+          "官方Boot3.5 Profiles核验；ProfileCondition/表达式/默认/active/include/group推演；互斥配置与Runner测试（未执行）、凭证轮换时序",
+          "Maven官方依赖调解与Gradle platform文档；具体依赖图/BOM冲突、Starter交付契约/测试矩阵/幂等与升级事故",
+          "Boot3.5 Actuator官方文档；access/exposure/security/sanitization/max-permitted区别、Servlet双安全链及HTTP身份/端口矩阵（未运行）",
+          "Boot3.5 Metrics文档、Micrometer v1.15.0 Timer/Gauge/MeterFilter源码实际核验；Counter/Timer/Gauge输入输出、累计桶、标签基数计算与采集",
+          "Boot3.5 Actuator probe/graceful-shutdown 官方文档、Kubernetes probe文档；HealthIndicator、聚合/HTTP状态、startup/ready/live逐步时序、共享DB与停机预算",
+          "保留原动态配置治理、Secret、Flag与事故主题，增加版本CAS/请求快照、资源acquire/swap/release竞态、稳定分桶和具体容量/超时事故；纯JDK验证待U10",
+          "逐节核对原14大节、各主题与当前知识链，标题调整不丢主题；所有围栏闭合、无重复标题、5处相对交叉引用均在最新目录存在。",
+          "7组面试练习及连续追问、12道自测完整答案；参数变化、组件状态、依赖/端点/探针对比与事故模型一致。核对 Boot 3.5 文档、固定 v3.5.0 源码、Framework 6.2.0 API、Jakarta 3.0、Micrometer 1.15.0、Maven/Gradle 与 Kubernetes 官方来源。",
+          "OpenJDK 21.0.13.1 实际执行 ConfigSnapshotLab.java 返回0，9个URI/Duration判断、CountDownLatch读者捕获、旧版拒绝、无效候选保留原配置及高版本回滚全部通过。Spring/Maven/Gradle/Micrometer HTTP 与 Kubernetes 示例明确未执行，静态核对。"
+        ],
+        "commit_sha": null,
+        "checkpoint_commit_sha": "c0e4fd9e68eff6fd14be02267e5ac54424a9aad5"
       }
     },
     "checkpoint_protocol": {
