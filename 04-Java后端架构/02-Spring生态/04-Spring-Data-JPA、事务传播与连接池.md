@@ -123,33 +123,128 @@ T2: y=em.merge(x) -> managed y=8, x 仍 detached
 
 ### 3.1 关系的拥有方、级联与删除要分别推理
 
-关系拥有方决定关联列或关联表的更新，mappedBy 表示反向映射位置，不意味着“这边对象集合改了数据库一定跟着改”。双向关系应在领域方法中同时维护两边内存引用，并修改正确拥有方；否则内存看似正确，刷新后关系仍丢失。
+假设 orders(id, customer_id) 与 order_line(id, order_id, sku, quantity)；外键 order_line.order_id 指向 orders.id。关系拥有方（Owning Side）控制外键，mappedBy 指向另一侧 Java 属性，而不是列名。以下最小映射片段（imports jakarta.persistence.*、java.util.*，每类同包独立文件），明细只能属于一个订单，Customer 是共享实体，不随订单删除。
 
-Cascade 是将 persist、merge、remove 等操作传播到关联实体，不是数据库外键的同义词。订单与其独有明细可考虑生命周期级联，订单与共享商品一般不能级联删除商品。orphanRemoval 表达某些父子关系中，孩子从关系移除后应删除；解除关联与删除实体必须符合业务所有权，不能为了方便统一使用 CascadeType.ALL。
+~~~java
+@Entity @Table(name="orders")
+class PurchaseOrder {
+    @Id Long id;
+    @ManyToOne(fetch=FetchType.LAZY, optional=false)
+    @JoinColumn(name="customer_id", nullable=false)
+    Customer customer;
 
-equals/hashCode 也影响 Set 中的实体。若 hashCode 随生成主键变化，对象插入 HashSet 后就可能查找失败；若 equals 遍历关联图，可能触发懒加载、递归和高成本。可选择稳定且不可变的自然键，或经过代理/主键生命周期验证的身份策略。不要对 Entity 直接生成包含所有字段的 equals、toString。
+    @OneToMany(mappedBy="order", cascade=CascadeType.ALL, orphanRemoval=true)
+    List<OrderLine> lines = new ArrayList<>();
+
+    protected PurchaseOrder() {}
+    void addLine(OrderLine line) {
+        if (line.order != null) throw new IllegalStateException("already attached");
+        lines.add(line);
+        line.order = this;
+    }
+    void removeLine(OrderLine line) {
+        if (lines.remove(line)) line.order = null;
+    }
+}
+
+@Entity @Table(name="order_line")
+class OrderLine {
+    @Id Long id;
+    String sku;
+    int quantity;
+    @ManyToOne(fetch=FetchType.LAZY, optional=false)
+    @JoinColumn(name="order_id", nullable=false)
+    PurchaseOrder order;
+    protected OrderLine() {}
+}
+
+@Entity
+class Customer {
+    @Id Long id;
+    String name;
+    protected Customer() {}
+}
+~~~
+
+id 都由示例分配，无 @GeneratedValue。DDL 外键与 JPA mapping 需对应；optional=false/nullable=false 是映射意图/生成 DDL 提示，真实约束必须由数据库迁移维护。初始数据库 orders(42,1)，customer(1,"Ana")，明细空；PC 已加载订单42。准备新 L100(id=100,sku="A",quantity=2)。
+
+| 操作 | 内存变化 | flush 结果（假定新实体 id 唯一） |
+|---|---|---|
+| 只 order.lines.add(L100) | inverse 集合增加，但 L100.order=null | Cascade persist 可以使 L100 managed，拥有方未设置，可能 ORM nullability 检查或 DB NOT NULL 失败；不能得到正确 FK |
+| 正确 order.addLine(L100) | 两边引用一致 | cascade persist 令子实体持久化，INSERT order_line(...order_id=42) |
+| 只 L100.order=order，且 em.persist(L100) | DB 关联的拥有方是正确的，inverse 集合可能陈旧 | 可 INSERT 正确 FK，但同一 PC 中 order.lines 仍可能没有 L100 |
+| 已持久化 L100，order.removeLine(L100) | 从聚合脱离 | orphanRemoval=true：计划删除该明细，flush 通常 DELETE，而非只更新 FK=null |
+| 删除 order | cascade REMOVE 传播到独占明细 | 删除明细和订单；Customer 没 cascade REMOVE，应仍存在 |
+
+orphanRemoval 只适合子实体随父关联的生命周期；不应把它当作「可任意转移孩子」的机制。若需将 L100 转到订单43，必须根据模型明确允许转移，避免先从带 orphanRemoval 的关系删除再期待同一实体被其它父对象保留。非拥有方的更改不能单独承担 FK 更新；保持双向图一致是应用职责。ManyToMany 关联通常是共享实体：删除一个关联记录不是删除对端实体，盲用 CascadeType.REMOVE 可能删除其他订单依赖的商品。
+
+Cascade 是 EntityManager 操作传播，数据库 ON DELETE CASCADE 是 SQL 外键行为，两者不等价。若 DB 级联删除了其他行，已存在的 PC/二级缓存可能仍持有被删除对象；原生 SQL/批量操作后必须考虑同步。从对象图删除 1 个父、1000 个子可能先装载子实体并逐条处理回调，而数据库级联/批量 SQL 可更高效，但会绕过逐实体部分行为。选择依据审计/生命周期和真实 SQL，不凭 cascade 名称猜性能。
+
+**equals/hashCode 陷阱：** 若类以数据库生成 id 作为 hashCode，构造时 id=null，插入 HashSet 落在桶 h0；persist 分配 id=42 后 hashCode 改成 h42，set.contains(e) 可能 false，remove 也失败。这是可变哈希键问题，不是 Hibernate 缓存失败。可使用不可变业务键（前提数据库 UNIQUE，实体身份确实以该键稳定定义），或采取只对非 null id 判断相等、生命周期内 hashCode 稳定的策略并测试 ORM 代理/继承。两个都未分配 id 的不同对象不能仅因 null==null 相等。避免 @Data 等自动把 LAZY 集合、可变字段用于 equals/hashCode/toString：访问会触发 SQL，双向关系可能递归；不要机械使用 getClass() 忽略代理实际类型，按 Hibernate 代理策略测试同一实体的 managed/detached/reference 比较。
 
 ### 3.2 LAZY 与 EAGER 描述时机，不承诺 SQL 形状
 
-懒加载（Lazy Loading）在真正访问关联时才获取数据；上下文关闭后访问未初始化关联，Hibernate 可能抛 LazyInitializationException。EAGER 要求及时获取数据，但不保证一定用单条 JOIN，仍可能通过多次查询完成，所以改成 EAGER 不必然修复 N+1。
+Jakarta Persistence 3.1 默认 @ManyToOne/@OneToOne EAGER、@OneToMany/@ManyToMany LAZY；EAGER 是必须及时抓取的数据要求，LAZY 是 provider 可以延迟加载的提示（尤其 to-one 受代理、增强与 optional 等映射影响）。EAGER 不等于 JOIN，LAZY 不等于永远不查。Hibernate 可用实体代理或持久化集合包装器（例如 PersistentBag）表示尚未获取关联；访问属性时如果需要初始化则利用当前 Session 发 SQL。若 PC 已关闭、LAZY 关系未初始化，常见 LazyInitializationException；仅访问 id 不一定初始化整个对象，不依赖该细节执行存在检查。
 
-教学场景：先查 50 个订单，循环中读取每个订单的客户名称；若每次访问都再发一个 SQL，就接近 1+50 次查询。实际次数受重复客户、缓存和抓取策略影响，不能靠一个固定公式断言全部情况。应通过 SQL 计数、请求级查询时间和数据规模变化验证。
+固定数据：50 个订单，每个对应不同 Customer，所有客户均未进入 PC/二级缓存，LAZY，无 batch fetch。执行 JPQL：
 
-N+1 的成本不只是数据库 CPU，还包括多次往返、连接持有时间、对象构造和尾延迟。开发环境只有一条数据时几乎看不出问题，因此测试必须构造多个不同关联对象，避免一级缓存恰好掩盖。
+~~~sql
+select o from PurchaseOrder o order by o.id
+~~~
+
+产生一次 orders 查询；遍历 order.customer.name 时每个客户需 SELECT，合计约 51 SQL。若 50 订单只关联5个不同客户，一级缓存复用同一实体，通常是1+5；若某条查询需要 EAGER，Hibernate 可能在主查询之后批量或逐个获取客户，仍有 N+1 风险。用 SQL 计数器/统计而非只看注解判断。以单次往返 2ms 简化估算，51次顺序 SQL 的往返预算约102ms；1+5约12ms，实际还要计入查询、网络字节、连接持有、CPU，不宣称基准。
+
+抓取计划的粒度是用例。订单首页只要 id/customer.name：不必跟踪明细/地址/商品图；订单确认需要访问明细：在事务内获取所需集合；大订单详情可能需要分明细分页。直接将 managed entity 作为 JSON 输出会让序列化器不受控地访问引用。与其把所有 LAZY 设 EAGER，不如在查询时明确需要什么。
 
 ### 3.3 Fetch Join、Entity Graph、Projection 如何选
 
-Fetch Join 在本次查询中一起获取明确需要的关联；Entity Graph 用声明的属性路径表达抓取需求；Projection 直接返回所需字段或 DTO，避免加载完整实体图。它们都应按用例选择，而不是把全系统的关联永久设为 EAGER。
+下面用上一节模型，package example.orders，DTO record OrderSummary(Long orderId, String customerName) 单独 public 文件。Spring Data JPA 3.5 示例接口，不要求真实运行：
 
-订单列表只展示订单号和客户名，可使用 DTO 查询，减少跟踪成本和敏感字段暴露。订单编辑需要修改托管聚合，可按限定的抓取图加载。Entity Graph 并不承诺任何实现下一定只发一条 SQL，最终仍看实际 SQL 与执行计划。
+~~~java
+interface OrderRepository extends JpaRepository<PurchaseOrder,Long> {
+    @Query("select o from PurchaseOrder o join fetch o.customer where o.id=:id")
+    Optional<PurchaseOrder> findWithCustomer(@Param("id") Long id);
 
-集合 JOIN 会把父行重复展开，两个集合可能形成行数乘积；ORM 去重父对象也不能免除数据库和网络的重复工作。分页时直接 fetch 多值集合容易导致分页语义和性能问题，不能用 distinct 当作万能修复。可先分页查询主键，再按这些主键批量加载必要关联，并恢复原排序。两次查询之间可能发生变化，若业务要求一致快照，还需选择事务/隔离方案。
+    @EntityGraph(attributePaths={"customer","lines"})
+    @Query("select o from PurchaseOrder o where o.id=:id")
+    Optional<PurchaseOrder> findDetail(@Param("id") Long id);
 
-批量抓取可减少 N+1，但会增加每次读取的数据量；DTO 则牺牲一些通用实体便利。选择应考虑页面字段、数据规模、更新需求和数据库计划，而不是追求“查询数最少”这一个指标。
+    @Query("""
+        select new example.orders.OrderSummary(o.id,c.name)
+        from PurchaseOrder o join o.customer c order by o.id
+        """)
+    List<OrderSummary> listSummaries();
+
+    @Query("select o.id from PurchaseOrder o order by o.id")
+    Page<Long> pageIds(Pageable pageable);
+
+    @Query("select distinct o from PurchaseOrder o left join fetch o.lines where o.id in :ids")
+    List<PurchaseOrder> findPageWithLines(@Param("ids") Collection<Long> ids);
+}
+~~~
+
+imports：Spring Data JpaRepository、@Query、@EntityGraph，org.springframework.data.repository.query.Param，org.springframework.data.domain.Page/Pageable，java.util.*。Fetch Join 本次查询明确抓取关联；INNER JOIN 会过滤无关联的父对象，LEFT JOIN 保留无匹配行；customer optional=false 这里可 inner。EntityGraph 指定路径，默认 Spring Data 的 FETCH graph 表达这些属性需抓取，其余属性按 LAZY 语义处理（provider 仍允许多抓）；LOAD graph 则其余遵从映射，EAGER 不会被自动压低。Graph 不承诺单个 SQL。DTO constructor projection 直接取指定字段而非完整 managed Entity，适合只读列表；DTO 修改不会触发实体脏检查。接口 closed projection 可由 Spring Data 优化选择列；open projection 使用 SpEL 表达式可能无法精确缩减，嵌套属性也可能引入 JOIN，需检查实际查询。
+
+**实际行数才是 JOIN 的成本。** 初始 orders=[10,20,30]，每个有10条 lines；再假定各有4条独立 payments，若一次 LEFT JOIN 两个集合，返回约3×10×4=120行（重复订单、明细、支付字段）。即使 Hibernate 6 自动移除查询结果中的重复 root entity，也无法撤销 SQL 已传120行的成本；若同时 fetch 两个 bag（没有索引的 List）还可能直接 MultipleBagFetchException。不要为了修异常把 List 改 Set 就认为已解决乘积，Set 还改变业务去重/顺序。分两次抓取常是30+12行（加必要主查询），或使用 DTO 只取汇总。
+
+**分页场景：** 要第一页2个订单、按 id 升序。订单10有3条明细，订单20有2条，30有1条。SQL JOIN 排序后第一、二条物理行都是订单10，直接 LIMIT 2 不能等同「2 个父对象且完整集合」。Hibernate 对集合 fetch join + 分页常发警告并在内存分页（全部匹配行已被读取），可设置 spring.jpa.properties.hibernate.query.fail_on_pagination_over_collection_fetch=true 把这种错误直接失败以便检测。to-one join 合理的基数下通常可正常分页，但仍需确定排序和过滤条件。
+
+两阶段做法：先查询 pageIds(PageRequest.of(0,2)) 得 [10,20]（Page 通常含 count 查询，可能按实际结果优化不执行）；再 findPageWithLines([10,20]) 得5物理行、两个完整父对象；IN 不保证顺序，在 service 按 id 建 map 并恢复 [10,20]。空 ids 直接返回空列表，避免空 IN。若 T2 在这两次查询之间删除20，RC 第二条 SELECT 可能只得到10，应明确页面容忍变化还是使用合适快照。PostgreSQL 16 同一 RR 事务可读取一致快照，但长期分页跨多个 HTTP 请求并不能共享这一保证；大数据翻页可用稳定排序/keyset（id>lastId，含唯一 tie-breaker）。
+
+Hibernate @BatchSize(size=16) 或 hibernate.default_batch_fetch_size=16 可以让初始化一个代理/集合时顺便获取当前 PC 中一批未初始化关系。50个不同 Customer，若恰能完整分批，1+ceil(50/16)=5次查询左右；实际批次受访问顺序、PC、缓存、dialect 限制，不保证精确数字。批量抓取减少往返但可能读出暂时不需要的对象；投影直接减少字段与跟踪开销。选型请通过 SQL 次数、物理结果行数、读字节、连接持有和输出字段共同验证。
 
 ## 4. 一段完整的乐观并发更新示例
 
-以下类分别放在 example.stock 包下的同名文件，依赖 spring-boot-starter-data-jpa 和对应数据库驱动，应用需扫描该包。建表通过迁移脚本完成；运行时唯一约束与非负约束应由数据库再次保护。为聚焦版本冲突，本例未实现请求去重表，不能当作完整幂等库存 API。
+以下类分别放在 example.stock 包下的同名文件，依赖 spring-boot-starter-data-jpa 和对应数据库驱动，应用需扫描该包。建表通过迁移完成；本例保留原 Stock、StockRepository、StockService 代码，先观察版本冲突，随后补齐真实幂等业务协议。任何服务方法的成功都以代理提交成功为准。PostgreSQL 16 教学表：
+
+~~~sql
+CREATE TABLE stock (
+    id bigint PRIMARY KEY,
+    available bigint NOT NULL CHECK (available >= 0),
+    version bigint NOT NULL
+);
+INSERT INTO stock(id,available,version) VALUES (42,10,0);
+~~~
 
 ~~~java
 package example.stock;
@@ -223,19 +318,46 @@ public class StockService {
 }
 ~~~
 
-调用必须从另一个 Bean 经 Spring 代理进入 reserve。方法内查询得到 managed 实体，reserve 改变字段，事务刷新时生成带版本条件的更新。概念上接近下面的 SQL，实际列名、参数顺序与生成方式依 Hibernate 和数据库：
+调用必须从另一个 Bean 经 Spring 代理进入 reserve。查询得 managed Stock，修改字段，flush 时 Hibernate 数值 version 通常递增，产生类似：
 
 ~~~sql
-UPDATE stock
-SET available = :newAvailable, version = :newVersion
-WHERE id = :id AND version = :oldVersion;
+UPDATE stock SET available=:newAvailable, version=:newVersion
+ WHERE id=:id AND version=:oldVersion;
 ~~~
 
-若两个事务读到相同版本，先成功更新并提交的一方推进版本；另一方的旧版本条件无法完成预期更新，触发乐观锁冲突。异常可能发生在刷新或代理提交阶段，Spring 常转换为相应数据访问异常；不能只在方法内部 stock.reserve 周围 catch，就保证接住提交错误。
+版本检查本质是并发条件更新：数据库受影响行数必须符合期望；0行可能代表行已更新/删除，Hibernate 报 stale/optimistic lock failure，JPA 语义可为 OptimisticLockException，Spring 转换后常为 ObjectOptimisticLockingFailureException 或 OptimisticLockingFailureException。具体包装取决于异常从 repository、em.flush() 或 transaction manager commit 冒出的位置。StockView 刻意不返回 version，因为在 service 方法体 return 时最终刷新尚未保证发生；需要提交后版本供 ETag 可以显式 flush、映射并保证 commit 成功后才对外返回，不将方法内普通返回视作已提交。
 
-StockView 刻意不返回 version，因为业务方法返回时最终刷新时点尚未完成，不能假设此时内存版本就是客户端应使用的提交后版本。本例用 IllegalArgumentException 简化错误类型，生产需区分不存在、库存不足和输入错误，并在 API 边界映射稳定状态，不泄露内部异常。
+**给定 T1/T2，计算可达结果（PostgreSQL 16 READ COMMITTED）：**
 
-若客户端重试相同预留请求，即使版本锁工作正常，第一次提交后的第二次请求仍可能再次扣减。版本锁防并发覆盖，幂等键防重复业务执行，它们不是同一保证。完整方案应在同一数据库事务内记录唯一业务请求键与结果；遇到重复键读取既有结果，并校验同键是否对应相同请求内容。
+| 步骤 | T1.reserve(7) | T2.reserve(6) | DB 的已提交状态 |
+|---|---|---|---|
+| 1 | find:10,v0 | find:10,v0 | 10,v0 |
+| 2 | 内存3 | 内存4 | 10,v0 |
+| 3 | flush UPDATE WHERE version=0 成功，持锁 | 尝试 flush，若同一行被锁就等 | 10,v0 |
+| 4 | commit | 被唤醒，PostgreSQL 重评条件，v1≠v0，影响0行，失败并回滚 | 3,v1 |
+| 5 | — | 在新事务重读3，6>3 → 拒绝，不再次扣减 | 3,v1 |
+
+若 T1 对这次更新 rollback，则 T2 等待后可匹配 version0，提交4/v1；若 T2先提交则本轮剩4。旧版本双方同时成功写同一行是不可能的（前提所有写路径都遵守 version 协议和数据库原子 UPDATE）。如果数量改为 T1=3、T2=2，则第一次提交剩7，另一次按旧 version失败；新事务重读7后仍有足量，可正常扣2，最终5/v2。改变约束条件即可解释重试是否合理。
+
+没有 @Version 时，两边应用先检查 available≥quantity 并计算绝对值，随后 SQL UPDATE available=3 与 available=4 先后提交，最后可能4；实际接受了两笔合计13，非负 CHECK 并不能发现丢失更新。CHECK 可阻止负数但不阻止对旧值覆盖。高争用单行建议比较原子条件更新（第7节）与短悲观锁；对用户编辑旧页面，不自动重试覆盖用户意图，应让客户端显式解决版本冲突。
+
+**幂等请求不是乐观锁。** 客户端 R123 reserve(3)，第一次 DB 提交7/v1，响应在网络丢失，第二次全新事务读到7/v1，再扣3提交4/v2，完全没有版本冲突，却重复执行。设计应让请求键和扣减结果与库存处在一个本地事务。以下是 PostgreSQL 16 语义示例（需绑定参数；库存非负，qty>0，业务键应按授权 tenant 或 account 隔离，且请求 payload/hash 防键复用）。仅存成功结果，本方案拒绝的业务请求回滚其 key，允许后来库存变化后重试；若 API 要求拒绝结果也固定，应设计明确的失败结果记录策略。
+
+~~~sql
+CREATE TABLE reservation (
+    request_id text PRIMARY KEY,
+    stock_id bigint NOT NULL REFERENCES stock(id),
+    quantity bigint NOT NULL CHECK (quantity > 0),
+    stock_after bigint CHECK (stock_after >= 0)
+);
+~~~
+
+1. 开始事务 T1，以 INSERT INTO reservation(request_id, stock_id, quantity) VALUES ('R123',42,3) ON CONFLICT (request_id) DO NOTHING RETURNING request_id 声明请求所有权；返回1行才继续。如果相同 key 并发，唯一索引冲突可等另一事务决定提交或回滚。注意这是 PostgreSQL 特性而非通用 JPQL。
+2. UPDATE stock SET available=available-3, version=version+1 WHERE id=42 AND available>=3 RETURNING available；成功返回7，随后 UPDATE reservation SET stock_after=7 WHERE request_id='R123'，commit。同一 reservation 即库存变更记录（业务上需要独立审计也可同事务插入）。stock_after 的中间 NULL 对外不应可见，因为尚未提交；失败路径回滚全部。
+3. T2 重复请求 INSERT 返回0行（T1已提交），READ COMMITTED 的下一条 SELECT reservation 得已记录参数和结果。相同请求返回7（当时的结果，不是当前实时库存），不同 sku/数量用同键则拒绝冲突。T1 若回滚，T2 可能获所有权并执行一次。
+4. 若更新影响0行，回滚初始 key，按契约返回不存在/不足；若已允许其它写在两次语句之间改变状态，就不要把事后 SELECT 当成失败原因在那个瞬间的绝对证据。若 commit 的网络回复丢失，客户端用同一 key 查询/重试此协议，不能换新 key 直接重扣。
+
+上述 SQL 与 ORM 混用时，JPA PC 中若已加载 Stock 则执行 bulk/native UPDATE 后内存可能过期；版本也需所有路径一致维护（包括迁移脚本、离线写任务）。用纯 JDBC 的短事务或明确 flush/clear 的写用例是更简洁方案。外部通知不可直接充当本地事务中的第三张表；下一节补充 Outbox 交付边界。
 
 ## 5. @Transactional 的代理、回滚与用例边界
 

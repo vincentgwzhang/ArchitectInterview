@@ -3,11 +3,11 @@
   "path": "04-Java后端架构/02-Spring生态/04-Spring-Data-JPA、事务传播与连接池.md",
   "base_commit_sha": "7e9775c9bcc7a83983525a48790b84adf2dc9a00",
   "base_blob_sha": "3b6583f9e7a92559706c14fae1dbe74f63298b94",
-  "draft_blob_sha": "bb5064f9a25cdd5f5015ba105b452f9f047d09b1",
+  "draft_blob_sha": "1fb106bdeb1f5a56dd7659e5fc65f3329cb35eb9",
   "run_token": "v2-2026-12-23T08:36:17.914Z-ehjkca7wqjk",
   "lease_epoch": 9,
-  "checkpoint_seq": 2,
-  "previous_checkpoint_commit_sha": "78392c9e0c39ddc455625c1d0459846d26a78d79",
+  "checkpoint_seq": 3,
+  "previous_checkpoint_commit_sha": "b1f9e4887fa16bc1814e7d76b19b5bea0daafaf3",
   "knowledge_units": [
     {
       "id": "U1",
@@ -28,14 +28,18 @@
     {
       "id": "U3",
       "title": "关系拥有方、级联、equals/hashCode 及抓取计划、N+1/分页",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "JPA3.1映射/抓取规范，完整拥有方/级联与FK状态，HashSet失效反例；50订单N+1及共享客户、fetch/graph/projection真实API、集合行乘积、两阶段分页与快照、batch-fetch估算"
+      ]
     },
     {
       "id": "U4",
       "title": "库存版本锁示例、原子条件更新及幂等业务协议",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "保留Stock/Repo/Service并补DDL、PostgreSQL RC版本条件/等待/rollback及重试时序；R123唯一键/同事务变更记录/响应丢失，区分版本与幂等；示例框架未运行"
+      ]
     },
     {
       "id": "U5",
@@ -75,9 +79,9 @@
     }
   ],
   "pending_issues": [
-    "U3–U10 待整改",
-    "需补完整可运行/未运行验证与固定版本来源"
+    "U5–U10 待整改",
+    "需完成实验和官方来源、全文审查"
   ],
-  "next_action": "U3 关系拥有方、抓取计划与分页",
+  "next_action": "U5/U6 事务代理、异常、传播与保存点",
   "final_review": "PENDING"
 }
