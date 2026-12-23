@@ -3,11 +3,11 @@
   "path": "04-Java后端架构/04-数据与持久化/01-关系型数据库建模、范式与反范式.md",
   "base_commit_sha": "29c63445f4a09c79c8edd2aa80360353efb978a8",
   "base_blob_sha": "aa8532ad8bf9b014de1180cc8690a637904614b2",
-  "draft_blob_sha": "50f844f9ae9f65ac25f3b664e3d3af97fd7c8af3",
+  "draft_blob_sha": "7d24fdf4aae88048d20e73ba4544b25fdefbdae5",
   "run_token": "v2-2026-12-23T22:29:03.841Z-2wkt897lc06",
   "lease_epoch": 16,
-  "checkpoint_seq": 2,
-  "previous_checkpoint_commit_sha": "25b31ee95a9f25898e928b6401b6305d0d1ccd3e",
+  "checkpoint_seq": 3,
+  "previous_checkpoint_commit_sha": "8592ab34d00b7acda85ceeefcd74b2e4d20e5e5b",
   "knowledge_units": [
     {
       "id": "U1",
@@ -31,14 +31,20 @@
     {
       "id": "U3",
       "title": "PostgreSQL订单DDL、约束、并发与SQL操作（三）",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "PostgreSQL 17 DDL 空库正例/跨租户错误JOIN/SQLSTATE约束负例、空值与删除策略，Read Committed两事务插入等待/提交/回滚和幂等查证",
+        "SQLite 3.55.0适配整数分及文本日期，外键开启；正确6200、错误14200、六类约束负例断言通过；PG并发/SQLSTATE未执行"
+      ]
     },
     {
       "id": "U4",
       "title": "历史快照/反范式/投影状态与重建（四）",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "报价版本和历史/当前事实的具体查询，事件全量快照版本与金额增量反例，原子去重和ACK失败窗口、热行估算、快照水位与重建对账",
+        "SQLite 历史快照和贡献/日汇总/事件去重表验证：重复、事务中断回滚与重放、乱序、取消均断言通过"
+      ]
     },
     {
       "id": "U5",
@@ -60,12 +66,10 @@
     }
   ],
   "pending_issues": [
-    "U3 PostgreSQL DDL/约束",
-    "U4 投影与历史",
     "U5 类型/身份/审计",
     "U6 迁移与工程选型",
     "U7 面试/自测和最终审查"
   ],
-  "next_action": "下一步第三节 DDL 正负例、约束行为、并发唯一及保留下单快照。",
+  "next_action": "下一步五–六节，ID生成/金额精度/业务时区/软删除可推演场景。",
   "final_review": "PENDING"
 }
