@@ -3,11 +3,11 @@
   "path": "04-Java后端架构/03-API设计/04-OpenAPI、Contract-First与消费者驱动契约测试.md",
   "base_commit_sha": "192b09f6edd8f3fca4169591ea73322fe0680baa",
   "base_blob_sha": "8fa271cba53895e58adc45150557f97f709e3aff",
-  "draft_blob_sha": "b53edf18fa3d2dfe7c19825a15867a618d3cfbc0",
+  "draft_blob_sha": "1ba10726a129d8812e17151efffc244d73674af3",
   "run_token": "v2-2026-12-23T18:31:16.030Z-9u6839m99ob",
   "lease_epoch": 14,
-  "checkpoint_seq": 2,
-  "previous_checkpoint_commit_sha": "4a4ddf4da82f4f4d285be00ab526c7c6abd8bcc1",
+  "checkpoint_seq": 3,
+  "previous_checkpoint_commit_sha": "2d0eca159ad3efbf0a16e63bb5c3a6b5cd73790c",
   "knowledge_units": [
     {
       "id": "U1",
@@ -29,20 +29,26 @@
     {
       "id": "U3",
       "title": "Lint、Diff、生成器及运行时符合性、发布制品（5）",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "解析、Lint、Diff、生成、运行报文验证的不同输入/输出及失败；核对Generator CLI java/spring、oasdiff 官方仓库；命令未执行已标明"
+      ]
     },
     {
       "id": "U4",
       "title": "消费者实际客户端与提供方状态、Pact匹配和验证流程（6）",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "补Pact interaction对象、example/matcher语义、JUnit5 API、provider fixture及真实HTTP验证、认证隔离。Python 3.12.16 loopback实测4组输出全通过、宽匹配错误金额反例；简化实验非Pact/真实JWT/DB；Pact JVM示例未编译"
+      ]
     },
     {
       "id": "U5",
       "title": "Broker版本矩阵、部署/回滚和未知/失败（7）",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "C7/C8与P10/P11/P12的矩阵推演、rolling、回滚、长期release、pending/WIP及并发部署竞态；核对Broker CLI和官方部署记录/selector/pending文档；无真实Broker执行"
+      ]
     },
     {
       "id": "U6",
@@ -58,8 +64,8 @@
     }
   ],
   "pending_issues": [
-    "5–16节仍为旧稿，待U3–U7逐单元整改；最终实验/官方来源及面试自测统一核验"
+    "8–16节仍需V2重写；全章来源与验证边界汇总、自测与最终逐节验收"
   ],
-  "next_action": "下一步：5节工具输入输出及制品；6节实际消费者与provider state、匹配器，保存检查点",
+  "next_action": "下一步：8–11节测试分层和具体兼容迁移、端到端失败案例，以及12–16节面试追问、自测、来源和最终核验",
   "final_review": "PENDING"
 }

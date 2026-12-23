@@ -367,84 +367,328 @@ print("query decoding, presence/null, anyOf/oneOf OK")
 实验同时回答一个陷阱：wrong-unit 被接受不是校验器 Bug，而是 integer 约束根本不知道订单数据库金额。下一步应以真实 fixture 验证 P10 的金额映射，而不是继续堆正则。
 
 
-## 5. OpenAPI 治理：每一道检查提供什么证据
+## 5. 工具链：每一个命令的输入、输出与失败界限
 
-### 5.1 版本控制、Lint 与 Compatibility Diff
+### 5.1 解析、Lint、Compatibility Diff 是三种不同检查
 
-把设计文件、复用组件、文字语义、示例和工具配置纳入版本控制，PR 显示契约变化而不只显示生成代码。发布不可变规范制品及摘要，API Catalog（接口目录）关联负责人、支持版本、访问方式、弃用状态与部署，不能只堆 Swagger UI 链接却找不到责任人。
+假设已发布 S1、候选 S2、规范和实现都在 PR，分别运行：
 
-Lint（静态规范检查）检查可执行的团队规则，例如 operationId 唯一、path 参数完整、错误响应存在、分页参数上限和安全声明。规则应解释目标与例外：健康端点可匿名，但必须显式审查；不能为过 Lint 给所有接口机械添加一个从不实现的错误响应。
+| 步骤 | 输入 → 输出 | 具体失败（而前一步可能绿） |
+|---|---|---|
+| YAML 解析/OAS 引用解析与规范校验 | YAML → OAS 对象图 | YAML 可解析但 responses 的引用 #/components/schemas/Orders 不存在 |
+| Lint | OAS + 团队规则 → 违规位置及严重级别 | operationId 缺少或重复，404 无应用统一错误描述 |
+| Compatibility Diff | S1 + S2 → 结构变更与方向 | S2 将 Order.currency 从 required 移除，S1 对消费者承诺不再成立 |
+| Implementation conformance | 编译制品的真实 HTTP + S2 → 状态、参数、媒体、Schema 匹配 | S2 有 currency，但真实 P11 仍漏字段 |
+| CDC 和行为验证 | 具体消费者交互 + P11 | S2 中仍有 currency 和 totalMinor，但金额单位发生变化 |
 
-Compatibility Diff 比较候选与已发布规范，识别字段删除、类型/必填/范围和状态变化。基线要选真正支持中的版本，而非随便比较主分支最新；工具应固定版本，误报/漏报通过可追溯例外处理，不能把退出码永久忽略。
+不要把 Lint 和规范本身混同：operationId 可选，但项目可以要求每个公开 operation 都显式提供；匿名健康检查也可以合法地覆盖顶层认证，而不是给每个端点盲加认证规则。门禁在 PR 报出具体 operation/schema/path，而非只对文件行数或命名评分。比较基线要选仍承诺支持的已发布版本，不只是当前 Git master；若 S0、S1 都受支持，两者均要检查。
 
-结构差异无法读懂“分改成元”“默认排序反转”“原来同步完成现只接受”。这些需文字变更审查、业务案例和消费者测试。工具门禁越容易制造绿色假象，越要写清它不验证什么。
+一种可实施的 CI 作业（命令为示意，需安装并按项目锁定 OpenAPI Generator 和 oasdiff 的版本，未在本机运行）：把基线已发布制品下载为 baseline.yaml，候选为 openapi.yaml。
 
-### 5.2 生成 Client/Server Stub 的收益和陷阱
-
-生成客户端减少手写序列化、路径和错误类型；生成服务接口/Stub 提供方法边界，业务实现依旧需要自己完成。生成模型是传输类型，不应直接作为 ORM Entity 或领域聚合，避免外部字段变化迫使数据库结构和内部规则一起变化。
-
-固定生成器版本、模板、参数和输入摘要，保证可复现；生成后编译与关键序列化测试，不因“生成成功”就认定行为正确。直接改生成目录会在下次覆盖丢失；扩展应放适配器、受控模板或生成器支持的定制点，且模板本身要版本化。
-
-尤其验证可空/缺失、日期时区、大整数、未知枚举、oneOf 等复杂模型与错误 Body。SDK 默认超时和重试也属于交付行为：生成代码对 POST 自动重试可能制造副作用，需应用层配置幂等和恢复，不把生成器的默认策略当业务真理。
-
-### 5.3 实现符合性与文档发布顺序
-
-请求校验可检查路径/参数/Body 是否满足规范，响应校验发现真实状态码、字段和媒体类型偏离。但生产强制响应校验会有性能与可用性成本，可在 CI、预生产、采样观测等位置部署，按风险选择，不能未经预算直接让验证器成为线上单点。
-
-发布时记录规范制品与服务构建关联，Catalog 不能提前把尚未部署能力标成已可用；设计预览与稳定发布分开。Code First 导出应来自明确构建，Contract First 则验证该构建符合已批准规范；两者都要防止手工发布错文件。
-
-发现漂移应判断是实现 Bug 还是规范需要合法演进。不能为让测试绿而无条件把规范更新成线上错误行为，尤其金额、权限与幂等承诺的退化必须经过设计决策。
-
-## 6. CDC 的两个半场：消费者测试与提供方验证
-
-### 6.1 消费者测试必须调用真实客户端代码
-
-Consumer-driven Contract（消费者驱动契约，CDC；此处不是数据库 Change Data Capture）表达消费者真正依赖的交互。消费者使用契约工具启动 Mock Provider，注册预期请求与最低响应，再让自己的实际 API 客户端调用它，断言业务代码正确理解结果。
-
-教学伪代码，不是某个 Pact SDK 的可运行语法：
-
-~~~text
-Given provider state: tenant A owns order ord-42 in PAID state
-Expected request: GET /orders/ord-42 with required authentication mechanism
-Example response: 200 {id:"ord-42", state:"PAID", totalMinor:1234, currency:"EUR"}
-Run real consumer OrderClient.getOrder("ord-42")
-Assert consumer model keeps totalMinor=1234 and currency="EUR"
-Assert presentation formats it according to currency rules, not as 1234 major units
-Publish contract with immutable consumer build identity
+~~~bash
+set -e
+openapi-generator-cli version
+openapi-generator-cli validate -i openapi.yaml
+oasdiff breaking baseline.yaml openapi.yaml
 ~~~
 
-若测试仅检查 mock 自己吐出的 JSON，没有调用真实客户端序列化/解析路径，它没有证明消费者能使用接口。若客户端真会读取 currency，契约也必须包含它；只声明 id 一个字段会错过关键依赖。
+第一条记录实际工具版本；第二条只验证描述（工具对 3.1 的覆盖有版本差异，需选支持 3.1 的验证器补全），第三条检查相对于基线的破坏性变化（项目应按锁定版本验证严重度与退出码策略）。CI 要有已知必失败的负例，例如删除 currency，实测工具是否使作业失败；不应把任意非零状态当作可忽略告警，网络、工具运行失败也是缺证据。静态 Diff 不读业务单位和 UI 行为；如果候选所有结构关键词不变，只把 description 的 minor units 改成 major units，也需要明确人工评审与功能验证。
 
-匹配器应表达真实保证而不是偶然样本：订单 ID 常检查类型/格式，固定业务状态的前置条件下可检查 PAID；traceId 通常无需等于某个固定字符串。过度精确会让无害变化失败，过度宽松会让错单位、错状态通过。对未知枚举回退另建消费者行为测试，不靠一个正常样本推断。
+### 5.2 生成器怎样从 OAS 产生代码
 
-### 6.2 提供方验证真实实现与前置状态
+以 OpenAPI Generator CLI 的 Java client 与 spring server generator 为例（具体版本和 library 要在项目锁定；以下为命令示意，本次未下载工具/未执行）：
 
-Provider Verification 读取已发布契约，为每个交互建立 Provider State（提供方前置状态），向真实待测实现发送请求，并核对响应匹配。订单查询需准备租户/主体/订单及业务状态，不应直接 Stub Controller 返回契约 JSON，否则只证明复制文档成功。
+~~~bash
+openapi-generator-cli config-help -g java
+openapi-generator-cli config-help -g spring
+openapi-generator-cli generate -i openapi.yaml -g java -o build/client
+openapi-generator-cli generate -i openapi.yaml -g spring -o build/server \
+  --additional-properties=interfaceOnly=true
+~~~
 
-状态设置必须可重复、交互独立并清理数据，不依赖测试执行顺序或共享环境恰好已有 ord-42。可以替代下游来隔离测试，但要记录证据范围：Repository 全被 mock 时，无法证明真实 SQL 的租户限制和数据映射。
+生成器读取操作、Schema、参数和响应，建立内部模型，再经语言模板输出类、方法、序列化配置等。`-i` 是规范，`-g` 选择目标生成器，`-o` 输出目录，`interfaceOnly=true` 是 spring 生成器配置，只生成接口 stub 而非完整服务器文件；不是任何生成器都支持。实际 Java 方法签名、HTTP library、包名和返回包装随版本/配置变化。概念上的接口边界如下（伪 Java 签名，不是对某版本生成内容的保证）：
 
-认证处理要谨慎。用测试专用凭证和身份平台/验证器配置，不能关闭安全链后宣称认证契约通过。若为某类交互绕开认证，应将其限定为响应结构验证，另用安全集成测试补真实 issuer/audience、scope 和对象授权。契约制品中不要保存生产 Token、个人数据或客户端 secret。
+~~~java
+// generated boundary
+OrderDto getOrder(String orderId);
+// application adapter (our hand-written code)
+OrderDto mapped = mapper.fromDomain(orderService.findVisible(orderId, trustedSubject));
+~~~
 
-验证完成需发布“哪个 provider build 验证了哪个 consumer contract”的结果。只在日志写 PASS，没有可追溯版本，就无法判断当前待部署构建与生产客户端是否兼容。
+调用链：生成客户端填充 path（URL 编码）、构造请求 header、发出 HTTP、依据实际状态/媒体解码 DTO 或错误；生成服务 stub 帮助定义路径、参数、响应的结构，但接口本身不会鉴权、执行业务 SQL、决定重试。构建流程应先清空属于本次生成的输出目录后再生成、编译、跑边界测试，禁止把自写业务逻辑放进下次会被覆盖的生成目录。
 
-## 7. Broker、版本矩阵与独立发布
+具体的生成边界测试：
 
-Broker 是保存契约、验证结果与部署/发布关系的协作服务，不是业务请求运行时必须调用的代理。它帮助回答“这个候选版本是否验证过当前环境中真实存在的对端版本”。
-
-教学版本矩阵：
-
-| 消费者版本 | 提供方 P10 | 提供方 P11 |
+| 输入变化 | 生成/编译能证明什么 | 仍需验证 |
 |---|---|---|
-| C7，当前生产使用 | 通过 | 通过 |
-| C8，候选，需要新增字段 | 失败 | 通过 |
+| operationId getOrder → findOrder | 新 SDK 可生成，但旧源码 getOrder 调用可能编不过 | 已发布 SDK 兼容策略与旧客户端 |
+| note 缺失 vs null | 类型可能相同 | JSON presence 解释是否满足契约 |
+| state 新增 ON_HOLD | 新 SDK 可能生成成功 | 旧 SDK 的 enum 解析及 UNKNOWN 行为 |
+| totalMinor=9007199254740991 | Java long 可容纳 | 前端不使用浮点近似进行金额计算 |
+| 503 application/problem+json | 成功模型可编译 | SDK 能否区分状态及解析 Problem |
+| oneOf 两个分支 | 类型可能生成为接口/包装 | 两分支均符合/均不符合是否正确拒绝 |
 
-若生产仍是 P10，C8 不能只因为与 P11 通过就先上线；可先部署同时支持 C7/C8 的 P11，再发布 C8。若 C8 已在用，回滚 P11 到 P10 也要重新检查矩阵，不能默认旧版本永远安全。矩阵只反映已验证交互，不证明全部业务能力。
+Java generator 文档有 enumUnknownDefaultCase 等选项：在适用生成器和 library 下可生成未知值回退。若启用后只得到固定 UNKNOWN sentinel，原始未知字符串可能丢失；本章读取契约要求保留未知值，须实际测试生成结果或维持开放字符串和显式映射。生成器不是领域模型：把 DTO 当 JPA Entity，新增外部 JSON 字段可能意外修改表和持久化规则；把它作为 adapter 边界，独立映射和验证。选择固定版本、具体 library、模板、CLI 参数和输入摘要；修改共用模板须重新编译所有受影响 SDK。客户端超时和重试同样要实际配置，尤其不要因生成器默认值对有副作用的请求无条件重试。
 
-发布门禁（例如 Pact 的 can-i-deploy）要结合可靠的部署/发布记录与消费者选择策略。仅取 latest 契约可能漏掉仍在线的旧版本；移动端或外部应用常有多版长期共存，应登记仍受支持的发布版本，不可把某个 Git 分支头误当全部线上用户。
+### 5.3 在运行报文上校验与发布顺序
 
-缺结果是“不知道”，不是通过。新分支契约可使用工具支持的 pending/WIP 等流程避免立刻阻断所有无关提供方开发，但新能力消费者上线前仍要获得必要验证；不能把 pending 永久当免验证标签。例外须有负责人、范围、期限和替代证据。
+例如 P11 返回 HTTP 200、Content-Type: text/html 和网关错误页，即使某一段 JSON 包含合法 Order 字段都不能当契约成功。校验顺序是：识别真实 operation（method/path template）→ 校验输入（位置和参数编码、Body）→ 执行业务 → 按实际 status 选响应定义 → 按响应 Content-Type 选 Schema → 验证结构和额外跨字段断言。status、媒体、header 或 $ref 选择错了须定位前一步，不是拿成功 Schema 校验所有 Body。
 
-Broker 权限要保护契约和验证结果的可信性，构建身份尽量不可变。不要复用一个可变版本号覆盖不同内容，也不要随意删除“看起来旧”的消费者契约；退役前用实际部署记录和负责人确认。否则矩阵会展示虚假的安全。
+在 CI 发真实请求校验能快速发现实现漂移；若生产逐响应执行复杂 JSON Schema 验证需要 CPU、内存及解析时间（例如 1000 请求/秒、每个额外消耗假设 2ms CPU，则仅该步骤约需 2 个 CPU core 的忙碌时间，不是实际测量）；响应已产生后强制阻断也可能影响线上可用性。先用 CI 和预生产验收全量、生产采样检测和结构化指标并避免记录敏感数据，按测量决定是否强制。请求边界上的验证必须区分输入错误与服务故障，不要用验证器超时伪装成业务 400。
+
+API Catalog 至少记录：API id、Owner、支持版本 S1、不可变规范制品摘要、服务构建 P10/环境、认证方式和弃用日期。设计中的 S2 可以作为预览但不能标记为已可调用；在生产成功部署并验证对应制品后再切换稳定文档。若 P11 不符合 S1，先定位实际错误、规范错误还是已批准演进；不能只是把规范改成错金额或越权响应让检查绿。
+
+## 6. CDC：消费者测试与提供方验证的两次真实执行
+
+### 6.1 Interaction 的最小对象和匹配规则
+
+在 HTTP Pact 中，Consumer 发起请求，Provider 应答；两者是应用身份而非 Git 分支。一个 pact 文件含若干独立 Interaction（交互）。一个正常查询交互的逻辑模型如下（说明对象含义，不冒充某 Pact 版本的完整文件格式）：
+
+~~~text
+consumer=SupportWeb, provider=OrderApi
+interaction="read paid order"
+  providerState="Alice can see paid order ord-42, EUR 12.34"
+  request.method=GET
+  request.path=/orders/ord-42
+  request.header.Accept=application/json
+  request.Authorization=Bearer <synthetic credential>
+  response.status=200
+  response.Content-Type=application/json
+  response.body example={id:"ord-42",state:"PAID",totalMinor:1234,currency:"EUR"}
+  response.matchingRules:
+    id == "ord-42", state == "PAID",
+    totalMinor == 1234, currency == "EUR"
+~~~
+
+示例值（example）用于 Mock 返回给消费者；matching rule 用在比较实际报文。给出固定值的主要理由是 provider fixture 确定：订单金额已知，匹配类型会丢失重要不变量。对动态 ID/traceId，可改成 string 类型或约定格式的 regex；正则要锚定实际格式，否则可能仅部分匹配。在 Pact 的通常 HTTP 匹配模型中，精确限制实际发送请求，响应按消费者声明的最小依赖检查；额外未期望响应 JSON 成员一般不会使匹配失败。数组/空列表、内容类型、匹配器级联有版本及实现差异，需要明确指定数量/元素匹配策略并验证。
+
+| Provider 真返回（其他依赖不变） | 精确 amount/state | 若只用 integer 类型 + string state |
+|---|---|---|
+| 1234 / PAID | 通过 | 通过 |
+| 12 / PAID | 失败，因为已知金额 fixture | 错误通过 |
+| 1234 / CANCELLED | 失败 | 错误通过 |
+| 缺 currency | 失败 | 失败（如果声明了该字段） |
+| body 多出 note:"x" | 通常通过 | 通常通过 |
+
+不要断言每次 traceId 恰好等于 t-1 或整个 JSON 字符串字节完全相同；这样的契约把随机值/字段顺序视作保证，制造无谓耦合。相反，不能只声明任意字符串 state，若测试前置条件就是已支付订单。消费者对未知值另有客户端行为测试，必要时建立独立契约交互，而非依靠 PAID 的正常样本推断。
+
+### 6.2 消费者侧：先启动 Mock，再执行真实客户端
+
+Pact JVM 的 JUnit 5 消费者扩展使用 `@PactConsumerTest`、`@Pact` 和 `@PactTestFor` 将描述和测试方法绑定；由 extension 启动本地 Mock Server，将 MockServer.getUrl() 注入真实 OrderClient 的 base URL。以下展示 Pact JVM 4.4.x 文档中的 API 组合（请求/响应 builder 与项目客户端省略 import/构造，未编译执行；可用于迁移到锁定版本）：
+
+~~~java
+@PactConsumerTest
+class OrderContractTest {
+    @Pact(consumer = "SupportWeb", provider = "OrderApi")
+    RequestResponsePact readPaid(PactDslWithProvider builder) {
+        return builder
+            .given("Alice can see paid order ord-42, EUR 12.34")
+            .uponReceiving("read paid order")
+            .method("GET").path("/orders/ord-42")
+            .headers("Accept", "application/json",
+                     "Authorization", "Bearer test-token")
+            .willRespondWith().status(200)
+            .headers("Content-Type", "application/json")
+            .body(new PactDslJsonBody()
+                .stringValue("id", "ord-42")
+                .stringValue("state", "PAID")
+                .integerType("totalMinor", 1234)  // 示例值；只匹配整数类型
+                .stringValue("currency", "EUR"))
+            .toPact();
+    }
+
+    @Test
+    @PactTestFor(pactMethod = "readPaid")
+    void readOrder(MockServer mock) {
+        // OrderClient 是消费者生产代码，配置的是本地 mock 地址和测试凭证
+        var model = new OrderClient(mock.getUrl(), "test-token")
+                        .getOrder("ord-42");
+        assertEquals(1234L, model.totalMinor());
+        assertEquals("EUR", model.currency());
+        assertEquals("PAID", model.state());
+        // 真实客户端格式化/展示逻辑也应有 EUR 12.34 的断言
+    }
+}
+~~~
+
+这个 DSL 特意展示了陷阱：integerType 的 1234 是样本，不等于金额匹配 1234。若使用精确匹配，可将 body 用固定 JSON 字符串（默认按实际响应结构和值匹配），或按锁定版本使用其精确数值 DSL。消费者侧单元测试即使断言 1234，Mock 本来就返回 1234；如果 pact 文件的规则仅匹配整数，Provider 验证仍可能放过 12。所以既要消费者理解正确，又要提供方将已知业务金额转换正确。
+
+Mock 收到 GET /orders/ord-42 + 期望 headers 才返回预定 200；若真实客户端误拼 /order/ord-42、漏 Accept 或发送 POST，交互不匹配并由测试报告。若只把 Mock JSON 读入 assert 而未发出期望真实请求，工具应发现未消费的 Interaction；若测试仅用假的 OrderClient 返回构造对象，无法覆盖真实序列化路径。通过后生成 pact JSON，本地输出目录按工具配置（通常 target/pacts 或 build 下相应目录）；CI 将契约发布为不可变消费者构建身份 C7，不能复用 C7 覆盖不同客户端二进制。不要手工改 pact 文件规避失败。
+
+### 6.3 提供方侧：Provider State 不是 Mock 响应
+
+OrderApi 的 verifier 取该 pact，按每个 Interaction 设置前置状态，执行真实请求并比较响应，而不是直接 Stub Controller：
+
+| 交互 | fixture 初态 | 请求 | 真实实现应返回 |
+|---|---|---|---|
+| read paid order | 重置数据；A / Alice / ord-42 / PAID / EUR12.34 | Alice GET ord-42 | 200，已知字段和金额 |
+| order not found | 重置后 ord-42 不存在；Alice 有有效测试身份 | Alice GET ord-42 | 404 Problem |
+| order not visible | 重置后 ord-42 属于 B 或 Bob，无 Alice 可见性 | Alice GET ord-42 | 同外部 404 契约 |
+
+状态 fixture 是准备 DB、身份、下游等，不是把期望 JSON 写入 mock Controller。若先运行 read paid order，然后 order not found 未清理 DB，就会依赖执行顺序；并行验证还可能互相删 fixture。每个交互具备独立数据空间或串行重置、teardown，不使用生产数据。
+
+Pact JVM provider JUnit 5 扩展的关键 API 是 `@State("...")`（状态名与契约严格对应）、配置待测 HttpTestTarget（真实本地服务端口）、`@TestTemplate` 及 `PactVerificationInvocationContextProvider`，然后 `context.verifyInteraction()` 发实际请求并断言。待测服务可能是本地 Spring Boot 真实 HTTP + 测试 DB；可 stub 第三方下游以稳定前置条件，但若 Repository/安全链一起 stub，证据只覆盖映射等部分，不验证真实 SQL、真实 token 和对象授权。对于动态认证，provider test 可以注入本地测试凭证（不能随便改契约请求、把真实鉴权绕过）。使用经过测试的 token 验证器与受控 test issuer/audience；若刻意替代它，另建真实安全集成测试。契约和测试日志中只用合成数据，绝不发布生产 token/密钥。
+
+操作顺序：读取契约 → 调用相匹配的 @State fixture → 建实际 HTTP 请求 → 向指定 provider build 发送 → 比状态、header、body/matcher → 上报具体 build 的验证结果。fixture 失败不是“没有找到用户所以正常 404”；该交互不可验证，流水线失败或未知。
+
+### 6.4 可运行的小型 HTTP 实验：亲手观察两半验证的区别
+
+以下用 Python 标准库的 loopback HTTP server 演示最小机制（非 Pact 引擎，非真实 JWT 或 DB，不冒充框架兼容性实验）。消费者真实发 HTTP 并解析 JSON；provider 用已知记录和固定 test-token 处理请求。Mock 固定响应，只用于消费者侧。测试 provider fixture 和错误金额的具体差异。所有数据均为本地教学数据。
+
+~~~python
+import json
+from contextlib import contextmanager
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from threading import Thread
+from urllib.request import Request, urlopen
+from urllib.error import HTTPError
+
+sample = dict(id="ord-42", state="PAID", totalMinor=1234, currency="EUR")
+
+def problem(status):
+    return status, {"status": status, "code": "NOT_VISIBLE" if status == 404 else "AUTH"}
+
+@contextmanager
+def serve(fn):
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            status, data = fn(self.path, self.headers)
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(json.dumps(data).encode())
+        def log_message(self, *_):
+            pass
+    with HTTPServer(("127.0.0.1", 0), Handler) as server:
+        t = Thread(target=server.serve_forever, daemon=True)
+        t.start()
+        try:
+            yield f"http://127.0.0.1:{server.server_port}"
+        finally:
+            server.shutdown()
+            t.join()
+
+def real_client(url, token="test-token", path="/orders/ord-42"):
+    r = Request(url + path, headers={"Accept":"application/json",
+                                      "Authorization":"Bearer " + token})
+    try:
+        with urlopen(r, timeout=2) as res:
+            return res.status, json.load(res)
+    except HTTPError as e:
+        with e:
+            return e.code, json.load(e)
+
+def mock(path, headers):
+    if (path, headers.get("Authorization"), headers.get("Accept")) != (
+        "/orders/ord-42", "Bearer test-token", "application/json"
+    ):
+        return 400, {"code":"REQUEST_MISMATCH"}
+    return 200, sample
+
+def provider(visible=True, bad_unit=False):
+    def respond(path, headers):
+        if headers.get("Authorization") != "Bearer test-token":
+            return problem(401)
+        if path != "/orders/ord-42" or not visible:
+            return problem(404)
+        return 200, dict(sample, totalMinor=12 if bad_unit else 1234)
+    return respond
+
+def match(status, data, exact):
+    return (status == 200 and data.get("id") == "ord-42"
+            and data.get("state") == "PAID" and data.get("currency") == "EUR"
+            and (data.get("totalMinor") == 1234 if exact
+                 else type(data.get("totalMinor")) is int))
+
+with serve(mock) as url:
+    assert real_client(url) == (200, sample)
+    assert real_client(url, path="/order/ord-42")[0] == 400
+    print("consumer: real request OK; wrong path rejected")
+with serve(provider()) as url:
+    status, data = real_client(url)
+    assert match(status, data, exact=True)
+    assert real_client(url, token="bad")[0] == 401
+    print("provider: expected fixture and auth branch OK")
+with serve(provider(visible=False)) as url:
+    assert real_client(url)[0] == 404
+    print("provider: non-visible fixture -> 404")
+with serve(provider(bad_unit=True)) as url:
+    status, data = real_client(url)
+    assert match(status, data, exact=False)
+    assert not match(status, data, exact=True)
+    print("wrong amount: loose matcher PASS; exact matcher FAIL")
+~~~
+
+本次在 Python 3.12.16 本地 loopback 实测四行输出均符合预期：正常请求成功、错误路径 400、正确 fixture/认证分支、不可见 404、错误金额宽匹配通过而精确匹配失败。
+
+在真实 Pact 中，上述 mock 的注册/匹配、缺失请求检测、matcher 表达、状态提供和结果发布由工具实现；本实验只展示可重现的 HTTP 行为和断言方向，简化的 Problem/Content-Type 不是第4节完整 OAS 合规实现。实际生产测试必须同时运行第4节的报文结构断言。改变 bad_unit=True，消费者的 mock 测试仍通过：只有提供方实际输出或功能集成测试能发现 bug；把 visible 改成 False，200 交互必然失败，需要按交互 fixture 重置，而非让测试依赖上一次 200。
+
+## 7. Broker：版本、验证结果、环境与部署顺序
+
+### 7.1 版本矩阵的关系
+
+Pact Broker 保存并关联以下对象，不在业务 HTTP hot path 中：
+
+~~~text
+consumer application SupportWeb
+  C7 ──publishes──> pact content hash H7 ──verified by──> P10 (pass)
+  C8 ──publishes──> pact content hash H8 ──verified by──> P10 (fail)
+                                      └──verified by──> P11 (pass)
+provider application OrderApi
+  P10, P11 ...
+environment production
+  deployed SupportWeb=C7, OrderApi=P10
+~~~
+
+同样契约内容可关联多个消费者版本，Broker 可复用相同内容已有验证结果；版本必须唯一绑定构建，而不是把不同 pact 都叫 latest。假设 C8 依赖新增的 optional discountMinor 字段，C7 不读该字段（P11 仍保留 C7 全部旧保证）。以下矩阵为教学状态，其中未知意味着没有所需结果：
+
+| 消费者版本 | P10 | P11 | P12（候选重构） |
+|---|---|---|---|
+| C7 线上 | ✓ | ✓ | ? |
+| C8 候选 | ✗（缺 discountMinor） | ✓ | ✓ |
+
+当前 production=C7/P10。C8 虽对 P11 通过，不能直接上线（P10 红）。P11 对 C7 通过，可先部署；P11 rolling deployment 的一半实例仍旧 P10 时，C8 可能收到不含 discountMinor 的响应，因此不能提前发 C8。等 P10 完全下线、记录 P11 部署后，C8 才能根据实际环境门禁发布。之后若要回滚 P11→P10，C8/P10 为红，必须先回滚/禁用依赖新能力的客户端并确认不再运行，或走兼容修复，不能只看 P10 曾经运行过。
+
+再问 P12 能部署吗？若 C7 仍受支持（例如移动客户端旧版本无法全部替换），C7/P12=? 即缺证据，不能批准。若 C7 已正式退役且没有实际调用者、唯一生产版本 C8，P12 的 CDC 矩阵可通过，但仍要数据库、权限、性能、运行故障等独立验收。P12 验证 C8 通过无法证明不存在旧消费者；错误登记环境会让矩阵回答错误的问题。
+
+### 7.2 CI 中具体的 Broker 命令和状态变化
+
+使用支持 based-on-environment 的 Broker/CLI 版本。以下为 pact-broker CLI 官方命令形状，所有值均为教学示意，未运行、不连接真实 Broker；实际版本号用构建 commit/artifact id，凭证经 CI secret 注入，环境/应用标识预先配置：
+
+~~~bash
+# Consumer CI: publish after successful local contract test.
+pact-broker publish target/pacts --consumer-app-version C8 --branch main \
+  --broker-base-url "$BROKER_URL"
+
+# Provider CI: select relevant pacts, verify real P11, publish results
+# through the verifier, identifying provider version P11 and its branch.
+
+# Gate before P11 rollout
+pact-broker can-i-deploy --pacticipant OrderApi --version P11 \
+  --to-environment production --broker-base-url "$BROKER_URL"
+
+# Only AFTER successful rollout and old P10 is no longer serving:
+pact-broker record-deployment --pacticipant OrderApi --version P11 \
+  --environment production --broker-base-url "$BROKER_URL"
+
+# Consumer candidate gate; before P11 rollout -> NO, after -> YES (matrix)
+pact-broker can-i-deploy --pacticipant SupportWeb --version C8 \
+  --to-environment production --broker-base-url "$BROKER_URL"
+
+# After actual web rollout:
+pact-broker record-deployment --pacticipant SupportWeb --version C8 \
+  --environment production --broker-base-url "$BROKER_URL"
+~~~
+
+can-i-deploy 所需组合来自目标环境实际部署/支持版本及已登记集成关系；流水线以退出状态作为门禁，失败和未知都不能当作成功。若验证结果还在异步产生，可以按 CLI 支持的重查配置/有界等待重试查询；超过预算仍未知就阻断或经过显式风险审批，不能造假 PASS。record-deployment 会替换该环境相应 application instance 之前的部署记录，所以 rolling 时不能提前调用。长期独立部署实例需用 application-instance 等正式建模能力，而非用一个版本覆盖全部。
+
+移动端/已发布库不因为新版本上架就自动淘汰旧版。使用 `record-release --pacticipant ... --version ... --environment production` 记录新版，旧 release 仍有效；到真正停止支持时再以 `record-support-ended` 标明结束。只有 latest 的契约选择会漏掉仍运行的旧版本。Provider verifier 配置应包含 deployedOrReleased 选择策略以及必要的主分支/匹配分支等，名称和细节依各 SDK 版本；先明确实际要验证哪些版本再配置，而不是任意选最新版。真实发布后如果登记 Broker 失败，应用实际已变但 Broker 未更新，要重试登记并禁止后续依赖该环境的部署，直到状态对齐。
+
+### 7.3 Pending/WIP 与并发门禁陷阱
+
+新契约 H8 提出 discountMinor，而提供方 main 尚未实现。普通 provider 构建若每次强制新需求，会导致所有 main 的无关修复都红。Pact Broker 的 pending pacts（需支持的 Broker/SDK、启用 pending 并提供 provider branch）可使首次未验证过的契约内容失败时不破坏该提供方分支整体 CI，但验证结果仍记录失败；它没有赋予 C8 上线权限。相同内容在 provider 分支成功验证后不再 pending（其他已存在分支的状态按其历史而异）。WIP pacts 用于补充标准选择策略尚未选中的在开发中契约，提前反馈，而非表示已部署。实验分支验证通过不等于 main 的 P10 也通过。
+
+并发发布的反例：T1 检查 C8 对当前 P11 通过；T2 同时检查 P10 回滚对当前 C7 通过；两边各通过后同时部署 C8/P10，组合实际失败。Broker 矩阵查询与编排部署之间不是跨系统原子事务。对互相依赖的发布/回滚，部署管道需基于共享环境的串行 promotion（或兼容窗口使所有可达组合通过），在真正切流前重查并在部署结束登记。对互相独立应用不必全公司全局串行。Broker 不应被业务请求依赖；它不可达时暂停发布、运行系统仍服务。契约及验证结果发布权限应限 CI 身份，构建 id 与 artifact 不可变，避免凭可变版本号覆盖历史验证证据。
 
 ## 8. Mock、Sandbox 与各种测试怎样互补
 
