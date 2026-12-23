@@ -2562,17 +2562,7 @@
       "10-面试冲刺与检查清单/04-面试前最终检查/04-准备简洁、量化且诚实的项目答案.md",
       "10-面试冲刺与检查清单/04-面试前最终检查/05-保留时间反问架构挑战、团队职责与成功标准.md"
     ],
-    "active": {
-      "path": "04-Java后端架构/01-Java核心与JVM/05-GC算法、内存泄漏、性能分析与JVM调优.md",
-      "base_commit_sha": "e43996d3151ba55976166314d958cbfa3da78af4",
-      "base_blob_sha": "2199fa005420611ce1e99732c61152d07608488c",
-      "wip_branch": "architect-interview/v2-wip/5b7322c11a9ba4ed",
-      "run_token": "v2-2026-12-23T00:38:41.178Z-8z4z0acmtzj",
-      "lease_epoch": 5,
-      "lease_until": "2026-12-23T00:58:55.795Z",
-      "last_checkpoint_commit_sha": "43cc662cc931cb398cd5afb542374a56b6d61bcc",
-      "last_checkpoint_seq": 3
-    },
+    "active": null,
     "lease_epoch": 5,
     "lease_duration_seconds": 900,
     "lease_renew_interval_seconds": 300,
@@ -2676,6 +2666,40 @@
         ],
         "commit_sha": null,
         "checkpoint_commit_sha": "c8c47b15ecc3b6e88570db0ad50e9b697fea94db"
+      },
+      "04-Java后端架构/01-Java核心与JVM/05-GC算法、内存泄漏、性能分析与JVM调优.md": {
+        "path": "04-Java后端架构/01-Java核心与JVM/05-GC算法、内存泄漏、性能分析与JVM调优.md",
+        "status": "REWRITTEN",
+        "quality_standard_id": "mechanism-scenario-v2",
+        "reviewed_at": "2026-12-23T00:50:36.442Z",
+        "base_blob_sha": "2199fa005420611ce1e99732c61152d07608488c",
+        "content_blob_sha": "85789227c99e21ad0a099cf930a362ee38944623",
+        "coverage": [
+          "性能目标与GC成本、容量模型",
+          "可达性、标记、清扫、复制、整理",
+          "分代、卡表、RSet、并发标记与安全点",
+          "收集器选择与版本边界",
+          "分配、晋升、G1周期、参数与失败",
+          "泄漏诊断、证据与容量实验",
+          "调优流程、容器CPU及内存",
+          "日志、JFR与具体诊断",
+          "安全实验与部署",
+          "面试追问、自测、来源和整章验收"
+        ],
+        "checks": [
+          "20ms暂停、800/s到达与1000/s服务的逐段队列演算，确认恢复80ms、过载情形、p99口径",
+          "逐步追踪根及环、32单位碎片/整理/复制及空间不足，保留原算法取舍",
+          "G1外入边卡片与RSet推演、三色SATB漏标反例、并发与STW边界；核对JDK21官方G1文档及相关章节路径",
+          "Serial/Parallel CPU并行算例；G1/ZGC/Shenandoah选择与搬迁屏障，ZGC 21/23/24版本分别核对Oracle官方指南；Shenandoah OpenJDK项目文档",
+          "Survivor年龄表与晋升窗口；G1并发周期、CSet算例、IHOP、reserve、evacuation failure、Humongous连续区推演；本地JDK21 PrintFlagsFinal确认实际Flag名称",
+          "34MiB对象图的支配/共享引用、TTL和容量计算，区分分配与持有者",
+          "开放式到达率、分配/CPU对照、容器2GiB内存账与cgroup CPU时序；检查相邻章节链接",
+          "jcmd/JFR/MXBean命令边界、真实GC日志并发与STW辨析、原三种日志案例保留；attach未执行",
+          "OpenJDK 21.0.13.1单文件实际运行churn/retain 0与67108864；同一600KiB数组在1MiB/2MiB Region实际Humongous 1->1与0->0；G1参数启动探测；测试非benchmark",
+          "逐节核对原16章主题均保留、结构未变，压缩含混验证说明；机制题、配置/状态推演、失败及连续追问与13题自测答案；相邻和相关章节相对链接均存在，围栏平衡、标题无重复，实际运行代码与正文一致；核查JDK21 Oracle GC/G1/java/jcmd/MXBean、JDK23/24 ZGC及Linux cgroup官方出处；无虚构性能结果。全文验收通过。"
+        ],
+        "commit_sha": null,
+        "checkpoint_commit_sha": "4ac8c3206af182d0788e420a322e18daf508d5da"
       }
     },
     "checkpoint_protocol": {
