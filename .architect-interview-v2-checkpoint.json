@@ -3,11 +3,11 @@
   "path": "04-Java后端架构/03-API设计/02-分页、过滤、排序、批处理与部分更新.md",
   "base_commit_sha": "e9ac5031477e16f4423416b214c5d93c756af5b7",
   "base_blob_sha": "718beeb6e4174c61e2b377e42a3e7bc3c39c25b4",
-  "draft_blob_sha": "64cef6c09bb6ffee3bee37cc3fa87ee3c2266667",
+  "draft_blob_sha": "ad65644bea5c0ef9d2789d7a8836b36d93a29063",
   "run_token": "v2-2026-12-23T14:31:29.535Z-s1dp7mnykm",
   "lease_epoch": 12,
-  "checkpoint_seq": 2,
-  "previous_checkpoint_commit_sha": "84a0609c546c28d33c17903e49eea3342e1b3683",
+  "checkpoint_seq": 3,
+  "previous_checkpoint_commit_sha": "bb4a88e2921b9cb23ecf7622cca9ab02716d6029",
   "knowledge_units": [
     {
       "id": "U1",
@@ -20,14 +20,18 @@
     {
       "id": "U2",
       "title": "动态变化、快照/高水位、Cursor验证",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "动态数据5种变化、可变键、并发回填、提交顺序、PG17 RC/RR时序、成员/字段快照金额变化、Cursor MAC/范围/失效状态表"
+      ]
     },
     {
       "id": "U3",
       "title": "过滤、排序、索引、JOIN及计数预算",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "半开时间区间/类型化白名单/JDBC绑定、B-tree 前缀/混合顺序、父子JOIN页错误/两步加载、COUNT跨快照、Page/Slice/预算；官方PG17及Spring Data Commons 3.5核验"
+      ]
     },
     {
       "id": "U4",
@@ -49,9 +53,9 @@
     }
   ],
   "pending_issues": [
-    "§§4–7 快照、Cursor和过滤/索引/计数待强化",
-    "§§8–17 批处理/PATCH/实验和面试待做"
+    "§§8–12 批次与PATCH机制薄弱待改",
+    "§§13–17 面试/自测/实验/来源及最终审查"
   ],
-  "next_action": "整改 §§4–7",
+  "next_action": "整改 §§8–12",
   "final_review": "PENDING"
 }
