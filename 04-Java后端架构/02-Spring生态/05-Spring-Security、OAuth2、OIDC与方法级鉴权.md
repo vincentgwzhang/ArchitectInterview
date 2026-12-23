@@ -186,47 +186,161 @@ spring.security.oauth2.client.provider.corp.issuer-uri=https://id.example.invali
 
 ### 3.1 JWT 可读不等于可信，也通常不保密
 
-常见签名 JWT 由 header、payload、signature 构成，前两部分通常只是 Base64URL 编码。任何拿到它的人都可能读出 claims，因此不要存放密码、医疗细节或不必要个人数据。签名保护完整性和来源，不自动提供加密。
+本节讲常见 JWS compact serialization (JSON Web Signature)。JWT 是 claims 格式，JWS 是签名/MAC 封装；加密 JWT 可使用 JWE（不等同签名的三段格式）。以下是单次授权所得 token 的逻辑内容（未编码、未签名，仅用来讨论字段）：
 
-资源服务器验证时应明确接受的发行方、算法和密钥来源，验证签名、受众 audience、有效期 exp、尚未生效时间 nbf 等，再映射权限。需要容忍有限时钟偏差，但不能用巨大容忍窗口掩盖时钟错误。某个令牌即使签名正确，也可能是发给别的 API 的，必须拒绝。
+~~~json
+{"alg":"RS256","kid":"K1","typ":"JWT"}
+~~~
+~~~json
+{"iss":"https://id.example.invalid","sub":"alice","aud":["orders-api"],
+ "iat":1000,"nbf":1000,"exp":1300,"jti":"T101","client_id":"orders-web",
+ "token_use":"access","tenant_id":"A","scope":"order:read"}
+~~~
 
-kid 只是用于选择受信任密钥集合中某把钥匙的标识，不是让应用按令牌头里的任意 URL 下载密钥。不要接受未受信任 issuer 自动变成新租户，也不要让算法由外部 Token 任意决定。多租户发行方需要允许列表与明确验证器，防止扩大信任边界。
+时间值是教学用 Unix 秒刻度，实际应使用当前 epoch 秒（JWT NumericDate，不是 Java millis）。本例额外要求供应商契约 token_use=access；它不是 OAuth/OIDC 的标准字段。不能在未确认契约时把该自定义字段套到其他 IdP。对象结构：
+
+~~~text
+UTF-8(JSON header)  -> Base64URL 无填充 -> H
+UTF-8(JSON payload) -> Base64URL 无填充 -> P
+ASCII(H + "." + P)  -> RSASSA-PKCS1-v1_5 SHA-256 + private key K1 -> raw signature
+raw signature      -> Base64URL 无填充 -> S
+令牌 = H.P.S
+~~~
+
+验证者取受信任的 K1 public key，按 RS256 用原始前两段 H.P 验证 S，不能把 JSON 反序列化后再序列化来验签（字段顺序/空格不同也改变 bytes）。Base64URL 只是可逆编码，任何持有 JWT 的一方可能解读 payload；RS256 不加密账户信息。HS256 属于共享对称密钥 MAC：能验证的一方原则上也有签发能力；RS256 将私钥留在 AS，众多 RS 只持公钥，降低下游密钥泄露导致伪造的边界。算法与密钥类型由服务端允许列表确定，不能相信外部 alg/none 或把公钥当对称 secret。
+
+JWT 校验链可以拆成：
+
+1. **parse**：解析紧凑格式、检查合理 token 长度/字段类型。尚未可信，不因 iss 或 kid 直接动态信任任意 URL。
+2. **key & algorithm**：从已配置信任的 issuer/JWKS 的允许集合选择与 kid、alg、用途相符的密钥；未知 kid 可有限度刷新该已信任集合。不要接受 header 中任意 jku/x5u 地址。
+3. **verify**：密码学签名通过后，证明这段签名内容与密钥对应，仍需判断该密钥和 Token 所属业务域。
+4. **claims**：exact issuer、aud 包含本 RS、有效时间、所需 claims、Token type/用途（区分 ID Token）及适当的 client_id/profile。
+5. **authority**：JwtAuthenticationConverter 从可信 scope 等映射权限，创建 Authentication；不是任何 claim 都应变成权限。
+6. **object**：服务应用 §1 的租户/对象/动作约束。通过 token validator 不保证这条对象允许。
+
+**时间推演：** 设验时 now=1200，nbf=1000，exp=1300，本例另设可接受 skew=0 用于规则演示；时间应满足 nbf <= now < exp。Spring Security 6.5.0 JwtTimestampValidator 的默认 skew=60s，源码实际判断 now.minus(skew).isAfter(exp) 和 now.plus(skew).isBefore(nbf)，边界是其实现细节，不应在业务上依赖精确等号。默认 timestamp validator 只校验存在的时间字段，缺 exp 不一定被此 validator 拒绝，故对 Access Token 应按发行契约额外要求 exp。
+
+| Token / 时间改变（未说明的字段和签名均有效） | parse / signature / validator | 结果 |
+|---|---|---|
+| 原 token，now=1200，skew=60 | 均通过 | 进入授权 |
+| payload 的 tenant=A 改为 B，仍用原 signature | 签名失败 | 拒绝，不能由 claim 篡改转租户 |
+| 另一组由可信 AS 正确签名的 aud=reports-api | 签名通过，aud 失败 | 拒绝 |
+| now=1340，exp=1300，skew=60 | 该实现仍允许40秒误差 | 进入授权（安全窗口变长） |
+| now=1361，同条件 | exp 超过允许窗口 | 拒绝 |
+| now=939，nbf=1000，skew=60 | 未来生效时间仍差61秒 | 拒绝 |
+| 签名有效，exp 缺失 | 默认时间检查可能通过；本例额外 require exp 失败 | 拒绝 |
+| iss=另一个 issuer，kid 恰好 K1 | issuer 未在信任列表 | 拒绝，不自动下载未知 URL |
+| 签名正确、aud 正确，token_use=id | 用途不符 | 拒绝 |
+
+多发行方不能仅按 sub 去找账户：issuer X 的 sub=42 与 issuer Y 的 sub=42 不一定同一自然人，使用 (iss,sub) 再映射本地用户；相同 issuer 的 OIDC pairwise subject 也可能按 sector/client 不同，不靠 email 强行合并。多 issuer 时只从已配置可信发行方的 allowlist 选择 AuthenticationManager（例如 JwtIssuerAuthenticationManagerResolver.fromTrustedIssuers），不把 token 任意 claim 变成新信任根。租户名称来自不受控制的新发行方不具备可信授权含义。每个可信 issuer 分别限定 audience/算法/claim 契约。
 
 ### 3.2 ID Token、Scope、Role 与本地权限不可混用
 
-ID Token 的 audience 通常是登录客户端，API 不应用它充当 Access Token。它证明的认证事件与业务访问授权不同；即使都由同一平台签发、都是 JWT，也不能因为验签成功就互换。
+OIDC ID Token 通常 aud=client_id，说明 OP 对某个客户端完成的认证事件；Resource Server Access Token 必须面向 API。即使 provider 允许两类 JWT 都由 K1 签名，都有 sub 和 exp，也不能互换。正确策略是验证 **互斥用途**：独立 audience，明确 profile 类型；如果两类 token 可能具有相同 aud，单独 aud 不足。使用 RFC 9068 profile 时要求 typ=at+jwt（或 application/at+jwt）、规定必需 claims 和 issuer/audience 等，不能仅将 typ 字符串当安全证明。某些厂商使用 typ=JWT + token_use=access 等契约，本章可运行 Spring 配置选择这种例子，额外要求用途及有效期。不要将 ID Token 的 aud 校验直接复制给 Access Token。
 
-Spring Resource Server 常把 scope/scp 映射成带 SCOPE_ 前缀的 authority。例如 scope=order:read 常得到 SCOPE_order:read；hasAuthority 做精确匹配，hasRole 默认则应用 ROLE_ 前缀约定。若配置 hasAuthority('order:read')，却没有自定义映射，可能永远不匹配。反过来，随意把全部 claim 映射为管理员角色会过度授权。
+Spring Security 6.5.0 中 JwtAuthenticationProvider 使用 JwtDecoder 得到 Jwt，再由 JwtAuthenticationConverter 得到 JwtAuthenticationToken；默认 principal 为 Jwt、getName 通常来自 sub，默认 granted authorities 由 JwtGrantedAuthoritiesConverter 产生。
 
-Role 是组织角色，Scope 是委托范围，资源政策是对象关系，三者可以组合但不相等。即使已有 SCOPE_order:read，也必须检查订单是否属于当前用户/租户；令牌可能只承诺具备访问订单 API 的资格，不承诺所有订单可读。
+| 已验证 claims | 默认转换所得 authorities |
+|---|---|
+| scope="order:read order:cancel" | SCOPE_order:read、SCOPE_order:cancel |
+| scp=["order:read","order:summary"]，没有 scope | 两个 SCOPE_ authority |
+| scope="order:read"，scp=["admin"] | 默认先找到 scope，仅取 scope（不会合并） |
+| role="ADMIN"，没有 scope/scp | 不自动获得 ROLE_ADMIN |
+| scope 缺失 | 空权限（可已认证，但无此动作资格） |
+
+hasAuthority("SCOPE_order:read") 精确匹配；hasRole("ADMIN") 默认匹配 ROLE_ADMIN；不要写 hasRole("ROLE_ADMIN") 再重复前缀。自定义角色映射应定义可信 claim 的类型、前缀及允许值；不将所有 claim 字符串变成管理员。不同 issuer 的 claim 语义未必相同，先归一化，再执行本地 RBAC/数据政策。
+
+实际 API（片段，展示改变前缀/claim 名的效果，不是要求应用改默认）：
+
+~~~java
+JwtGrantedAuthoritiesConverter grants = new JwtGrantedAuthoritiesConverter();
+grants.setAuthoritiesClaimName("permissions");
+grants.setAuthorityPrefix("PERM_");
+JwtAuthenticationConverter converter = new JwtAuthenticationConverter();
+converter.setJwtGrantedAuthoritiesConverter(grants);
+// http.oauth2ResourceServer(o -> o.jwt(j -> j.jwtAuthenticationConverter(converter)));
+~~~
+
+若 permissions=["order:read"]，则只得到 PERM_order:read；原有 @PreAuthorize("hasAuthority('SCOPE_order:read')") 将拒绝，必须同步调整授权规则约定和测试。转换器仅映射一组权限，需并入 role 时写明确组合逻辑。不能由于这种 403 就改为 permitAll。scope 允许调用订单读 API，不代表 Alice 能读 Bob 的订单（§1）。
 
 ### 3.3 JWT 与 Opaque Token 的取舍
 
-| 方式 | 验证路径 | 好处 | 主要成本 |
-|---|---|---|---|
-| JWT 本地验证 | 用缓存的受信任公钥和验证规则检查 | 请求路径减少中心查询，便于扩展 | 权限与撤销状态可能滞后，密钥缓存需治理 |
-| Opaque + Introspection | API 向授权服务查询 active 与授权信息 | 便于集中控制状态 | 网络延迟、中心容量与故障依赖 |
-| JWT 加在线策略/撤销检查 | 本地验证后追加状态判断 | 可缩短高风险变更窗口 | 又引入在线依赖、缓存和一致性成本 |
+JWT（本地验签）路径减少远程查询；Opaque Token 对客户端及 RS 可以只是随机引用，Resource Server 通过 RFC 7662 introspection 查询授权状态。Opaque 指不依赖其结构，即使 AS 内部用 JWT 也可走 introspection。AS 必须认证、授权调用 introspection 的 RS；示意：
 
-Opaque 表示调用方不应理解内部结构，不意味着服务端绝对不能用 JWT 实现其内部令牌。Introspection 是在线询问令牌是否仍有效的标准接口；它本身也要认证调用者，避免泄露令牌状态。
+~~~http
+POST /introspect HTTP/1.1
+Host: id.example.invalid
+Authorization: Basic <orders-introspection-client>
+Content-Type: application/x-www-form-urlencoded
 
-“JWT 不能撤销”过于绝对：可以通过短有效期、拒绝列表、主体版本或在线策略补充撤销。但每种都增加状态和成本。删除浏览器 Token 或撤销 Refresh Token 不会自动令所有已签发 Access Token 立即无效。Introspection 若缓存 5 分钟，也有最多相应滞后窗口，不能声称天然实时。
+token=OPAQUE101-demo-placeholder&token_type_hint=access_token
+~~~
 
-选择应从撤权目标推导：普通读取容忍几分钟延迟，短期 JWT 可能合理；紧急禁用高风险转账权限要求更快失效，则需在线状态或更强策略，并说明中心故障时拒绝还是保留哪类缓存授权。高风险操作通常不能因验证服务故障就直接放行。
+~~~json
+{"active":true,"sub":"alice","client_id":"orders-web","scope":"order:read",
+ "aud":"orders-api","exp":1300,"tenant_id":"A"}
+~~~
+
+active=false 时拒绝，即使当前浏览器仍持有标识。active=true 仍要检查 AS 是否按 RS audience 约束，及返回的身份/tenant/权限是否符合本地契约，不能认为仅有 active 字段即可授予任意资源。Spring 资源服务器可用 .oauth2ResourceServer(o -> o.opaqueToken(...)) 和 spring.security.oauth2.resourceserver.opaquetoken.introspection-uri/client-id/client-secret；OpaqueTokenIntrospector 返回 OAuth2AuthenticatedPrincipal；默认 scope 映射 SCOPE_（具体返回 principal 与 Jwt 不同，§5 Jwt 专用示例需改）。可包装 introspector 检查 audience/必要 claim 和策略。两种验证模式选择需明确，不要基于外部 token 形状随意 fallback 到较弱验签路径。
+
+假设 AS 的授权窗口为 300s，A 被禁权发生 t=1010，旧 token exp=1300。若 JWT 本地验证、不检查在线状态、skew60，理论可继续通过直到约1360，撤权最大剩余约350s（还要考虑传播、流程执行时间）；在 t=1011 introspection 请求已按新状态返回 inactive，此时拒绝。如果缓存 active 结果 30s，t=1009 缓存到1039，撤权后仍可能接受29s。TTL 必须不超过 token 剩余有效期与业务撤权 SLA 中的较小值。禁用用户与撤销刷新令牌是否同时使 AT inactive 取决于 AS 实现，不可假设 introspection 天生查本地业务权限。
+
+容量例：每秒1000请求，在线 introspection 延迟40ms（教学假设，不是实测），若不缓存，Little's Law 平均约40个该阶段并发，AS 每秒1000查询。80%命中受控缓存，miss 200/s 时平均约8并发；缓存 TTL 延长则撤权延时增大。若风险操作要求5秒内撤权，不能选择30秒缓存后仍称达标。可本地验证 JWT + 关键状态变化在线检查；读低风险公开化数据与高风险写操作应用不同策略，但无法验证身份时绝不能匿名放行受保护动作。
+
+| 方式 | 失败与成本 | 选择条件 |
+|---|---|---|
+| JWT 本地签名+claim 校验 | 密钥缓存、撤权滞后；AS暂时离线可能继续验证已知key | 撤权窗口可接受，规模大 |
+| Introspection | 每次/缓存miss网络、依赖AS，网络超时非active=false证明但不能放行 | 需要集中实时状态且可保证容量 |
+| JWT + 在线政策/短TTL | 组合故障与缓存一致性 | 高风险/动态本地角色变更 |
+| sender-constrained token（mTLS/DPoP 等） | 需证明密钥持有并验证相应协议，部署更复杂 | 缩小 bearer 泄漏重放风险，不代替对象政策 |
+
+“JWT 无法撤销”不准确：可加 deny-list jti、主体版本、在线状态、短 TTL 等；这些增加状态与故障边界。删除浏览器 token、撤销 refresh token 均不能自动令本地验签器拒绝仍有效的旧 AT。详见 §6、§7。
 
 ## 4. Spring Security 的请求链与最小 API 配置
 
 ### 4.1 请求怎样变成可信 Authentication
 
-Servlet 容器通过过滤器接入 Spring，FilterChainProxy 按匹配规则选择 SecurityFilterChain。链中认证过滤器提取凭证并交给相应认证机制；成功后创建 Authentication 并放入 SecurityContext，后续授权使用其中主体与 authorities。SecurityContext 不是客户端可以自行声明的“已登录”字符串。
+本章固定 Boot 3.5.0 Servlet stack（依赖 Spring Security 6.5.0；MVC 调度见[前一章请求模型](03-Spring-MVC、WebFlux与请求处理模型.md)）。安全链在 MVC DispatcherServlet 之前。DelegatingFilterProxy 是 Servlet 容器中的桥，委托给 Spring Bean springSecurityFilterChain（FilterChainProxy）；后者逐条匹配 SecurityFilterChain，选第一条适用链的 filters，非所有链合并。下面忽略不相关过滤器，仅展示相对关系（具体部署可通过 DEBUG 打印实际链）：
 
-Bearer 认证可由 JWT 解码验证器或 Opaque introspector 完成。若认证失败，应以合适的认证入口处理；已认证但缺少权限，由拒绝处理器处理。对 API 一般表现为 401 与 403，浏览器登录路径则可能重定向登录页。不要把 302 HTML 登录页面当作机器 API 的正常失败契约。
+~~~text
+Container FilterChain
+ -> DelegatingFilterProxy
+ -> FilterChainProxy（HttpFirewall + first matching SecurityFilterChain）
+    -> SecurityContextHolderFilter（读取/延迟加载 context；finally clear）
+    -> CORS / CSRF 等安全检查（配置决定）
+    -> BearerTokenAuthenticationFilter（若有 Bearer 凭证）
+         DefaultBearerTokenResolver -> BearerTokenAuthenticationToken (untrusted)
+         AuthenticationManager / ProviderManager
+          -> JwtAuthenticationProvider
+           -> JwtDecoder (parse+verify+validate)
+           -> JwtAuthenticationConverter
+         -> JwtAuthenticationToken (authenticated, principal=Jwt, authorities)
+         -> SecurityContextHolder set context / repository save as configured
+    -> AnonymousAuthenticationFilter（仍未认证时填匿名）
+    -> ExceptionTranslationFilter
+    -> AuthorizationFilter (AuthorizationManager checks request)
+ -> DispatcherServlet -> Controller -> method security -> business
+ unwind: context cleared, response result
+~~~
 
-多条链按顺序选第一条匹配链，而不是把所有链的规则自动叠加。链级 securityMatcher 决定是否使用这条链，链内 requestMatchers 决定其中授权规则；必须有覆盖其余请求的策略，避免遗漏。自定义 Filter 还需防止被容器和安全链重复注册。
+Authentication 对象有 principal、credentials、authorities、isAuthenticated 等，不能仅由调用方自己构造 authenticated=true 就信任；入站 client 字符串只进入未验证凭证 token。SecurityContextHolder 默认 MODE_THREADLOCAL；同一 worker 处理 R1 Alice 后再处理 R2 Bob，filter finally 清除确保 R2 不继承 Alice。STATELESS 的 Bearer 请求每次从 token 重新认证；RequestAttributeSecurityContextRepository 可在同一次请求 dispatch 间保存 context，不等于跨请求 Session。SecurityContextHolderFilter 负责加载和清除，若选持久会话模式，保存 context 需相应 repository 与显式保存机制；不能只 set ThreadLocal 就假设下次请求自动登录。
+
+**并发推演：** T1 请求 Alice，submit(() -> service.read("O101")) 到线程池 T2。普通 ThreadLocal 不自动传播，T2 可能没有 Authentication；不能在 T2 无 context 时 default allow，更不能把线程池改成继承 ThreadLocal 就认为线程复用正确。需要明确委托的短期任务可用 DelegatingSecurityContextExecutor/ExecutorService 等包装，在执行前设置捕获 context，结束清除/恢复，且避免跨用户共享可变 context；长时作业应保存合法机器/用户授权上下文并在执行时重新验证权限，不无限复用登录时的快照。WebFlux 使用 Reactor Context/ReactiveSecurityContextHolder，不应复制 Servlet ThreadLocal 逻辑。
+
+多条链的具体匹配：
+
+~~~text
+@Order(1) securityMatcher("/api/**"): STATELESS, Bearer, API errors
+@Order(2) no securityMatcher: browser chain, oauth2Login, session, CSRF
+~~~
+
+GET /api/orders/O101 只进链1；即使用户持有 BFF Cookie，也不会再进入链2 获授权。GET /login 进链2。若将 catch-all 链设 @Order(1)，后续 API 链永远不可达；若只配 /api/** 而无其他链，非匹配路径无这些安全 filters（不是自动 deny）。链级 securityMatcher 决定是否参与；链内 requestMatchers 决定授权 policy，前序匹配优先。配置统一 catch-all 或显式拒绝，覆盖 actuator/management 独立端口时还需核查其实际上下文。自定义 Filter bean 若同时被 Boot 容器自动注册和 addFilterBefore 加入安全链，可能双执行/顺序错；需要禁用容器独立注册或只在一个明确位置安装。
+
+ExceptionTranslationFilter 把下游 AuthenticationException 或匿名主体 AccessDeniedException 转给 AuthenticationEntryPoint；认证主体 AccessDeniedException 走 AccessDeniedHandler。Bearer filter 自身验证失败通常直接调用失败入口，不依赖下游 ExceptionTranslationFilter。公开端点 permitAll 仍会经过存在的认证 filters，如有坏 bearer 可先失败。对于 RFC 6750 Bearer API：缺凭证/invalid_token 一般401 + WWW-Authenticate: Bearer（无效 token 可带 error=invalid_token），已认证却 scope 不足一般403（insufficient_scope，可按配置/header 行为）；部分 malformed request 可能400 invalid_request，不能把所有失败都简化成403。浏览器会话的入口往往是302登录，不应返回给机器 API HTML 作为成功响应。
 
 ### 4.2 一个明确限定的 Bearer-only API 示例
 
-下面是 Boot 3.5 / Security 6.5 Servlet 应用示例，依赖 spring-boot-starter-oauth2-resource-server 和 Web Starter。假设本应用只提供显式 Authorization: Bearer 认证的 API，不接受浏览器自动附带 Cookie/Session/Basic 等替代认证；此条件是关闭 CSRF 的前提。BFF/Session 应用不能照抄。
+保留原始最小链并强化约束。使用 spring-boot-starter-web、spring-boot-starter-oauth2-resource-server、spring-boot-starter-security（starter 传递依赖可涵盖），只接收 Authorization: Bearer，不启用 formLogin/HttpBasic/oauth2Login、Cookie token 提取或 Session 认证。若其他应用需要 BFF 登录，使用另一条明确隔离的链或独立服务 (§6)。下面 Java 源按文件 ApiSecurity.java，假定 issuer 按 §3.1 提供 typ=JWT/token_use=access，JWT 采用 RS256；不将真实域名/secret 写代码。
 
 ~~~java
 package example.security;
@@ -238,17 +352,32 @@ import org.springframework.security.config.Customizer;
 import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.http.SessionCreationPolicy;
+import org.springframework.security.oauth2.core.OAuth2Error;
+import org.springframework.security.oauth2.core.OAuth2TokenValidator;
+import org.springframework.security.oauth2.core.OAuth2TokenValidatorResult;
+import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.web.SecurityFilterChain;
 
 @Configuration(proxyBeanMethods = false)
 @EnableMethodSecurity
 public class ApiSecurity {
     @Bean
+    OAuth2TokenValidator<Jwt> accessTokenContract() {
+        return jwt -> {
+            boolean valid = jwt.getExpiresAt() != null
+                && "access".equals(jwt.getClaims().get("token_use"))
+                && jwt.getSubject() != null && !jwt.getSubject().isBlank();
+            return valid ? OAuth2TokenValidatorResult.success()
+                : OAuth2TokenValidatorResult.failure(
+                    new OAuth2Error("invalid_token", "access token contract failed", null));
+        };
+    }
+
+    @Bean
     SecurityFilterChain api(HttpSecurity http) throws Exception {
         return http
-            .sessionManagement(s -> s.sessionCreationPolicy(
-                SessionCreationPolicy.STATELESS))
-            .csrf(csrf -> csrf.disable())
+            .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
+            .csrf(csrf -> csrf.disable()) // only this explicit bearer-only model
             .authorizeHttpRequests(r -> r
                 .requestMatchers(HttpMethod.GET, "/public/status").permitAll()
                 .requestMatchers("/api/orders/**").authenticated()
@@ -261,16 +390,72 @@ public class ApiSecurity {
 
 ~~~properties
 spring.security.oauth2.resourceserver.jwt.issuer-uri=https://id.example.invalid
+spring.security.oauth2.resourceserver.jwt.jwk-set-uri=https://id.example.invalid/jwks
+spring.security.oauth2.resourceserver.jwt.jws-algorithms=RS256
 spring.security.oauth2.resourceserver.jwt.audiences=orders-api
 ~~~
 
-域名为占位值，必须替换为受信任身份平台及其准确发行方标识；依赖平台的发现文档、公钥发布、TLS 和时钟等配置。audiences 显式要求 orders-api，不能因只配置 issuer 就假设 audience 已符合业务要求。自定义 JwtDecoder 时应重新确认默认时间/发行方校验与自定义 audience 校验组合完整，避免覆盖掉框架默认验证。
+Boot 3.5.0 OAuth2ResourceServerJwtConfiguration 源码：jwk-set-uri 直接构建 NimbusJwtDecoder，使用 jws-algorithms 配置；同时保留 issuer validator、默认 timestamp 等、非空 audience 配置及额外 OAuth2TokenValidator<Jwt> Bean。audiences 多值为至少一个交集，不是必须全匹配。默认的 iss 不能替代 audience。使用 issuer-uri only 的分支以 SupplierJwtDecoder 延迟真正创建 decoder/discovery 至 JWT 请求；仅配置 jws-algorithms 时须核实该分支实际算法选择，故本例显式 JWKS URL。jwk-set-uri 不会移除对已配置 issuer 的检查，也不等于完全无网络：首次/缓存缺失仍需取 JWKS。域名需真实受信任 HTTPS 配置，本章不访问。
 
-此例把所有请求都纳入一条链，只有健康状态路径匿名开放，订单路径先要求认证，其余默认拒绝；对象权限在后面的服务层落实。STATELESS 表示不以 Session 保存此认证流程，不是“服务内部完全没有状态”，也不证明其他自定义过滤器不会读取 Cookie。
+自定义 JwtDecoder Bean 时 Boot 的 decoder 自动装配回退，额外 validator、audiences、issuer 属性不能假定自动生效，必须显式组合：
 
-对 /public/status 携带无效 Bearer Token，认证过滤器仍可能先拒绝；permitAll 只放开授权规则，不等于跳过全部认证过滤器。不要为匿名端点测试只看“没 Token 成功”，也应明确带坏凭证时预期。
+~~~java
+// Alternate example for an AS following RFC 9068, one permitted client:
+NimbusJwtDecoder decoder = NimbusJwtDecoder.withJwkSetUri(trustedJwksUri)
+    .jwsAlgorithm(SignatureAlgorithm.RS256)
+    .validateType(false)
+    .build();
+decoder.setJwtValidator(JwtValidators.createAtJwtValidator()
+    .issuer(trustedIssuer).audience("orders-api").clientId("orders-web").build());
+~~~
 
-CORS（跨来源资源共享）控制浏览器是否允许跨来源脚本读取/发送某些请求，不是服务器认证机制。若前端跨域，应按精确允许来源和预检需求配置，不能把 allow-all CORS 当成登录修复。后端工具和恶意服务器不受浏览器 CORS 限制，仍需认证与对象授权。
+这是替代方案片段，不与前面的 Bean 混用。6.5 createAtJwtValidator 要求 typ、exp、sub、iat、jti、iss、aud、client_id validator；上例固定 client_id，如允许多个客户端需显式 allowlist validator；validateType(false) 将 Nimbus 的 type 判断交给严格 profile validator，不是说可以删除 type 校验。额外的 mTLS/sender-constrained 检查、本地 actor 类型政策、时间与用途约束按需要组合，不能盲目替换掉所需默认验证器。对于普通 JWT 自定义 audience，应组合 JwtValidators.createDefaultWithIssuer 与 require exp/aud/use 的独立 validators。
+
+以此配置且已实现 §5 的 Controller/Service，初始对象固定为 §1：
+
+| 请求 | 凭证/动作 | 响应 |
+|---|---|---|
+| GET /public/status | 无 token，定义返回健康简要信息 | 200 |
+| GET /public/status | 无效签名 bearer | 401（过滤器先失败） |
+| GET /api/orders/O101 | 无 token | 401 |
+| GET /api/orders/O101 | 正确签名，aud=reports-api | 401 |
+| GET /api/orders/O101 | aud 正确，无 order:read | 403（service） |
+| GET /api/orders/O101 | Alice/A，有 order:read | 200，O101 |
+| GET /api/orders/O102 | 同样 token，其他所有者 | 403 |
+| GET /admin/secret | 有效 Token | 403（denyAll） |
+| GET /api/orders/O101 | 只有浏览器旧 JSESSIONID | 401（此链不读取登录会话） |
+
+没有声明 Controller 的 /public/status 不能凭 permitAll 自动获得200；这里假定 §11 补齐 Controller。一个路径可能经 ERROR/FORWARD dispatch 再授权，生产需显式决定这些 dispatch 类型以及稳定错误映射；不要将所有 ERROR 路径设为无条件公开后返回敏感堆栈。
+
+### 4.3 CORS、预检与认证的区别
+
+CORS 是浏览器执行的跨来源访问约束，不是服务端身份。origin = scheme + host + port。例 React https://ui.example.invalid 请求 https://api.example.invalid/api/orders/O101，带 Authorization 头，浏览器通常先发 OPTIONS preflight（无 bearer）：
+
+~~~http
+OPTIONS /api/orders/O101 HTTP/1.1
+Origin: https://ui.example.invalid
+Access-Control-Request-Method: GET
+Access-Control-Request-Headers: authorization
+~~~
+
+若请求合法，CorsFilter 在认证前处理，响应允许该 origin/method/header；浏览器再发带 bearer 的真正 GET，仍需 JWT/对象授权。如果 CORS 在认证后且 OPTIONS 被要求 bearer，preflight 可能401，真实 GET 根本未发生。配置示例可加 .cors(Customizer.withDefaults()) 并提供 CorsConfigurationSource：
+
+~~~java
+@Bean
+CorsConfigurationSource corsConfigurationSource() {
+    CorsConfiguration c = new CorsConfiguration();
+    c.setAllowedOrigins(List.of("https://ui.example.invalid"));
+    c.setAllowedMethods(List.of("GET", "POST", "OPTIONS"));
+    c.setAllowedHeaders(List.of("Authorization", "Content-Type"));
+    c.setAllowCredentials(false); // bearer-only, no browser ambient credentials
+    c.setMaxAge(600L);
+    var source = new UrlBasedCorsConfigurationSource();
+    source.registerCorsConfiguration("/api/**", c);
+    return source;
+}
+~~~
+
+此片段使用 java.util.List 和 org.springframework.web.cors 包。若 origin 改 evil.example.invalid，浏览器不得进行被拒的预检后请求；但是非浏览器客户端仍可直接请求 API，且某些简单跨站请求可能直接送到服务器并只禁止读取响应。Cookie/BFF 需额外 CSRF。不能用 allowCredentials=true 与通配来源放开所有 Cookie 读取；配置信任的实际 origin，CORS 层不替代授权。
 
 ## 5. 方法级鉴权与防 IDOR：权限必须落到这一条数据
 
@@ -515,3 +700,21 @@ Spring 的 mock JWT 测试可验证 authority 与方法政策，但常会绕过�
 - [RFC 6749：OAuth 2.0](https://www.rfc-editor.org/rfc/rfc6749.html)
 - [Spring Security 6.5.0：授权请求解析器](https://github.com/spring-projects/spring-security/blob/6.5.0/oauth2/oauth2-client/src/main/java/org/springframework/security/oauth2/client/web/DefaultOAuth2AuthorizationRequestResolver.java)
 - [Spring Security 6.5.0：PKCE customizer](https://github.com/spring-projects/spring-security/blob/6.5.0/oauth2/oauth2-client/src/main/java/org/springframework/security/oauth2/client/web/OAuth2AuthorizationRequestCustomizers.java)
+
+- [FilterChainProxy.java（固定版本源码）](https://github.com/spring-projects/spring-security/blob/6.5.0/web/src/main/java/org/springframework/security/web/FilterChainProxy.java)
+- [SecurityContextHolderFilter.java（固定版本源码）](https://github.com/spring-projects/spring-security/blob/6.5.0/web/src/main/java/org/springframework/security/web/context/SecurityContextHolderFilter.java)
+- [ExceptionTranslationFilter.java（固定版本源码）](https://github.com/spring-projects/spring-security/blob/6.5.0/web/src/main/java/org/springframework/security/web/access/ExceptionTranslationFilter.java)
+- [BearerTokenAuthenticationFilter.java（固定版本源码）](https://github.com/spring-projects/spring-security/blob/6.5.0/oauth2/oauth2-resource-server/src/main/java/org/springframework/security/oauth2/server/resource/web/authentication/BearerTokenAuthenticationFilter.java)
+- [JwtAuthenticationProvider.java（固定版本源码）](https://github.com/spring-projects/spring-security/blob/6.5.0/oauth2/oauth2-resource-server/src/main/java/org/springframework/security/oauth2/server/resource/authentication/JwtAuthenticationProvider.java)
+- [JwtGrantedAuthoritiesConverter.java（固定版本源码）](https://github.com/spring-projects/spring-security/blob/6.5.0/oauth2/oauth2-resource-server/src/main/java/org/springframework/security/oauth2/server/resource/authentication/JwtGrantedAuthoritiesConverter.java)
+- [JwtTimestampValidator.java（固定版本源码）](https://github.com/spring-projects/spring-security/blob/6.5.0/oauth2/oauth2-jose/src/main/java/org/springframework/security/oauth2/jwt/JwtTimestampValidator.java)
+- [NimbusJwtDecoder.java（固定版本源码）](https://github.com/spring-projects/spring-security/blob/6.5.0/oauth2/oauth2-jose/src/main/java/org/springframework/security/oauth2/jwt/NimbusJwtDecoder.java)
+- [JwtValidators.java（固定版本源码）](https://github.com/spring-projects/spring-security/blob/6.5.0/oauth2/oauth2-jose/src/main/java/org/springframework/security/oauth2/jwt/JwtValidators.java)
+- [OAuth2ResourceServerJwtConfiguration.java（固定版本源码）](https://github.com/spring-projects/spring-boot/blob/v3.5.0/spring-boot-project/spring-boot-autoconfigure/src/main/java/org/springframework/boot/autoconfigure/security/oauth2/resource/servlet/OAuth2ResourceServerJwtConfiguration.java)
+- [build.gradle（固定版本源码）](https://github.com/spring-projects/spring-boot/blob/v3.5.0/spring-boot-project/spring-boot-dependencies/build.gradle)
+- [RFC 9068：JWT access token profile](https://www.rfc-editor.org/rfc/rfc9068.html)
+- [RFC 8725：JWT BCP](https://www.rfc-editor.org/rfc/rfc8725.html)
+- [RFC 7519：JWT](https://www.rfc-editor.org/rfc/rfc7519.html)
+- [RFC 6750：Bearer token](https://www.rfc-editor.org/rfc/rfc6750.html)
+- [Spring 6.5 Opaque token](https://docs.spring.io/spring-security/reference/6.5/servlet/oauth2/resource-server/opaque-token.html)
+- [Spring 6.5 CORS](https://docs.spring.io/spring-security/reference/6.5/servlet/integrations/cors.html)

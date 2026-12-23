@@ -3,11 +3,11 @@
   "path": "04-Java后端架构/02-Spring生态/05-Spring-Security、OAuth2、OIDC与方法级鉴权.md",
   "base_commit_sha": "bb5c696e1e49696950c630b6c592ea24bf3363e5",
   "base_blob_sha": "ae72d8eb08cbf61fce2ec35c12929c16d33f66c2",
-  "draft_blob_sha": "43ff77c95e9e1c718a2a690ed5f2738fb812d50b",
+  "draft_blob_sha": "0786f8a83c286b77260a3a5fbb78b190c95ea008",
   "run_token": "v2-2026-12-23T10:36:04.363Z-j184tfgfjl",
   "lease_epoch": 10,
-  "checkpoint_seq": 2,
-  "previous_checkpoint_commit_sha": "e6e2b67ef8c91c0939864477370c194913829be7",
+  "checkpoint_seq": 3,
+  "previous_checkpoint_commit_sha": "253872d949eba290ee3e9683964a2f27514b6718",
   "knowledge_units": [
     {
       "id": "U1",
@@ -28,14 +28,18 @@
     {
       "id": "U3",
       "title": "JWT/JWS验证、ID Token、authority、introspection（§3）",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "RFC7519/8725/9068/7662与Security6.5.0 JWT validators/converter源码；签名输入、信任key、claims、时钟60s/缺exp、type/issuer/aud、scope优先级及缓存撤销窗口推演，区分实现和协议"
+      ]
     },
     {
       "id": "U4",
       "title": "Servlet安全链、SecurityContext、Bearer配置与HTTP/CORS（§4）",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "Boot3.5.0固定BOM和decoder源码验证额外validator与audience、jwk-set-uri配置与延迟发现；Servlet filters/Authentication/ThreadLocal、两链匹配、401/403/400、明确Bearer-only完整配置和CORS预检表；框架代码未运行"
+      ]
     },
     {
       "id": "U5",
@@ -63,8 +67,8 @@
     }
   ],
   "pending_issues": [
-    "U3–U8"
+    "U5–U8"
   ],
-  "next_action": "JWT验证、scope映射、introspection和Servlet过滤链",
+  "next_action": "方法级鉴权和浏览器会话/CSRF/刷新机制",
   "final_review": "PENDING"
 }
