@@ -3,23 +3,28 @@
   "path": "04-Java后端架构/03-API设计/04-OpenAPI、Contract-First与消费者驱动契约测试.md",
   "base_commit_sha": "192b09f6edd8f3fca4169591ea73322fe0680baa",
   "base_blob_sha": "8fa271cba53895e58adc45150557f97f709e3aff",
-  "draft_blob_sha": "8fa271cba53895e58adc45150557f97f709e3aff",
+  "draft_blob_sha": "b53edf18fa3d2dfe7c19825a15867a618d3cfbc0",
   "run_token": "v2-2026-12-23T18:31:16.030Z-9u6839m99ob",
   "lease_epoch": 14,
-  "checkpoint_seq": 1,
-  "previous_checkpoint_commit_sha": null,
+  "checkpoint_seq": 2,
+  "previous_checkpoint_commit_sha": "4a4ddf4da82f4f4d285be00ab526c7c6abd8bcc1",
   "knowledge_units": [
     {
       "id": "U1",
       "title": "契约对象、Contract First/Code First、事实来源与设计制品（1–2）",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "原位重写1–2节；C7/D2 对字段和单位依赖、四种请求结果、S1/S2制品与漂移、两种权威来源；逐节复核"
+      ]
     },
     {
       "id": "U2",
       "title": "OpenAPI 3.1.1 对象解析、参数、Schema方言、安全和请求响应推演（3–4）",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "保留原完整OAS 3.1.1 YAML，新增对象引用、URI序列化、presence/null与default、oneOf/anyOf及security OR/AND、授权及状态/结构不变量；核对OAS 3.1.1/3.0.4与Draft2020-12",
+        "Python 3.12.16 + PyYAML 6.0.3 + jsonschema 4.26.0 实测11种Order响应、组件自检、query解析、presence/null、组合、UUID format；URI checker不可用已标明；未运行整OAS校验器"
+      ]
     },
     {
       "id": "U3",
@@ -53,8 +58,8 @@
     }
   ],
   "pending_issues": [
-    "原文完整阅读；结构基础良好但关键API/输入输出/参数变化、具体CI门禁和真实消费者路径仍需机制化；全部单元待验收"
+    "5–16节仍为旧稿，待U3–U7逐单元整改；最终实验/官方来源及面试自测统一核验"
   ],
-  "next_action": "先原位整改1–4节：保留可评审订单规范，增加契约流、参数编码、Schema集合与安全失败演练，运行可隔离验证",
+  "next_action": "下一步：5节工具输入输出及制品；6节实际消费者与provider state、匹配器，保存检查点",
   "final_review": "PENDING"
 }

@@ -1,46 +1,151 @@
 # 04. OpenAPI、Contract First 与消费者驱动契约测试
 
-> 本章示例固定采用 OpenAPI 3.1.1，Schema 按其 JSON Schema 2020-12 体系理解，不把 3.0 的 nullable 写法混入。Pact 等工具的 DSL/CLI 随版本变化，本文讲清工作流程和验证对象，不将伪代码冒称可直接运行的某版 SDK。所有订单场景均为教学设计。
+> 本章固定 OpenAPI 3.1.1（不是最新版本的声明）。所有订单场景和版本号均为教学假设。学习目标：能从一份契约推导 HTTP 报文、校验结果、生成代码边界，能解释 Pact 两次验证各自执行了什么，以及如何判断独立部署和回滚安全性。这里不重复 REST 资源命名、通用版本迁移和分页设计；它们属于同目录其他章节。
 
-## 1. API Contract 是跨团队的交付边界
+## 1. 契约的对象和证据：先确定谁可以依赖什么
 
-契约（Contract）描述调用方可以发送什么、服务承诺返回什么，以及失败后可以怎样恢复。OpenAPI 是机器可读的 HTTP 接口描述，能够表达路径、参数、请求/响应结构、媒体类型、安全方案和示例，但不能单独证明业务正确。
+API Contract（接口契约）是跨进程调用中服务端与调用方对可观察行为的共同约定；OpenAPI Specification（OAS）是其中一种可机器解释的 HTTP 接口描述。它不是协议实现，也不是测试结果。把契约至少拆成三层：
 
-贯穿例子：客服前端查询订单，订单服务负责真实状态与租户隔离。前端需要 id、state 和金额单位；服务还必须保证无权访问时不泄露对象。两队若等后端全部完成再沟通，就很晚才发现字段、错误与权限假设不一致。先评审契约可以让双方并行开发，但错误的共同假设也会使两边测试一起通过，因此契约不是免思考文件。
+| 层 | 订单查询例子 | 证据 |
+|---|---|---|
+| 传输结构 | GET /orders/ord-42；200 + application/json；Body 必有 totalMinor（整数） | OAS 解析及报文校验 |
+| 业务语义 | 数据库金额 EUR 12.34 → totalMinor=1234；不可见对象返回 404 | 以已知初始数据运行真实提供方 |
+| 消费者依赖 | 客服 UI 读 totalMinor 并按币种格式化；不把未知 state 当已支付 | 调用真实客户端的契约测试和行为测试 |
 
-一个完整契约应包含结构和文字语义。例如 totalMinor 的整数 Schema 不能说明是“最小货币单位”还是“元”；200 响应结构不能说明数据来自一致快照；security 声明不能说明同角色是否能看别人的订单。业务不变量、恢复窗口、授权范围和兼容政策必须在正文/description 及相应测试里补全。
+设两个消费者：客服 Web C7 使用 id、state、totalMinor、currency；运营脚本 D2 只使用 id、state。订单提供方 P10 有订单 ord-42，租户 A，主体 Alice 可见，状态 PAID，金额 EUR 12.34。若 P10 发出以下报文：
 
-## 2. Contract First 与 Code First 如何选择
+~~~http
+HTTP/1.1 200 OK
+Content-Type: application/json
 
-### 2.1 Contract First 的实际协作流程
+{"id":"ord-42","state":"PAID","totalMinor":1234,"currency":"EUR"}
+~~~
 
-Contract First（契约优先）先提出接口描述和交互案例，邀请消费者、提供方和必要的安全/平台负责人评审；冻结可实现的第一版，再分别开发客户端、服务与 Mock。不是先写一份巨大 YAML，未经需求验证便强迫所有人照做。
+两者都可使用；如果把 currency 删除，D2 的功能仍可能正确，C7 的金额显示不能确定币种；整个公开 API 仍违背第4节的必填约定。反过来返回 12 而非 1234，两种值均是整数，结构验证通过，但 C7 显示 EUR 0.12，客户看到错误金额。若 Bob 属于租户 B、持有效 token，错误的实现直接按 id 查订单并返回同样 JSON，仍可能通过结构校验，却泄露租户 A 数据。可见“报文合法”“业务正确”“某消费者可用”不是同一个断言。
 
-例如查询订单评审要确认资源 ID、当前主体可见范围、state 的未知值行为、金额单位、404 是否隐藏无权限对象、错误 code 和 traceId。讨论能提前暴露“不存在和无权是否区分”“前端能否处理新的枚举”等依赖，减少联调才改接口的返工。
+CDC（Consumer-driven Contract）记录消费者真正使用的交互；Pact 是实现 CDC 的工具之一（不是数据库 Change Data Capture）。OAS 面向接口的完整声明，CDC 面向具体的使用者及版本，两者互补。公共 API 未知客户无法穷举 Pact，因此 OAS 和公开兼容承诺仍有独立价值。
 
-好处是设计不被 ORM Entity 或 Spring Controller 参数形状牵着走，适合多团队/外部 API；成本是规范、实现和测试需要持续同步，早期需求不清时也可能反复修改。可先做小范围纵向切片，验证一个真实用例后扩展，不用一次写完所有潜在能力。
+## 2. Contract First 和 Code First：从设计到运行制品
 
-### 2.2 Code First 的边界与漂移控制
+### 2.1 Contract First 的可执行流水线
 
-Code First（代码优先）从 Controller、DTO 和注解导出描述，上手快，适合现有服务补文档或代码驱动的小团队。但代码可见不代表外部契约合理：持久化内部字段、错误状态漏注解、默认分页等可能进入公开接口。
+Contract First（契约优先）先约定外部行为，再开发实现。不是规范越长越好，而是先完成一条真实调用链。例如初始仓库只有旧版订单详情需要迁移：
 
-采用 Code First 时，应将生成后的规范作为被审查、可比较的制品，与已发布基线做兼容检查；对真实运行接口做符合性测试，确保注解不是空承诺。采用 Contract First 时，则将设计规范设为权威输入，验证实现符合它。两种方式都不能允许“手写文档一份、运行导出一份、生成客户端又用另一份”。
+~~~text
+设计 PR：openapi.yaml (S1) + 具体正常/失败用例
+         │ 评审、解析、Lint、比对已发布 S0
+         ├──> 生成客户端 + 本地 Mock ──> C7 消费者代码/契约
+         └──> 生成服务接口 ──> P10 Controller/领域映射
+                                 │
+                  编译、真实报文验证、CDC provider verification
+                                 │
+                  发布 P10 制品 + S1 摘要及部署版本
+~~~
 
-Source of Truth（事实来源）不是仅有一个文件名，而是一条可追溯流程：谁允许改、什么版本发布、制品摘要是什么、部署实现如何关联、发现差异时以何种门禁阻止漂移。可明确采用设计文件为权威或生成规范为权威，避免双向手工维护彼此覆盖。
+在写 P10 前，客服前端可以拿 S1 Mock 跑出 ord-42 的 EUR 12.34 页面，后端可以独立编写 Repository。评审时直接议定下列输入输出，而不是双方猜测：
 
-## 3. OpenAPI 文档各部分做什么
+| 输入与前提 | 结果与客户端动作 |
+|---|---|
+| Alice token，ord-42 存在且可见 | 200，格式化 1234 个最小货币单位 |
+| Bob token（有效但不在可见范围），ord-42 | 404，与不存在订单同一外部契约，不展示存在性 |
+| 无 token/无效 token | 401，走重新认证；不能解释成订单不存在 |
+| 数据库不可用 | 503；查询可在有限预算内再试，不能把错误当空订单 |
 
-openapi 声明规范版本；info.version 是本 API 描述的版本，不是 OpenAPI 语法版本，也不必等于 URL Major；servers 给出目标服务器模板；paths 定义资源操作；components 复用 Schema、响应和安全方案。operationId 应稳定且唯一，生成客户端常用它命名方法，随便改它可能造成源码层兼容问题。
+若早期 PR 的字段为 total=12.34，没有单位，前端猜是元而后端猜是分，两边 Mock 仍有机会一致地写错。评审必须用上述 EUR 金额推导序列化与显示，确认未知状态行为以及可见性，再冻结 S1。需求变化时以 PR 修改 S1 并通知消费者，不是实现临时改字段、另一份 Wiki 继续保留旧承诺。
 
-参数要定义位置（path/query/header/cookie）、类型和编码。path 参数必须 required；数组 Query 的 style/explode 决定是重复键还是分隔列表，不能只写 array 就假设所有客户端相同。Content-Type 描述实际内容，Accept 表示期望响应类型；请求格式不支持与响应协商失败应分开。
+### 2.2 Code First 与权威制品的选择
 
-required 数组表示对象成员必须出现，不自动表示该值不允许 null。3.1 可用 type: [string, "null"] 表达可空；允许省略又不可 null 与必有但可 null 是不同集合。default 通常是描述性注解，不保证服务器或生成器自动填值；需要在业务与测试中执行默认策略。
+Code First（代码优先）从 Controller、DTO、注解或框架元数据导出 OAS。例如现有 Java 接口返回内部 ORM 的 OrderEntity，新增字段 internalRiskScore 后，若直接导出实体模型，公开描述和真实报文都可能暴露内部字段。修复是单独的 OrderResponse DTO 和映射，导出制品仍作为正式评审输入。Code First 不是不需要契约，Contract First 也不意味着每个实现必须由代码生成。
 
-example/examples 帮助理解，不取代 Schema。枚举、范围、格式和对象附加成员规则都要按请求/响应方向评估：响应过严可能阻碍兼容扩展；请求过宽可能让拼错字段被静默忽略。format 的验证支持随工具和配置不同，不能以写了 uuid 就推断运行时一定拒绝任意字符串。
+| 方式 | 权威入口 | 必须防止的漂移 |
+|---|---|---|
+| Contract First | 经过批准的 S1 YAML（含引用的所有文件） | 服务接受/发出 S1 之外的报文；生成器改变类型映射 |
+| Code First | 指定源代码构建生成并审查的 OAS 制品 | 未标注错误响应、默认值、序列化注解与实际 JSON 不一致 |
 
-## 4. 一份可评审的 OpenAPI 3.1.1 查询示例
+例如 P10 构建 A10 对应 S1，构建 A11 导出 S2，删掉 currency。若部署 A11，却继续在门户显示 S1，用户根据文档编写的客户端必然可能失败。若只比对 A11 导出的 S2 与自身，再生成客户端，测试也可能一起通过。正确因果关系是：候选 S2 必须对照仍受支持的已发布 S1；审查结果、SDK、测试、服务制品和部署记录关联同一个构建身份。记录文件内容 SHA-256（多文件描述需打包或记录全部引用制品）和不可变构建 id，禁止将不同字节覆盖同一发布版本。构建和文档门户不是两个可以独立手工漂移的事实来源（Source of Truth）。
 
-下面是完整的单操作描述，使用匿名占位域名。它描述 GET 的结构与外部语义，不是可直接部署的订单服务。为了避免误导，以 HTTP Bearer 安全方案声明 Access Token；scope 映射、issuer/audience 和对象授权仍由实现负责。
+单团队快速演化的内部接口可先 Code First，现有服务补 OAS 成本低；跨语言、多个团队、长期支持客户时，Contract First 的前置评审更有价值。若消费者需求尚不可知，先用第4节单操作纵向切片而非一次定义几十个 endpoint。两者共同需要真实实现与已发布基线验证。
+
+## 3. OpenAPI 对象、序列化和 Schema 逻辑
+
+### 3.1 从 YAML 到可用的 Operation
+
+YAML 是文档的序列化格式；解析后是 OAS 对象树，而非服务器路由。以第4节规范为例：
+
+~~~text
+OpenAPI Object
+ ├─ openapi = 3.1.1        # 解析规则
+ ├─ info.version = 1.0.0   # 描述 API 版本，不自动决定 URI
+ ├─ servers[0].url
+ ├─ security -> components.securitySchemes.bearerAuth
+ └─ paths["/orders/{orderId}"].get (Operation)
+      ├─ parameters[orderId] (in:path, required:true)
+      ├─ operationId = getOrder
+      └─ responses["200"].content["application/json"].schema.$ref
+          -> components.schemas.Order
+~~~
+
+`$ref: '#/components/schemas/Order'` 是 URI fragment 中的 JSON Pointer，从文档对象根按 components → schemas → Order 解析；并非 Java 类型名，也不会触发 HTTP 资源加载。若被改成 `#/components/schemas/Orders` 而无该 key，YAML 仍可解析，OAS 解析引用应失败。跨文件引用按基 URI 等规则解析（Schema Object 的 `$id` 也可改变基 URI），发布必须携带可解析的依赖；不要在不受控 CI 中自动获取任意远程引用。components 只是可复用定义，必须由操作实际引用或安全要求选用才影响相应契约。operationId 在设置时必须唯一，生成器通常以此产生方法名，改 getOrder 为 findOrder 即使 HTTP 请求不变也可能让旧调用源码无法重新编译。
+
+### 3.2 参数位置与编码：都是 array，URL 仍可不同
+
+参数对象按 `name + in` 区分，path 必须 required:true；query、header、cookie 则按各自编码方式放入对应位置。以扩展列表接口的一个可选 query 为小实验（不加入本章 GET 详情规范）：
+
+~~~yaml
+name: state
+in: query
+required: false
+style: form
+explode: true
+schema:
+  type: array
+  items:
+    type: string
+~~~
+
+| 传入数组 | style/explode | 请求 URI |
+|---|---|---|
+| ["PAID","PENDING"] | form / true | /orders?state=PAID&state=PENDING |
+| 同一数组 | form / false | /orders?state=PAID,PENDING |
+| 缺省 | form / true | /orders（无该参数） |
+
+如果接收端用只读第一个值的方法解析重复键，第一种只得到 PAID；若期待重复键却收到第二种，不拆逗号，得到一个 "PAID,PENDING" 字符串。改变 explode 不是纯内部重构；需生成器和服务端以同一规则编码、解码，测试重复键、单值、空值、百分号编码。query 默认 style=form、其默认 explode=true；path 默认 simple，不能机械沿用 query 规则。路径模板中必需的 orderId 缺失，不是传空字符串补齐；应拒绝构造或命中不同请求路径。Header 中认证、请求格式及协商有专用机制，不应把 Authorization、Content-Type、Accept 当普通 header 参数来绕开 security/content 声明。
+
+请求带 Body 的操作通过 requestBody.content 指定媒体类型和各自 Schema，requestBody.required 决定整个 Body 是否必需（不等于其中属性必填）。例如只接受 application/json 的 POST 如收到 text/plain，应按实现约定拒绝（通常 415）；Accept: application/xml 而服务只支持 JSON，若不接受该表示则 406，HTTP 允许服务器在一些情况下忽略 Accept，必须明确所承诺的行为。OAS 的 content map 描述可选表示，不自动配置 Spring 的消息转换器或内容协商。
+
+### 3.3 required、nullable、default、additionalProperties 的集合含义
+
+OAS 3.1 Schema Object 采用基于 JSON Schema Draft 2020-12 的方言；不能用 OAS 3.0 的 nullable:true 代替 3.1 的联合类型。假设父 Schema 是 object，以下只关注 note 这一个属性：
+
+| required 包含 note | properties.note | {} | {"note":null} | {"note":"abc"} | {"note":42} |
+|---|---|---|---|---|---|
+| 否 | type:string | ✓ | ✗ | ✓ | ✗ |
+| 是 | type:string | ✗ | ✗ | ✓ | ✗ |
+| 否 | type:[string,"null"] | ✓ | ✓ | ✓ | ✗ |
+| 是 | type:[string,"null"] | ✗ | ✓ | ✓ | ✗ |
+
+JSON 中 null 是值，缺失是没有 key；Java DTO 的 String note 可能把两种输入都映射为 null，PATCH 等有不同语义时必须用能保留 presence 的模型或原始对象（不在本章展开补丁设计）。在 3.0.4 可用 `type: string` 与同一 Schema Object 中 `nullable: true`；其他约束仍可能排除 null。将 3.0 文档只改 openapi 字段不够，需迁移方言和验证输入。
+
+如果 Schema 中 limit 是 integer、minimum=1、default=20 且没有列为必填，输入 {} 可以通过；校验完成后仍是 {}，不会凭 Schema 自动变为 {"limit":20}。业务需真正设默认值并测试；添加 required 后 {} 会不合法，default 不救场。example/examples 是有代表性的样本，也不是约束。format:uuid 在 2020-12 通常为注解，实际强制校验依方言/工具配置；必须实测而不是以有关键字就认定 UUID 被校验。
+
+additionalProperties 默认允许未声明属性。考虑 {"id":"ord-42","state":"PAID","debug":1}，只要其他约束满足，若不设置 additionalProperties:false，debug 不会单独使验证失败。显式关闭后则拒绝；在响应中这一配置也会禁止将来增加字段。请求可按业务拒绝拼错字段，例如 totlaMinor；响应通常保留消费者允许未知字段的策略，但敏感字段仍应由 DTO 白名单控制，不能把开放对象当数据泄露许可。
+
+### 3.4 组合 Schema 与生成器
+
+`allOf` 要求每个子 Schema 都成立，不保证生成语言会使用继承；`anyOf` 至少一个成立；`oneOf` 恰好一个成立。例如有 A（object，required:[cardLast4]，cardLast4:string）和 B（object，required:[iban]，iban:string），其余属性允许：
+
+| JSON | 匹配 A/B | anyOf | oneOf |
+|---|---|---|---|
+| {"cardLast4":"1234"} | A | ✓ | ✓ |
+| {"iban":"TEST"} | B | ✓ | ✓ |
+| {"cardLast4":"1234","iban":"TEST"} | A+B | ✓ | ✗ |
+| {} | 无 | ✗ | ✗ |
+
+如果你希望两种支付方式互斥，可在每个分支增加 required 的 type 字段分别用 const:"CARD" 和 const:"BANK"（3.1），再决定是否禁止另一分支字段。discriminator 是路由/选择提示，不能替代子 Schema 的真实约束（在 3.1.1 不改变校验结果）。allOf 中如果每个子对象都写 additionalProperties:false，组合时每个子对象可能拒绝另一子对象的属性；可评估 2020-12 的 unevaluatedProperties 或调整模型。复杂组合应测试具体 SDK 的反序列化，而不是只凭生成成功。
+
+## 4. 完整的订单查询契约及手工执行
+
+下面仍采用完整的单操作 OAS 3.1.1。域名仅占位，不向互联网发送请求。保存为 openapi.yaml 可用于第5节静态工具和本章实验。HTTP Bearer 只声明传递凭证的方式，服务端需另外验证签名、有效期、issuer/audience 和对象授权。
 
 ~~~yaml
 openapi: 3.1.1
@@ -154,13 +259,113 @@ components:
           type: string
 ~~~
 
-state 刻意用开放字符串并描述已知值，以支持客户端 UNKNOWN 回退；若业务必须封闭枚举，也可声明 enum，但新增值是否破坏生成 SDK 必须验证。开放字符串不等于任何状态都可由客户端写入，本例只有读取操作，写模型应独立限制。
+### 4.1 根据规范构造并检查 HTTP 往返
 
-totalMinor 的上限是教学接口为 JavaScript 安全整数边界所作的契约选择，仍需客户端避免错误浮点运算；业务若要更大值，可选择十进制字符串与明确范围。currency 的正则只证明三个大写字母，不证明代码有效或该币种支持，领域校验不可省略。
+初始记录是租户 A 的 ord-42，状态 PAID，金额 EUR 12.34。Alice token 为实验占位值，不是真凭证。生成客户端的 getOrder("ord-42") 应等价于以下报文（假设真实凭证由调用方提供）：
 
-note 可省略，也可出现并为 null；这两个输入在此读取模型都合法，但含义仍应由业务约定。没有 additionalProperties:false 意味此处允许额外属性，便于响应扩展；不能从此反推所有请求也要允许任意字段。
+~~~http
+GET /orders/ord-42 HTTP/1.1
+Host: orders.example.invalid
+Authorization: Bearer test-token
+Accept: application/json
+~~~
 
-401 的 Header 在文档声明并不自动强制实现必有，测试应另断言 WWW-Authenticate。Problem 中 code/traceId 是本应用要求的扩展，非 RFC 9457 强制成员；status 与实际 HTTP 状态的一致性也需跨报文测试，不由单个 JSON Schema 单独保证。
+服务端确定路由 /orders/{orderId}、解析 id、验证 credential、再在可信主体的可见范围内查数据，序列化 DTO、选择状态码及媒体类型；最后可用契约验证器根据 operation → responses[状态码] → content[媒体类型] → schema 进行验证。不是只拿任意 JSON 去匹配 Order，错误状态应匹配 Problem。
+
+| 实际结果（其他字段保持样例） | Order 的 Schema 结果 | 消费者/业务结果 |
+|---|---|---|
+| 200，原样例 | 通过 | EUR 12.34 |
+| 200，缺 currency | 拒绝 | 不知道币种，禁止猜 EUR |
+| 200，note:null 或省略 note | 通过 | 均可显示无备注（此读取模型约定） |
+| 200，note:42 | 拒绝 | 不是字符串或 null |
+| 200，state:"ON_HOLD" | 通过 | 显示未知状态，不能执行仅 PAID 允许的操作 |
+| 200，totalMinor:9007199254740992 | 拒绝 | 超过约定的 JS 安全整数上界 |
+| 200，currency:"ZZZ" | 形式通过 | 仍须领域校验是否是有效/支持币种 |
+| 200，totalMinor:12 | 通过 | 违反 EUR 12.34 对应 1234 的语义 |
+| 503，Problem status:404 | Problem 结构可能通过 | 状态与 HTTP 不一致，额外断言失败 |
+
+state 刻意采用开放字符串，以便消费者保留未知值并走 UNKNOWN 分支。若采用 enum:[PENDING, PAID, CANCELLED]，ON_HOLD 立即被旧 Schema 拒绝，Java enum SDK 还可能在反序列化阶段失败。对读取宽容不代表写入允许任意状态；写模型应独立限制。totalMinor 使用非负整数和 9007199254740991 上界是服务的具体选择，不是 OAS 通用规则。EUR 小数位为2，因此 1234/100=12.34；不同币种精度不必为2，消费者需要币种元数据与精确十进制计算，不能一律除100。更大金额可选择十进制字符串，并约定解析和范围。
+
+### 4.2 security 的 OR/AND 与真正授权
+
+顶层 security: [{bearerAuth: []}] 要求按声明的 Bearer 方案认证。以另一个假设 API 同时声明 apiKey 方案为例：
+
+| security | 契约含义 |
+|---|---|
+| [{bearerAuth: []}, {apiKey: []}] | 两个方案任选其一（OR） |
+| [{bearerAuth: [], apiKey: []}] | 两方案同时满足（AND） |
+| [{}, {bearerAuth: []}] | 可匿名，也可认证 |
+| 操作级 security: [] | 覆盖顶层要求，不要求认证 |
+
+OAuth2/OpenID Connect 方案的列表可声明具体 scope；Bearer 空数组在本例并不表示允许匿名。写 YAML 不会创建过滤器，也不会让网关自动正确执行。假设 Bob token 有效且拥有 order:read，但查询条件为单纯 WHERE id='ord-42'，就会错读 A 的订单；必须用从可信 token 和服务端策略取得的 tenant/subject 做范围约束，例如 WHERE id=? AND tenant_id=?，并检查同租户的对象访问规则。不能用请求自带租户 header 替代可信身份。401 应带合适的 WWW-Authenticate challenge；在 OAS 显式声明 header 并不保证运行时真的发送。404 与不可见同形状可减少信息泄露，仍需检查错误 code、响应信息与可能的侧信道，不能只比状态码。Problem 的 code/traceId 是本项目扩展，并非 RFC 9457 必填；实际 HTTP status 与 body.status 需独立比较。对外错误不得包含堆栈、SQL 或凭证。
+
+### 4.3 小实验：直接验证第4节中的组件
+
+有 Python 3、PyYAML、jsonschema 时可复制上面的 YAML 为 openapi.yaml，然后运行以下脚本，不启动服务、不发送网络请求。这里组件只用普通 2020-12 验证关键字，使用 Draft202012Validator；整份 OAS 文档和参数规则需要专用 OAS 验证器。
+
+~~~python
+import yaml
+from jsonschema import Draft202012Validator, FormatChecker
+
+spec = yaml.safe_load(open("openapi.yaml", encoding="utf-8"))
+schemas = spec["components"]["schemas"]
+for schema in schemas.values():
+    Draft202012Validator.check_schema(schema)
+v = Draft202012Validator(schemas["Order"])
+base = dict(id="ord-42", state="PAID", totalMinor=1234, currency="EUR")
+cases = [
+    ("base", base, True),
+    ("note-null", dict(base, note=None), True),
+    ("note-int", dict(base, note=42), False),
+    ("missing-currency", {k: x for k,x in base.items() if k != "currency"}, False),
+    ("unknown-state", dict(base, state="ON_HOLD"), True),
+    ("extra", dict(base, extra=True), True),
+    ("negative", dict(base, totalMinor=-1), False),
+    ("too-large", dict(base, totalMinor=9007199254740992), False),
+    ("bad-currency-form", dict(base, currency="eur"), False),
+    ("not-a-registry-check", dict(base, currency="ZZZ"), True),
+    ("wrong-unit", dict(base, totalMinor=12), True),
+]
+for name, data, expected in cases:
+    actual = v.is_valid(data)
+    assert actual == expected, name
+    print(name, actual)
+p = dict(type="not a URI", title="Unavailable", status=503,
+         code="TEMPORARY", traceId="t-1")
+assert Draft202012Validator(schemas["Problem"]).is_valid(p)
+f = FormatChecker()
+# URI checker may require optional dependencies.
+if "uri" in f.checkers:
+    assert not Draft202012Validator(
+        schemas["Problem"], format_checker=f).is_valid(p)
+else:
+    print("URI checker unavailable; Problem.type not asserted")
+uuid_schema = {"type":"string", "format":"uuid"}
+assert Draft202012Validator(uuid_schema).is_valid("not-a-uuid")
+assert not Draft202012Validator(uuid_schema, format_checker=f).is_valid("not-a-uuid")
+print("UUID format: annotation vs configured checker OK")
+
+from urllib.parse import parse_qs
+assert parse_qs("state=PAID&state=PENDING") == {"state":["PAID","PENDING"]}
+assert parse_qs("state=PAID,PENDING") == {"state":["PAID,PENDING"]}
+for required in ([], ["note"]):
+    for typ in ("string", ["string","null"]):
+        s = dict(type="object", required=required,
+                 properties={"note":{"type":typ}})
+        assert Draft202012Validator(s).is_valid({}) == (not required)
+        assert Draft202012Validator(s).is_valid({"note":None}) == isinstance(typ,list)
+a = {"type":"object","required":["cardLast4"],"properties":{"cardLast4":{"type":"string"}}}
+b = {"type":"object","required":["iban"],"properties":{"iban":{"type":"string"}}}
+both = {"cardLast4":"1234","iban":"TEST"}
+assert Draft202012Validator({"anyOf":[a,b]}).is_valid(both)
+assert not Draft202012Validator({"oneOf":[a,b]}).is_valid(both)
+print("query decoding, presence/null, anyOf/oneOf OK")
+~~~
+
+本次在 Python 3.12.16、PyYAML 6.0.3、jsonschema 4.26.0 实测：上述 11 组 Order 断言、Schema 自检、query 解析、缺失/null 和组合校验全部通过。环境没有 URI format 可选检查器（即使启用 FormatChecker 也不强制 URI），因此 URI 检查分支未运行；UUID 检查器对非法字符串正常拒绝。未运行完整 OAS validator。
+
+实验同时回答一个陷阱：wrong-unit 被接受不是校验器 Bug，而是 integer 约束根本不知道订单数据库金额。下一步应以真实 fixture 验证 P10 的金额映射，而不是继续堆正则。
+
 
 ## 5. OpenAPI 治理：每一道检查提供什么证据
 
