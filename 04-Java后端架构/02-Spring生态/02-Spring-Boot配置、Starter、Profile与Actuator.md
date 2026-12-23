@@ -450,6 +450,67 @@ Profile 是一组被激活的配置/Bean 条件。比如 local 使用本地模�
 
 @Profile("!prod") 用来装配模拟支付很危险：生产忘传 prod 时，模拟实现反而生效。涉及真实扣款的模式宜显式选择，并对缺失/冲突拒绝启动。Profile 名称只是一种标签，不能替代“真实通道是否已配置”的校验。
 
+**Profile 是条件，不是 Spring Bean 的另一个 Scope。** 在容器解析配置时，`@Profile` 通过 ProfileCondition 查询 Environment 的活动/默认 Profile，决定是否注册对应定义。已创建 ApplicationContext 不会因为后来改了 active 字符串就重新注册全部 Bean；需构建新 Context 或专门机制。无活动 Profile 时使用默认 `default`（可配置 spring.profiles.default），不是“所有 Bean 都启用”。`@Profile("!prod")` 在无 active 默认情况下也匹配，故危险。语法：`@Profile({"local","integration"})` 是 OR；`@Profile("prod & !mock")` 是 AND+NOT；混用 & 与 | 应用括号明确分组，如 `prod & (eu | us)`。Profile 名称和表达式不同，配置 active 时传名字列表，不传逻辑式。
+
+模拟/真实通道需要恰好一个实现，不能仅凭默认 Profile 回退。以下独立实验不访问真实通道，返回模式字符串：
+
+~~~java
+package lab.profile;
+import org.springframework.context.annotation.*;
+
+@Configuration(proxyBeanMethods = false)
+public class Modes {
+    public interface PaymentMode { String name(); }
+    public record Checkout(PaymentMode mode) {}
+
+    @Bean @Profile("real-payment & !mock-payment")
+    PaymentMode real() { return () -> "real"; }
+
+    @Bean @Profile("mock-payment & !real-payment")
+    PaymentMode mock() { return () -> "mock"; }
+
+    @Bean Checkout checkout(PaymentMode mode) { return new Checkout(mode); }
+}
+~~~
+
+将 Modes.java 和 ModesTest.java 放入本章 Maven 工程 src/test/java/lab/profile/（位于 example 扫描包之外，避免影响前文应用入口），测试显式注册它。假定它被显式注册，Checkout 为 eager singleton，且没有其他 PaymentMode：
+
+| active | real 匹配 | mock 匹配 | Checkout |
+|---|---:|---:|---|
+| 无（default） | 否 | 否 | 缺依赖启动失败 |
+| real-payment | 是 | 否 | real |
+| mock-payment | 否 | 是 | mock |
+| real-payment,mock-payment | 否 | 否 | 缺依赖启动失败，禁止混用 |
+| observability | 否 | 否 | 缺依赖启动失败 |
+
+如果把表达式简化成两个正向条件，最后一组同时激活时会出现两个同类型候选，Checkout 仍失败但属于歧义；若此时给 real @Primary，应用反而默默启动，破坏模式互斥。也可在启动校验中直接检查组合并给人类可读错误，而不是依赖注入异常作为唯一反馈。业务安全模式还有环境身份/目标端点/权限独立校验，不能因 Profile 名叫 prod 就信任身份。
+
+测试（使用第三节相同 Maven 测试依赖，仅示范，未实际运行）：
+
+~~~java
+package lab.profile;
+import org.junit.jupiter.api.Test;
+import org.springframework.boot.test.context.runner.ApplicationContextRunner;
+import static org.assertj.core.api.Assertions.assertThat;
+
+class ModesTest {
+    private ApplicationContextRunner mode(String... names) {
+        return new ApplicationContextRunner().withUserConfiguration(Modes.class)
+            .withInitializer(ctx -> ctx.getEnvironment().setActiveProfiles(names));
+    }
+    @Test void modesAreExclusive() {
+        mode("real-payment").run(c ->
+            assertThat(c.getBean(Modes.Checkout.class).mode().name()).isEqualTo("real"));
+        mode("mock-payment").run(c ->
+            assertThat(c.getBean(Modes.Checkout.class).mode().name()).isEqualTo("mock"));
+        mode().run(c -> assertThat(c).hasFailed());
+        mode("real-payment", "mock-payment").run(c -> assertThat(c).hasFailed());
+    }
+}
+~~~
+
+ApplicationContextRunner 验证 ProfileCondition 对 Bean 装配的行为，不会自动解析 SpringApplication 的 profile group 文档。要验证 group，使用实际应用入口及 ConfigData。若属性类通过 @ConfigurationPropertiesScan 注册，可在属性类标 @Profile；通过 @EnableConfigurationProperties 则应在启用它的配置类标 Profile（Boot 3.5 文档边界）。
+
 ### 4.2 如何组合并防止组合爆炸
 
 ~~~yaml
@@ -471,6 +532,10 @@ payment:
 
 启动时用 --spring.profiles.active=production 激活逻辑组合。上面 group 在非特定 Profile 的普通文档中定义；第二段通过文档激活条件提供差异值，不在该段再次设置 spring.profiles.active。active、include、group 等激活入口应放在普通文档，避免 Profile 内再递归决定启用什么的混乱。
 
+**具体激活顺序：** 在上述普通文档再设 spring.profiles.active=mock-payment、spring.profiles.include=common，启动传 --spring.profiles.active=production。最高优先级 active 是 production（并非把 mock-payment 追加），include 加 common，group 展开为 production、real-payment、observability，同时保留 common；Mode 测试里的 Checkout 选 real。若高优先级 active 改成 mock-payment，production 组不会自动激活。include 每个属性来源可添加，不能套第2节普通 List 的“全量替换”规则；include 在 active 之前加入。group 名本身也是活动 Profile。无 active 时 default 生效，application-default 文件也可能加载；`spring.profiles.default=none` 只是将默认名称换成 none，不表示一个安全隔离策略。
+
+若把 spring.profiles.active、include、default 或 group 写入由 on-profile 激活的文档或 application-prod 文件，则 Boot 3.5 不支持此写法，可能在 ConfigData 处理时以 InvalidConfigDataPropertyException 拒绝，避免配置激活递归。多文档顺序也重要，后激活文档可覆盖前应用文档；如第2节所述，多个 Profile 同一组内后者优先。程序化 `SpringApplication#setAdditionalProfiles` 是额外激活而非覆盖普通 active 参数，实际集合作为启动诊断输入。
+
 这不是建议给每个环境复制所有键。公共值只定义一次；Profile 只保留差异。活动列表替换与 include 添加的意图也要区分，发布清单应记录最终活动组合，不能只记录其中一个标签。
 
 如果有四个彼此独立的开关，每个都有开/关，理论上已有 16 种组合。团队没有时间逐个验证时，就不应声称所有组合都可用。可收敛为少数受支持的部署模式，为每种模式建立上下文启动测试；对不支持的组合在启动时校验失败。动态放量用 Feature Flag，避免不断重启应用切 Profile。
@@ -480,6 +545,8 @@ payment:
 测试与生产即使使用相同镜像，也不能共享凭证。Secret Manager 是受控存储、授权、审计和轮换凭证的服务；它可以通过平台注入文件或专门客户端供应用读取。选文件还是直接拉取，要考虑启动依赖、轮换时效、权限、审计和故障时已有实例能否继续服务。
 
 生产 Secret 不应放浏览器页面、聊天、Git 仓库或示例 YAML。环境变量也不是绝对安全容器：诊断信息、进程环境或错误采集可能泄露。挂载文件则面临文件权限、备份和更新可见性问题；应按威胁模型选择，避免“外部化=安全”的等号。
+
+**轮换时序示例：** 3个实例 A/B/C 以 K1 创建连接客户端，Secret Manager 写 K2（假设提供方允许双密钥10分钟），平台把文件更新只改变磁盘字节。A 读到 K2但未重建客户端，B 已完成重建，C 尚未读取文件。此时撤销 K1 将使 A/C 新请求认证失败。将每批实例的凭证版本（非原值）和实际新连接认证成功作为确认条件：先启用 K2，分批重建并验证（失败则保留 K1且不扩大），在所有消费者迁移完成或隔离后才撤销 K1。若 K1 已确认泄露，安全处置可要求立即吊销，即使造成短时不可用；不能为保持可用性无限延长已泄露凭证。环境变量通常在进程创建时继承，外部修改部署对象不等于已运行 JVM 的 env 被改；文件挂载更新还取决于平台方式、读取频率和客户机重建。更多平台细节见[Secret 管理](../../06-CICD与DevOps/04-Infrastructure-as-Code与GitOps/04-Secret管理、密钥轮换与最小权限.md)，本节只解释应用消费边界。
 
 若密钥已经提交，删除文件不能撤回历史泄露，优先吊销/轮换凭证、检查访问记录，再按组织流程处理历史。轮换应支持新旧凭证短暂交叠并确认消费者已切换，避免在所有实例完成更新前就撤销旧凭证。
 
@@ -493,6 +560,59 @@ Starter 通常是方便引入一组依赖的入口；自动配置（Auto-configu
 
 通常把 org-http-spring-boot-autoconfigure 与 org-http-spring-boot-starter 分开：前者包含装配逻辑，后者汇集常用依赖。不是每个小库都必须拆成两包；当存在非 Spring 使用者、可选依赖或独立测试需求时，拆分更有价值。
 
+**依赖图与真正解析到的版本：** 假定团队发布两个虚构 artifact（不是实际中央仓库产品）：
+
+~~~text
+order-app
+  ├─ corp-http-spring-boot-starter:1.2
+  │    ├─ corp-http-spring-boot-autoconfigure:1.2
+  │    │    └─ http-adapter:1.4
+  │    └─ spring-boot-starter (version managed)
+  └─ analytics-client:3.0
+       └─ http-adapter:1.6
+~~~
+
+Maven 解析冲突时常按 nearest definition（离根近的声明优先，同深度按先声明顺序）选版本。这里 adapter 经 analytics 两跳、经 starter 三跳；如果没有 dependencyManagement 或直接声明，选择1.6。若组织 BOM 对 adapter 管理1.4，根项目导入 BOM，传递依赖可被管理为1.4；若分析方要求1.6新增的方法，运行可能出现 NoSuchMethodError（编译过不代表运行最终 jar 支持调用）。根应用直接声明显式1.6通常能覆盖管理默认版本。一个 BOM 不会把所有列出的依赖加入 classpath，仅供应版本约束。Boot parent 还提供插件管理等构建默认，单独导入 Boot BOM 不等价于 parent。
+
+仅作为 POM 结构示意的依赖管理（在没有 Boot parent 的 Maven 项目；组织虚构坐标需先发布才能解析）：
+
+~~~xml
+<dependencyManagement>
+    <dependencies>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-dependencies</artifactId>
+            <version>3.5.0</version>
+            <type>pom</type><scope>import</scope>
+        </dependency>
+        <dependency>
+            <groupId>example.corp</groupId>
+            <artifactId>corp-http-bom</artifactId>
+            <version>1.2</version>
+            <type>pom</type><scope>import</scope>
+        </dependency>
+    </dependencies>
+</dependencyManagement>
+<dependencies>
+    <dependency>
+        <groupId>example.corp</groupId>
+        <artifactId>corp-http-spring-boot-starter</artifactId>
+    </dependency>
+</dependencies>
+~~~
+
+BOM 内需实际管理 Starter 和 adapter 坐标，不然省略版本仍会报错。多个 BOM 管理同一 artifact 要检查 effective POM，不能假设后导入随意覆盖前一个；显式项目管理条目可用来解决冲突。Gradle 的 platform / enforcedPlatform 有自身约束/冲突规则（例如默认版本冲突处理不等于 Maven nearest），不要把两个构建工具的算法当成同一规范。
+
+~~~bash
+# 在实际有依赖的消费者实验目录执行，本文未运行
+mvn help:effective-pom
+mvn dependency:tree -Dverbose -Dscope=runtime
+# Gradle 项目对应：
+./gradlew dependencyInsight --dependency http-adapter --configuration runtimeClasspath
+~~~
+
+如果某库用 Maven optional 依赖，消费者不因传递依赖自动获得该 SDK；将必需依赖列于 Starter，将可选实现放到受 classpath condition 保护的模块。构建依赖图只能告诉“哪个 class 可用”，自动配置再决定“是否注册 Bean”，两阶段必须分开验证。
+
 ### 5.2 “允许覆盖”应该是有边界的契约
 
 Boot 3.5 的自动配置使用 @AutoConfiguration，并通过 META-INF/spring/org.springframework.boot.autoconfigure.AutoConfiguration.imports 列出配置类。类存在、属性启用等条件限制适用范围；@ConditionalOnMissingBean 让业务自定义同类型 Bean 时默认实现退让。这是主动设计的退让，不是开启同名 Bean 覆盖来碰运气。
@@ -501,9 +621,44 @@ Boot 3.5 的自动配置使用 @AutoConfiguration，并通过 META-INF/spring/or
 
 属性关闭和自定义 Bean 是两个独立路径：前者表达不用这个能力，后者表达用另一种实现。禁用追踪不应顺带禁用 TLS，关闭重试不应导致整个 HTTP 客户端消失。按能力划分 Starter，避免一个“万能组织 Starter”拉入数据库、消息队列、安全和所有 Web 栈，扩大依赖冲突、启动条件与升级影响面。
 
+**一个最小 Starter 交付契约（Boot 3.5）。** 假定组织有接口 PaymentHttpClient 和安全的默认实现 CorpPaymentHttpClient，配置属性 corp.http.enabled 控制是否提供默认实现，corp.http.read-timeout 独立于业务 payment.*。定义示意如下（接口与 SDK 实现为企业虚构类型，代码仅表达配置机制，不可直接执行；完整可编译的 AutoConfiguration/Runner 例见[前一章](01-IoC、DI、AOP、Bean生命周期与自动配置.md)）。
+
+~~~java
+@AutoConfiguration
+@ConditionalOnClass(name = "example.sdk.HttpTransport")
+@EnableConfigurationProperties(CorpHttpProperties.class)
+@ConditionalOnProperty(prefix = "corp.http", name = "enabled",
+    havingValue = "true", matchIfMissing = true)
+class CorpHttpAutoConfiguration {
+    @Bean
+    @ConditionalOnMissingBean(PaymentHttpClient.class)
+    CorpPaymentHttpClient paymentClient(CorpHttpProperties p) {
+        return new CorpPaymentHttpClient(p.getReadTimeout()); // 示例工厂
+    }
+}
+~~~
+
+含 SDK 直接类型引用的类应隔离到 class 条件保护的配置中（SDK 缺失时 JVM 可能在方法解析阶段报 NoClassDefFoundError；上章已详解）。autoconfigure jar 的 imports 文件含 `example.corp.CorpHttpAutoConfiguration`，Starter 的 POM 把 autoconfigure 与必要 SDK 加入消费方 classpath；配置处理器生成 spring-configuration-metadata.json 只用于 IDE/文档，条件与绑定不依赖它存在。若 imports 清单错，即使消费者解析到两个 jar、注解都写对，也不会由 @EnableAutoConfiguration 发现候选。将原 auto-config 类迁包时，Boot 3.5 支持 AutoConfiguration.replacements 记录旧全名=新全名（并更新 imports），避免既有 before/after/excludes 失效。
+
+| 依赖/属性/已有定义状态 | 预期 Bean 装配 | 具体测试 |
+|---|---|---|
+| SDK 存在，enabled 缺失，无用户实现 | 一个默认客户端 | ApplicationContextRunner + AutoConfigurations.of |
+| SDK 不在 classpath | 该配置不生效 | runner.withClassLoader(new FilteredClassLoader("example.sdk")) |
+| SDK 存在，enabled=false | 无默认，用户实现可存在 | withPropertyValues("corp.http.enabled=false") |
+| 自定义 PaymentHttpClient（有效候选）存在 | 仅用户实现，默认 Back-off | withBean(...), 检查引用身份 |
+| 已有同名 String bean | 类型条件并不会因此退让，可能注册冲突 | 查同名定义，不开覆盖修补 |
+| 配置启用且 read-timeout 非法 | 属性绑定/实例创建失败（需实际 CorpHttpProperties 约束） | 测试失败根因 |
+| imports 资源没被打进 jar | 普通 Boot app 根本未发现配置 | 独立消费工程，启动但不显式 import；查打包资源 |
+
+若 SDK 缺失同时业务必需 PaymentHttpClient，ApplicationContextRunner 隔离配置本身可正常启动但无 Bean，消费者反而应因缺依赖失败。不要只测 starter 单独启动便宣称业务应用可运行。
+
+**如何保持安全底线：** 自定义 Bean 通过退让绕开默认工厂，例如直接引入自己的 SDK；不能声称 Starter 上的 TLS 默认配置仍自动应用到该 Bean。需在消费方集成测试用受控证书和测试服务器确认失败证书被拒绝、无敏感头输出，必要时由出口网络/服务认证与策略独立约束。将默认重试、连接寿命、指标命名定义为契约并测试，而非只测 bean 数量。
+
 ### 5.3 怎样升级而不让默认值制造事故
 
 教学例子：Starter 从“支付调用不自动重试”改为“所有失败重试两次”。技术上只是默认值变化，业务上却可能重复扣款。即使请求超时，远端也可能已经完成扣款；没有业务幂等键、去重存储及结果查询，不能把超时解释为没执行。库作者应把语义变化当作行为兼容性变化，发布迁移说明，必要时用显式 opt-in 方式引入。
+
+具体变更：1.2 中一次 submit(orderId=42) 最多调用支付一次；1.3 默认 retry=2 意味着最多额外尝试两次，总计3次。若第一次 100ms 已扣款、响应在网络中丢失，调用方 2s 抛超时，然后第二次无幂等键再次扣款；即使最终 HTTP 200，账本可能已有两笔。若用同一商户+订单幂等键且支付方在与扣款一致的边界持久去重，后续请求才有机会取得原结果或等待同一结果。无此协议时超时为 UNKNOWN，应查单/对账，不能盲目自动重试。连续故障下100个请求每秒→最多300次 outbound attempts/s（不计上层重试），比仅改一个默认值严重得多。将新功能默认禁用、明确 opt-in、限制总 deadline，然后用可控测试服务器模拟“提交成功但响应丢失”验证；不对真实资金试验。
 
 升级验证至少覆盖：类路径缺失时不装配、不启用时不装配、默认只产生一个实现、自定义实现能退让、非法属性会失败、关键指标与敏感字段处理仍有效。ApplicationContextRunner 是启动小型应用上下文的测试工具，适合验证这些条件；端到端网络行为仍需真实客户端与测试服务器验证，容器能启动不等于重试和超时正确。
 
@@ -536,11 +691,90 @@ management.endpoint.health.probes.add-additional-paths=true
 
 Boot 3.5 默认只通过 HTTP/JMX 暴露 health，但不要把默认暴露范围当作永久组织策略。写出白名单并在升级时检查更可控。heapdump、线程、Bean 清单等诊断能力可能包含内存数据、代码路径和拓扑，临时开放要有期限、授权、审计和撤销步骤。对值进行 Sanitization（脱敏）也不等于响应完全无敏感信息，属性名和来源可能暴露内部设计。
 
+**从 endpoint 定义到 HTTP 路由。** Boot 的 web endpoint 发现器读取可用 Endpoint 及其操作，根据 ID、base path 和参数建立映射；开启 actuator 依赖不等于任意 URL 存在。自定义 `@Endpoint(id="labstatus")` 的 `@ReadOperation` 通常映射 GET，`@WriteOperation` POST，`@DeleteOperation` DELETE（若支持对应暴露技术）；`@Selector` 参数可参与路径。例如 loggers 的 GET /actuator/loggers/ROOT 是读当前日志级别，POST 同路径可改变级别（会影响生产日志量和敏感内容，本文不执行写操作）。access=read-only 只允许读操作，不是把请求身份变成只读角色；none 会使 endpoint 不可用，通常连相关自动配置 Bean 都不注册。max-permitted 是全局上限，覆盖单端点更宽的设置。
+
+| Boot 3.5 配置变更（假设依赖齐全） | 结果 |
+|---|---|
+| access.default=none、health.access=read-only、include=health,info | health 可映射，info 未 opt-in，不会仅因 include 就可用 |
+| info.access=read-only + include=health,info | info 可映射，但访问仍取决于安全链 |
+| 再加 web.exposure.exclude=info | exclude 优先，HTTP info 无映射；JMX 是否可访问另看 JMX 配置及启用状态 |
+| endpoint.loggers.access=unrestricted、max-permitted=read-only | 即使 loggers 被暴露，修改日志的写操作也被全局上限禁止 |
+| 把 base-path 改 /manage | 常规路径随之变 /manage/health；附加主端口 /livez 是另一个映射 |
+| endpoint.env.access=read-only 但不将 env 暴露 | 仍无法经 HTTP 取得 env；不是授权失败，与 show-values 无关 |
+
+Boot 3.5 控制端点可用性用 access（升级旧版 enabled 配置要核对版本），HTTP/JMX exposure 是独立维度；JMX 还需要 JMX 支持本身启用及访问控制。若设置管理独立端口9091，则常规管理路径在该 port，`management.server.address` 可在端口独立时绑定受控地址（如只允许本机 agent 的127.0.0.1），不是任意网络集群都适合 loopback；Kubelet 若访问 Pod IP 就无法访问那个 loopback 端口。端口没有加密/认证的魔法，需限制 Service/Ingress/防火墙与身份。
+
+当端点不可用时，未匹配 URL 的请求可能被通用安全链先拒绝（401/403），也可能到 handler 后404；仅看1次匿名404/401不能确定 access/exposure 的具体原因。授权用户也需测试端点布尔可用性、响应内容，而非仅凭HTTP码做全链判断。
+
 ### 6.2 自定义安全链时最容易遗漏什么
 
 当应用已有 SecurityFilterChain，不能继续假设 Boot 会替自己补全 Actuator 保护。应为管理请求明确设计匹配范围和权限，并保证其余业务请求有另一条覆盖规则。只创建“匹配管理端点”的安全链，可能留下未被任何链保护的路径。
 
 例如允许平台匿名探测最小健康响应，但 info 需要运维角色；对管理端点设置更高优先级匹配，再为业务流量设置完整认证授权。若在主业务端口开放 /livez、/readyz，也要单独考虑这些路径，它们不能只靠 /actuator/** 规则推断得到保护或放行。必须通过实际请求验证匿名、普通用户、运维三类访问结果。
+
+**可操作的 Servlet 示例：** 在第三节工程的独立副本中增加 `spring-boot-starter-web`、`spring-boot-starter-actuator`、`spring-boot-starter-security` 三个依赖（Boot parent 管理版本），采用6.1配置，另在 src/main/java/example/ManagementSecurity.java 放入以下配置。使用受控身份来源提供普通用户和 OPS 角色；最小教学运行可用 Boot 默认 UserDetailsService，设置用户名、角色 OPS、通过环境变量注入临时密码（非生产凭证），实际业务要改独立授权规则。代码只展示只读管理和探针隔离，剩余请求在实验中全部拒绝，不是应用的完整鉴权实现。
+
+~~~java
+package example;
+import org.springframework.boot.actuate.autoconfigure.security.servlet.EndpointRequest;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.core.annotation.Order;
+import org.springframework.security.config.annotation.web.builders.HttpSecurity;
+import org.springframework.security.web.SecurityFilterChain;
+import static org.springframework.security.config.Customizer.withDefaults;
+
+@Configuration(proxyBeanMethods = false)
+public class ManagementSecurity {
+    @Bean @Order(1)
+    SecurityFilterChain management(HttpSecurity http) throws Exception {
+        return http.securityMatcher(EndpointRequest.toAnyEndpoint())
+            .authorizeHttpRequests(auth -> auth
+                .requestMatchers(EndpointRequest.to("health")).permitAll()
+                .anyRequest().hasRole("OPS"))
+            .httpBasic(withDefaults())
+            .build();
+    }
+
+    @Bean @Order(2)
+    SecurityFilterChain application(HttpSecurity http) throws Exception {
+        return http.authorizeHttpRequests(auth -> auth
+                .requestMatchers("/livez", "/readyz").permitAll()
+                .anyRequest().denyAll())
+            .httpBasic(withDefaults())
+            .build();
+    }
+}
+~~~
+
+第一条链通过 securityMatcher 限定范围，管理链接和可用端点优先；第二条没有 securityMatcher，兜住其余请求。授权规则 requestMatchers 不是同义于 securityMatcher。SecurityFilterChain 自定义后 Boot 的默认 actuator 安全自动配置会退让；若删除第二条，未匹配第一条请求的保护就不能靠 Boot 补全。WebFlux 需要 SecurityWebFilterChain + ServerHttpSecurity + 对应的 reactive EndpointRequest API，不照搬上面的 Servlet 类型。具体上下文/匹配器及鉴权细节见[Spring Security](05-Spring-Security、OAuth2、OIDC与方法级鉴权.md)。
+
+给定 port 8080 + 9091 且允许本机两个连接，读者在隔离环境实际验证。以下均为**预期**，未在本环境执行；健康组状态假定为 UP，身份库已配置 OPS/普通身份，HTTP Basic 在本机非生产实验使用，生产经 TLS 和真实认证。
+
+~~~bash
+curl -i http://127.0.0.1:9091/actuator/health
+curl -i http://127.0.0.1:9091/actuator/info
+curl -i -u ops http://127.0.0.1:9091/actuator/info
+curl -i -u viewer http://127.0.0.1:9091/actuator/info
+curl -i http://127.0.0.1:8080/livez
+curl -i http://127.0.0.1:8080/readyz
+curl -i -u ops http://127.0.0.1:9091/actuator/env
+~~~
+
+`curl -u ops` 会提示输入密码，避免在命令参数中留真实凭证；只有 ops 已注册且 ROLE_OPS 才能通过。viewer 若未建立身份会401而不是权限拒绝。验证表：
+
+| 请求 |预期|
+|---|---|
+| 9091 health 匿名、状态 UP | 200，最小 status，不返回 details |
+| 9091 info 匿名 | 401（HTTP Basic challenge） |
+| 9091 info OPS | 200（可能为空 JSON），未授权普通身份则403 |
+| 8080 livez/readyz 匿名 | 就绪/存活状态确定200或503等；不是所有阶段都能连接 |
+| 9091 env 即使 OPS | 未映射，不能得到 env 内容；因兜底链可能403，非必404 |
+| 8080 普通业务未授权 | 实验兜底拒绝，生产改为完整业务政策 |
+
+还需通过实际入口从未受信网络请求 9091 验证不可达，以及确认 ingress 不把 /livez 等转发给无关客户端。分别校验安全链选择与路径，而不是凭端口猜。
+
+对 env/configprops，show-values=never 保持值隐藏（通常 `******`）；when-authorized 还需合适 endpoint roles 及认证授权，未配置 roles 时所有已认证身份可能被视为授权显示值；always 会改变值可见性，不会自动放开 HTTP endpoint。不要通过开 always 排查密钥。JMX 与 HTTP 的身份机制不同；也要审查返回的属性名和 origin、响应缓存及诊断存档。heapdump、logfile 不因 env 脱敏就变安全。
 
 不要为了让一个写端点返回成功而全局关闭 CSRF（跨站请求伪造保护）。浏览器带 Cookie 的会话可能被恶意页面利用；应按具体认证方式、客户端类型和端点隔离设计保护。管理写操作本来就比只读诊断风险更高，能不开放就不开放。对于 WebFlux，应使用相应的响应式安全链 API，不能复制 Servlet SecurityFilterChain 代码假设可用。
 
@@ -551,6 +785,44 @@ Boot 3.5 默认只通过 HTTP/JMX 暴露 health，但不要把默认暴露范围
 Prometheus 采集需要相应 Micrometer registry 依赖并受控暴露 prometheus 端点；只打开 metrics 不会自动建立采集链路。标签（Tag）是按维度区分时间序列的键值，如通道类型或结果分类。把订单号、用户 ID、完整请求 URL 当标签会造成高基数：每个独特组合都可能新增序列，消耗应用和监控存储资源。身份信息应放在受控日志或追踪上下文，指标保留有限分类。
 
 监控本身也有成本。高频昂贵健康检查、无限维度和过多管理请求都可能挤占业务资源。指标必须服务于具体判断，例如“支付超时增加是否伴随连接池等待增长”，而不是收集越多越好。
+
+**一次 Micrometer 记录是怎样变成观测的？** MeterRegistry 存储 Meter 的 identity（名称加标签集合），Boot 自动装配 Spring 管理的 registry，Actuator metrics 读取其中数据。向 registry 注册相同 name/tags 会复用对应 Meter（同 ID 类型冲突/标签差异需按 registry 规则处理），不是每请求自动创建一个独立 Counter。代码（片段，假设依赖 actuator、普通业务对象持有 registry）：
+
+~~~java
+Counter approved = registry.counter("payment.attempts", "result", "approved");
+Counter timeout = registry.counter("payment.attempts", "result", "timeout");
+Timer paymentLatency = registry.timer("payment.latency", "channel", "standard");
+AtomicInteger inFlight = new AtomicInteger(0); // 必须由长寿命组件持有强引用
+Gauge.builder("payment.inflight", inFlight, AtomicInteger::get).register(registry);
+
+// 每次实际 attempt 完成时按分类 increment；仅用于教学记录固定样本
+approved.increment();
+paymentLatency.record(Duration.ofMillis(100));
+timeout.increment();
+paymentLatency.record(Duration.ofMillis(900));
+~~~
+
+输入两次 attempt（100ms成功、900ms timeout），Counter approved=1 timeout=1，Timer count=2、totalTime=1s、平均500ms；Gauge 是访问时的当前数量而非所有历史值，若两请求都退出后读 inFlight=0，并不能说明没有出现过并发；如 T1/T2 都开始后读是2，完成一项后是1。真实代码应在 finally decrement 并确保每次开始/完成配对。Counter 进程重启清零，监控应根据区间增量/速率处理 reset；Timer 已有计数，不要无意双计。max、percentile 等统计可能是时间窗口值，启用 histogram/percentile 由 registry 与配置决定，并非默认就有准确 p99；服务端直方图估计值与精确样本分位数不同。
+
+在6.1白名单**显式新增** metrics/prometheus 的 read-only access 与 web include，同时将相应服务身份授权（上述 OPS 是教学管理角色），并添加 `io.micrometer:micrometer-registry-prometheus` 依赖。预期观察（未执行）：
+- GET /actuator/metrics/payment.attempts?tag=result:approved 查询计数 Approved；URL tag 编码按实际客户端。
+- GET /actuator/metrics/payment.latency?tag=channel:standard 取 count、total-time 等可用 statistics（metrics JSON 单位依 meter）；不传 tag 时可能聚合多个标签，不能把聚合均值当某通道均值。
+- GET /actuator/prometheus 得到 exposition 格式样本，Prometheus server 还要配置独立 scrape target、身份、TLS、周期和留存策略，并在监控端建立 rate/histogram_quantile 等查询。仅开启端点不产生历史数据，更不会自动告警。
+- Timer name 在 Micrometer registry 用点分隔，Prometheus 导出会规范化名称及单位、产生 count/sum 等系列；不要拿 /metrics 内部名称直接作为 PromQL 指标名。
+
+配置示例（选用3.5的属性模型）：
+
+~~~properties
+management.endpoint.metrics.access=read-only
+management.endpoint.prometheus.access=read-only
+management.endpoints.web.exposure.include=health,info,metrics,prometheus
+management.metrics.distribution.percentiles-histogram.payment.latency=true
+management.metrics.distribution.slo.payment.latency=100ms,500ms,2s
+~~~
+
+Histogram bucket 是累计阈值计数，假设只演示阈值100ms/500ms/2s/+Inf，样本100ms、900ms 对应累积1/1/2/2；可按实例累加桶做近似分位，不能直接把每实例p99取平均。实际开启 histogram 后 registry 可能发布额外默认 buckets，数量与实现/配置有关。
+
+**高基数有可算的成本。** 4个 channel × 3种 result × 20个 instance=240种 meter ID/实例标签组合（每实例12个），若某 Timer 每组合导出20个 bucket 加 count/sum（教学假设），监控侧约240×22=5280条时间序列；若再引入每实例10,000个 orderId 且均组合出现，则数量上界增长约10,000倍。即使组合稀疏，每个独特 orderId 仍可产生新序列，指标很难做统计。可通过有限枚举将未知值归入 other，在 Boot 中注册 `MeterFilter.maximumAllowableTags("payment", "channel", 4, MeterFilter.deny())` 约束防御上限（超过时相应 meter 被拒绝，不是自动聚合为 other；需记录监控完整性）。不要将秘密或 PII 作为 tag。业务事件详情进入有权限的日志/trace；分布式监控设计详见[Metrics、Tracing 与告警](../../05-微服务架构/05-服务治理与可观测性/02-Metrics、Tracing、OpenTelemetry与告警设计.md)。
 
 ## 7. Liveness、Readiness 与启动：探针执行的是处置策略
 
