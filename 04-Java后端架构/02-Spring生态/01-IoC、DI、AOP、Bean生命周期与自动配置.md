@@ -454,6 +454,21 @@ Boot3.5的自动配置类使用@AutoConfiguration，通过META-INF/spring/org.sp
 
 自动配置应放独立包且通过导入发现，不依赖宽泛组件扫描；不要让库擅自扫描消费者整个应用。依赖传递是Starter的职责之一，默认Bean及条件是Auto-configuration的职责，两者可以分模块发布，也可在简单库内组织。
 
+**一次实际装配决策如何从jar走到BeanDefinition（Boot3.5.0源码对应）。** `@SpringBootApplication`组合SpringBootConfiguration（配置类）、EnableAutoConfiguration（导入默认配置）和ComponentScan（通常从启动类包向下）。启动类 `demo.app.Main` 的扫描不会天然扫到独立库 `demo.notify`；自动配置可以完全不在扫描范围。
+
+~~~text
+@EnableAutoConfiguration
+    -> AutoConfigurationImportSelector (DeferredImportSelector)
+        -> ImportCandidates读取各jar的*.AutoConfiguration.imports
+        -> 去重、处理exclude、预过滤、排序/分组导入
+    -> ConfigurationClass解析及条件
+        -> 已可见的用户定义 / 类路径 / Environment
+        -> 注册匹配的自动配置及@Bean定义
+    -> 正常Bean生命周期/依赖解析
+~~~
+
+DeferredImportSelector意味着自动配置导入通常在普通配置处理后，从而提供user-bean先于默认定义的退让机会。不是所有条件在同一阶段一次性执行：class条件可能提前预过滤，Bean条件取当时已处理的定义，配置类或工厂方法也可各自判断；这不是运行时每来一个请求重新查询jar。ImportSelector负责选择导入类，不会直接完成所有对象实例化。Boot3.5的@AutoConfiguration本身使用`@Configuration(proxyBeanMethods=false)`，默认不拦截配置方法间调用，因此@Bean参数装配更合适。显式排除可用`@SpringBootApplication(exclude=SomeAutoConfiguration.class)`或`spring.autoconfigure.exclude`；排除的是自动配置，不等于删除用户注册Bean。
+
 ### 7.2 条件判断的输入与时机
 
 ConditionalOnClass检查相关类可用，ConditionalOnProperty检查配置值，ConditionalOnMissingBean在条件评估可见定义范围内决定是否补默认Bean。条件匹配不是随运行流量每次重算，改配置也不等于已存在对象自动热切换。
@@ -462,15 +477,102 @@ MissingBean与配置处理顺序有关；自动配置应遵守相关顺序机制
 
 类路径条件包围的方法若在签名中直接引用不存在的可选类，类加载可能在预期条件生效前遇到问题。可隔离到受条件保护的嵌套配置，并使用适当的name形式等方式，按Boot文档验证。不能只加一个OnClass就认为任意引用位置安全。
 
+**条件真值表。** 以8节 `@ConditionalOnProperty(prefix="demo.notify", name="enabled", havingValue="true", matchIfMissing=true)` 和 `@ConditionalOnMissingBean(Notifier.class)` 为例，假设没有其他条件，应用先注册用户配置：
+
+| Environment有效值 | 已有默认候选Notifier | 注册默认LoggingNotifier? | 原因 |
+|---|---|---|---|
+| 无enabled属性 | 0 | 是 | matchIfMissing=true |
+| true 或 TRUE | 0 | 是 | havingValue大小写不敏感 |
+| false | 0 | 否 | 属性不匹配 |
+| treu 或空值（显式存在） | 0 | 否 | 不是true；matchIfMissing不救错误值 |
+| true | 1 | 否 | 缺失条件不匹配，退让 |
+| false | 1（用户自有） | 否 | 关闭默认配置，不删除用户实例 |
+| true | 2 | 否 | 已存在；OrderService单值注入仍需消歧 |
+
+若省去havingValue（默认空字符串），属性存在且值不是false时通常就匹配，所以"treu"也会被视为启用；不要把它当布尔解析/校验。若name数组指定多个属性，则每个都必须满足。以上按Boot3.5.0 OnPropertyCondition源码核查。MissingBean按类型检查时会忽略某些非autowire/default候选（3.5源定义），默认SearchStrategy.ALL考虑父容器；使用 `search=SearchStrategy.CURRENT` 才限制当前Context。比如父容器已注册Notifier，默认条件可能退让；CURRENT时子容器可补默认，实际注入仍需处理父子可见性。具体类型、name、ignored属性的条件约束不同，不应把“存在任意对象”当作所有MissingBean规则。
+
+**类路径条件不能靠方法签名事后拦住类链接。** 设SDK类 `vendor.SdkClient` 为可选依赖。如果外层配置类直接声明 `@Bean @ConditionalOnClass(SdkClient.class) SdkClient client()`，JVM/反射解析该类的方法时可能已需要解析SdkClient，缺包先出现NoClassDefFoundError。将有直接类型引用的代码放受条件保护的独立嵌套类：
+
+~~~java
+@AutoConfiguration
+class OptionalSdkAutoConfiguration {
+    @Configuration(proxyBeanMethods = false)
+    @ConditionalOnClass(name = "vendor.SdkClient")
+    static class SdkOnly {
+        @Bean
+        @ConditionalOnMissingBean(vendor.SdkClient.class)
+        vendor.SdkClient sdkClient() {
+            return new vendor.SdkClient(); // 假设SDK提供无参构造；教学片段
+        }
+    }
+}
+~~~
+
+当SDK不存在，外层仍可被加载和分析，嵌套配置的class条件先否决；存在则走工厂方法及类型条件。真实SDK构造参数按库API，不能编译/运行此虚构SDK片段。Boot类级条件可通过ASM读取注解元数据而不加载可选类；组合元注解另需关注name形式。建议将可选类型引用保持在隔离配置内，并用实际依赖及FilteredClassLoader验证。
+
 ### 7.3 Back-off不等于同名覆盖
 
 自动配置提供默认实现，应用显式声明同类型Bean时默认配置退让（Back-off），是可预期的扩展点。不要混成“允许同名Bean定义后者覆盖前者”；同名冲突和缺失条件判断是两回事，覆盖设置还可能受Boot配置限制。
 
 例如企业提供Notifier实现，默认LoggingNotifier不注册；若同时给两个企业实现，应让应用明确Qualifier/Primary或设计策略集合，而不是自动配置偷偷选择最后一个。扩展契约越清楚，升级和排障成本越低。
 
+在应用注册 `@Bean("notifier") String marker() {return "marker";}` 时，类型条件看不到Notifier，默认方法仍尝试注册Bean名notifier。Boot3.5默认禁止同名定义覆盖，因此可能直接触发BeanDefinitionOverrideException而非退让。改用户Bean名、修契约或为定义设计合理名称；不要将 `spring.main.allow-bean-definition-overriding=true` 当修复所有冲突的通用方式。另一个误区是用户定义 `@Bean Object enterprise() {return new EnterpriseNotifier();}`，定义阶段返回类型Object无法充分暴露Notifier信息，MissingBean可能误判并补默认；若确需该扩展，工厂返回EnterpriseNotifier具体类型（或至少Notifier接口）。用户定义后续两个实现仍由第3节候选规则解决。
+
+配置顺序场景：AutoConfigA和AutoConfigB都补Notifier，假设B应该是默认更优选择，如果A先登记默认，B的MissingBean可能退让；设置A `@AutoConfiguration(after=B.class)` 表达定义次序，A看到B的定义才退让。然而A的其它Bean是否在B的对象实例化之后，仍由构造依赖或DependsOn决定，不是after属性能保证。若用户注册自己的Notifier，两个默认都应退让；测试矩阵应覆盖三种组合。
+
 ## 八、一个完整的最小自动配置设计
 
-以下分文件片段按Boot3.5、Framework6.2、Java17+组织，不是可直接复制到一个Java文件的完整工程。包为demo.notify，需Boot自动配置、配置属性相关依赖；验证使用spring-boot-test及测试依赖。省略构建文件不代表依赖自动存在。
+
+以下是一个可供读者独立组装/运行的最小Maven工程，固定Boot3.5.0（Framework6.2系列，由Boot依赖管理确定实际patch），Java17+。本环境没有Maven/Spring依赖，Spring实验和测试只做静态核对、未执行；不要把预期输出当作实测。所有文件放入新的实验目录，不必启动真实网络服务。
+
+~~~text
+notify-demo/
+  pom.xml
+  src/main/java/demo/notify/Notifier.java
+  src/main/java/demo/notify/LoggingNotifier.java
+  src/main/java/demo/notify/NotifyProperties.java
+  src/main/java/demo/notify/NotifyAutoConfiguration.java
+  src/main/resources/META-INF/spring/org.springframework.boot.autoconfigure.AutoConfiguration.imports
+  src/test/java/demo/notify/NotifyAutoConfigurationTest.java
+  src/test/java/demo/consumer/DiscoverySmokeTest.java
+~~~
+
+~~~xml
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+    <parent>
+        <groupId>org.springframework.boot</groupId>
+        <artifactId>spring-boot-starter-parent</artifactId>
+        <version>3.5.0</version>
+        <relativePath/>
+    </parent>
+    <groupId>demo</groupId>
+    <artifactId>notify-demo</artifactId>
+    <version>1.0-SNAPSHOT</version>
+    <properties><java.version>17</java.version></properties>
+    <dependencies>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-configuration-processor</artifactId>
+            <optional>true</optional>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-test</artifactId>
+            <scope>test</scope>
+        </dependency>
+    </dependencies>
+</project>
+~~~
+
+这是实验库/测试工程，非可部署Web应用，无需Boot重打包插件；`mvn test`会解析依赖，编译并运行测试，`mvn package`可生成普通库jar（含imports资源）。如果环境无依赖仓库访问就会在依赖解析失败，不代表Bean装配错误。生产需使用维护中的patch版本和相应安全升级策略，固定3.5.0仅为可重复的机制基线。
+
 
 ### 8.1 契约与默认实现
 
@@ -527,7 +629,7 @@ import org.springframework.context.annotation.Bean;
 public class NotifyAutoConfiguration {
     @Bean
     @ConditionalOnMissingBean(Notifier.class)
-    Notifier notifier(NotifyProperties properties) {
+    LoggingNotifier notifier(NotifyProperties properties) {
         if (properties.getPrefix() == null || properties.getPrefix().isBlank()) {
             throw new IllegalArgumentException("demo.notify.prefix must not be blank");
         }
@@ -539,6 +641,8 @@ public class NotifyAutoConfiguration {
 消费者可用demo.notify.enabled=false关闭这一默认能力；这意味着依赖必需Notifier的应用仍需自定义实现，否则启动应失败，不能“关闭就默认业务不需要”。prefix在默认Bean创建时校验，不是所有可能场景的全局配置验证；若要求不论是否back-off都校验，可用合适的配置属性校验并测试。
 
 @EnableConfigurationProperties注册属性绑定。属性类与使用它的Bean分开，便于文档和测试；复杂属性应有单位、默认值、验证、敏感标记和升级兼容策略，不能用几十个随意的@Value字符串散落业务中。
+
+此处返回具体LoggingNotifier而条件显式使用Notifier.class：工厂定义暴露足够类型元数据，用户只需实现接口即可触发退让。若省略条件参数、不带其它条件限制，@Bean方法的返回类型会成为默认匹配目标；此时具体返回类型可能只检查LoggingNotifier，用户的EnterpriseNotifier未能退让，这正是需要显式声明替换契约的原因。
 
 ### 8.3 发现清单与元数据
 
@@ -594,7 +698,55 @@ class NotifyAutoConfigurationTest {
 
 这些测试检验默认存在、显式替换、关闭和错误配置四条边界，不能只测“容器启动成功”。因为直接指定AutoConfigurations，它不证明jar候选清单打包和消费者真实发现已正确；还应有使用实际Starter的独立消费应用烟测，检查资源清单、类路径缺失、升级和管理端暴露。
 
-本次环境无javac/Maven和Spring依赖，以上Java及测试未实际编译运行，已人工检查导入、Bean类型、条件与预期。不能把测试代码存在宣称为测试通过，也不把日志默认实现说成真实消息投递。
+本次环境无独立javac/Maven命令及Spring依赖，以上基于Spring的Java及测试未实际编译运行，已人工检查导入、Bean类型、条件与预期。不能把测试代码存在宣称为测试通过，也不把日志默认实现说成真实消息投递。
+
+### 8.5 独立消费入口检验“被发现”而不是强行导入
+
+上述ContextRunner只验证被明确选中的配置。再添加下列测试：消费方位于与库不同的包，不声明 `@Import(NotifyAutoConfiguration.class)`、不扫描库包，让EnableAutoConfiguration自己读取imports资源。
+
+~~~java
+package demo.consumer;
+import demo.notify.Notifier;
+import org.junit.jupiter.api.Test;
+import org.springframework.boot.SpringBootConfiguration;
+import org.springframework.boot.WebApplicationType;
+import org.springframework.boot.autoconfigure.EnableAutoConfiguration;
+import org.springframework.boot.builder.SpringApplicationBuilder;
+import static org.assertj.core.api.Assertions.assertThat;
+
+class DiscoverySmokeTest {
+    @SpringBootConfiguration
+    @EnableAutoConfiguration
+    static class ConsumerApp {}
+
+    @Test void importsResourceIsDiscovered() {
+        try (var ctx = new SpringApplicationBuilder(ConsumerApp.class)
+                .web(WebApplicationType.NONE)
+                .properties("demo.notify.enabled=true",
+                        "demo.notify.prefix=smoke")
+                .run()) {
+            assertThat(ctx.getBeansOfType(Notifier.class)).hasSize(1);
+            ctx.getBean(Notifier.class).send("example");
+        }
+    }
+}
+~~~
+
+预期：正常启动，无网络Web端口，取到唯一LoggingNotifier并打印 `smoke: notification accepted`。移除imports资源再clean test，ContextRunner四项可能仍成功，因为它直接导入配置；DiscoverySmokeTest则找不到Notifier并失败。它验证真实Boot候选发现（测试类路径资源），不证明最终发布jar正确打包；用 `mvn clean package` 后 `jar tf target/notify-demo-1.0-SNAPSHOT.jar` 检查imports路径，并在单独消费方工程依赖该jar进行烟测。若同名资源在别的jar中或测试环境注入额外定义，需要隔离测试，一次只改一个前提。这里所有Spring/Maven命令仍未执行。
+
+完整验证矩阵（预期，不是假装运行结果）：
+
+| 测试输入 | 预期可观察结果 |
+|---|---|
+| 默认ContextRunner | 单个Notifier，类型LoggingNotifier |
+| withBean("customNotifier", Notifier.class, () -> custom) | 仅custom，引用身份一致 |
+| enabled=false | 没有默认Notifier |
+| prefix为空且默认创建 | Context startup failure，IllegalArgumentException根因 |
+| imports存在 / 移除后clean | 消费入口分别发现 / 无默认Notifier |
+| 用户同时提供两个合格Notifier，业务需一个 | 默认退让；业务必须消歧否则依赖失败 |
+| 可选SDK缺失、受保护配置 | 仅SDK子配置不注册；其他部分正常 |
+
+条件评估只说明装配路径，无法替代真实发送、数据库事务、WebScope、权限等业务测试。
 
 ## 九、最小代理实验：理解自调用而不是只背结论
 
@@ -636,6 +788,108 @@ public class ProxyBoundaryDemo {
 outer经代理计一次，目标内部inner直接调用不经过代理；随后从外部调用proxy.inner再计一次。业务输出两次，拦截总数2，不是3。此实验未运行，结果是按代理语义推导；真实@Transactional还需启用基础设施、真实事务管理器并用数据库回滚结果验收。
 
 类上/方法上写注解只是元数据；代理工厂、切面识别、匹配条件和调用边界缺一不可。排查不能只截图注解证明“Spring坏了”。
+
+### 9.1 无依赖的实际Java实验：代理调用与完成时刻
+
+上面的Spring ProxyFactory仍未运行。为了不把原理仅停留在文字，另用JDK自己的动态代理验证可执行的基础机制，并对手动DI和Future完成行为做断言。注意：这是JDK实验，不是Spring AOP/Bean生命周期或Boot测试；Spring实现仍以其源码和文档核验。
+
+保存为 PlainJavaBoundaryLab.java：
+
+~~~java
+import java.lang.reflect.*;
+import java.util.*;
+import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicInteger;
+
+public class PlainJavaBoundaryLab {
+    interface Notifier { void send(String msg); }
+    record OrderService(Notifier notifier) {
+        void submit(long id) { notifier.send("order=" + id); }
+    }
+    public interface Work {
+        void outer();
+        void inner();
+        void fail();
+    }
+    static final class Target implements Work {
+        public void outer() { inner(); }
+        public final void inner() { System.out.println("business"); }
+        public void fail() { throw new IllegalStateException("failed"); }
+    }
+    public static void main(String[] args) {
+        List<String> sent = new ArrayList<>();
+        new OrderService(sent::add).submit(42);
+        if (!sent.equals(List.of("order=42"))) throw new AssertionError(sent);
+        System.out.println("manual DI=" + sent);
+
+        AtomicInteger hits = new AtomicInteger();
+        Work target = new Target();
+        Work proxy = (Work) Proxy.newProxyInstance(Work.class.getClassLoader(),
+            new Class<?>[]{Work.class}, (p, method, argv) -> {
+                hits.incrementAndGet();
+                System.out.println("enter " + method.getName());
+                try {
+                    return method.invoke(target, argv);
+                } catch (InvocationTargetException e) {
+                    throw e.getCause();
+                } finally {
+                    System.out.println("exit " + method.getName());
+                }
+            });
+        proxy.outer();
+        proxy.inner();
+        if (hits.get() != 2) throw new AssertionError(hits.get());
+        try {
+            proxy.fail();
+            throw new AssertionError("exception swallowed");
+        } catch (IllegalStateException expected) {
+            System.out.println("caught=" + expected.getMessage());
+        }
+        if (hits.get() != 3 || Target.class.isInstance(proxy))
+            throw new AssertionError();
+        System.out.println("hits=" + hits.get() + ", proxyIsTarget=false");
+
+        CompletableFuture<String> future = new CompletableFuture<>();
+        AtomicInteger completions = new AtomicInteger();
+        future.whenComplete((v, e) -> {
+            completions.incrementAndGet();
+            System.out.println("completion=" + (e == null ? v : "error"));
+        });
+        if (completions.get() != 0) throw new AssertionError();
+        System.out.println("returned incomplete future");
+        future.complete("ok");
+        if (completions.get() != 1) throw new AssertionError();
+    }
+}
+~~~
+
+命令（JDK11+ source launcher，实验使用OpenJDK21且record语法需Java16+）：
+
+~~~bash
+java -Xmx128m PlainJavaBoundaryLab.java
+~~~
+
+实际运行于Debian OpenJDK 21.0.13.1 (build 21.0.13.1+2-1-deb13u1-Debian)，退出码0，输出：
+
+~~~text
+manual DI=[order=42]
+enter outer
+business
+exit outer
+enter inner
+business
+exit inner
+enter fail
+exit fail
+caught=failed
+hits=3, proxyIsTarget=false
+returned incomplete future
+completion=ok
+~~~
+
+解析：manual DI把消息写入测试List，不依赖容器。Work接口代理把调用交给InvocationHandler，outer内目标调用inner仍是目标自身，日志只有enter outer一次；第二次外部inner即使实现方法final仍由接口代理拦截。目标是final class也不影响JDK代理，因为代理实现Work而非继承Target。第三次fail在method.invoke时以InvocationTargetException包装，实验重新抛出cause使调用者获得真正业务异常，finally仍执行。没有unwrap时，调用方可能看到反射包装或UndeclaredThrowableException（取决于异常与接口声明），不应由监控切面默默吞异常。最后Future返回时尚未完成；whenComplete回调在complete("ok")后才执行。这里使用手动完成、无睡眠时序依赖，并不证明生产Future在同一线程执行。
+
+此实验验证纯Java的对象/接口/异常/完成信号机制，可帮助理解Spring代理设计；没有实际验证Spring自动代理创建器、CGLIB及其拦截链、容器生命周期、事务资源或异步框架集成。
 
 ## 十、启动、代理与条件装配的排障流程
 

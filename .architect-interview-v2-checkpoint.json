@@ -3,11 +3,11 @@
   "path": "04-Java后端架构/02-Spring生态/01-IoC、DI、AOP、Bean生命周期与自动配置.md",
   "base_commit_sha": "4d1f5be9e2cb12d761f18544b75fb436c283c699",
   "base_blob_sha": "03274021847b8545b8fc8294720ee58a9007444e",
-  "draft_blob_sha": "23a58d29ee0b3dc88d4ce105d4d657dcc3074b1a",
+  "draft_blob_sha": "7a7313b591b8be9fd2f96d31bdf032d34e55d991",
   "run_token": "v2-2026-12-23T02:33:49.003Z-uj4mk1ix7s",
   "lease_epoch": 6,
-  "checkpoint_seq": 3,
-  "previous_checkpoint_commit_sha": "1e4435e4f5283b2d0b57a82bea95c9b3423f0382",
+  "checkpoint_seq": 4,
+  "previous_checkpoint_commit_sha": "10232355dc72391b144461faf903da8ef8625e97",
   "knowledge_units": [
     {
       "id": "U1",
@@ -60,14 +60,18 @@
     {
       "id": "U7",
       "title": "Boot条件、自动配置导入、退让与可选类型",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "Boot 3.5.0 AutoConfigurationImportSelector/OnPropertyCondition/ConditionalOnMissingBean/AutoConfiguration 源码及官方3.5指南核验；导入阶段、属性真值表、父容器、可选类型、同名冲突和顺序"
+      ]
     },
     {
       "id": "U8",
       "title": "自动配置例子、构建/测试与诊断",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "保留原Notifier示例与ContextRunner 4测试；增加固定版本最小Maven工程及imports发现消费测试，配置开关和明确失败边界，Spring/Maven未运行"
+      ]
     },
     {
       "id": "U9",
@@ -83,8 +87,8 @@
     }
   ],
   "pending_issues": [
-    "U7–U10待整改；Spring运行依赖缺失，源码及独立JDK实验需要明确区分；来源链接待补"
+    "U9实际实验记录已写入，仍需完成排障；U10面试/全章验收、来源链接"
   ],
-  "next_action": "Boot条件决策、完整消费测试、JDK实验与排障、面试及全章复核",
+  "next_action": "第十/十一节诊断与选型完善、面试跟进、来源、全章复核",
   "final_review": "PENDING"
 }
