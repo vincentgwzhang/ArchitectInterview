@@ -3,23 +3,27 @@
   "path": "04-Java后端架构/03-API设计/01-REST资源建模、HTTP语义与状态码.md",
   "base_commit_sha": "b6e0b9a4c258e398e9e05c4ab302cf01121549eb",
   "base_blob_sha": "72dd8c14fbaf88b751bf33610af221a7753a05d6",
-  "draft_blob_sha": "72dd8c14fbaf88b751bf33610af221a7753a05d6",
+  "draft_blob_sha": "5115321c33443b5db039b708abd0375e4c836a1c",
   "run_token": "v2-2026-12-23T12:35:23.708Z-tpr40en1oz",
   "lease_epoch": 11,
-  "checkpoint_seq": 1,
-  "previous_checkpoint_commit_sha": null,
+  "checkpoint_seq": 2,
+  "previous_checkpoint_commit_sha": "d99cb96b740de51dd6a060ee1585c56d17fa22d0",
   "knowledge_units": [
     {
       "id": "U1",
       "title": "REST 约束、资源身份、表述、URI 与命令",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "REST 六约束/URI/表述/协商、租户归属和 DTO、订单状态机具体场景；Fielding ch5、RFC9110 核验"
+      ]
     },
     {
       "id": "U2",
       "title": "方法、安全/幂等、PUT/PATCH 操作推演",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "逐个方法及 Safe/Idempotent；PUT/Merge Patch/JSON Patch 同初始状态、反例、原子失败、章节交叉引用；RFC9110/5789/7396/6902 核验（待实验部分将在末节记录）"
+      ]
     },
     {
       "id": "U3",
@@ -47,9 +51,9 @@
     }
   ],
   "pending_issues": [
-    "原文定义准确但多个核心知识单元缺具体输入与状态变化；需强化方法、状态、协议交互、条件/缓存与失败推演",
-    "需补实际隔离实验与完整面试追问、核验来源"
+    "状态与异步契约需推演",
+    "条件、缓存、安全、错误、面试与实验待完善"
   ],
-  "next_action": "先整改 §§1–3",
+  "next_action": "整改 §§4–7",
   "final_review": "PENDING"
 }

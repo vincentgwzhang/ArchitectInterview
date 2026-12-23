@@ -2,81 +2,136 @@
 
 > 本章以 RFC 9110（HTTP Semantics）、RFC 9111（HTTP Caching）、RFC 9457（Problem Details）为协议基线，PATCH 格式分别注明。HTTP/1.1 报文用于展示语义，不代表 API 只能运行在 HTTP/1.1。所有订单场景和参数均为教学设计，不是实际项目经历。
 
-## 1. REST 的价值：把业务契约建立在可共享的语义上
+## 1. REST 的约束、资源和 HTTP 消息
 
-REST（Representational State Transfer，表述性状态转移）是一组架构约束，不是“路径用名词、响应是 JSON”的同义词。它强调客户端与服务器分离、无状态交互、可缓存性、统一接口、分层等；完整 REST 还包括通过超媒体表达可用交互。很多工程中的所谓 REST API 实际是资源导向的 HTTP API，应准确说明采用了哪些约束，而不因没有超媒体就无法设计可靠接口。
+REST（Representational State Transfer，表述性状态转移）是 Fielding 在 2000 年论文中描述的分布式超媒体架构风格，不是 JSON over HTTP 的同义词。具体约束及其后果：
 
-资源（Resource）是系统提供身份和交互边界的概念，例如订单、取消申请、导出任务。表述（Representation）是某时刻向调用者提供的可交换数据，如 JSON；它不是数据库行的原样复制。资源身份、内部存储与表述结构解耦，才能在更换数据库、拆分服务、增加字段时保持契约稳定。
+| 约束 | 机制与取舍 |
+|---|---|
+| Client-Server | 客户端掌握交互状态，服务端管理资源；前端可替换而无需更改订单存储 |
+| Stateless | 每次请求提供理解该操作所需的上下文；不依赖上一次请求在某台进程中留下的隐式会话状态，便于负载均衡，但可能重复传输信息 |
+| Cache | 响应表达可否复用及新鲜期；减少网络和源站开销，代价是陈旧与隔离问题 |
+| Uniform Interface | 用资源标识、表述操作、自描述消息、超媒体驱动交互，使客户端和中间层不必了解内部实现；代价是通用接口未必像专用 RPC 一样高效 |
+| Layered System | 客户端不必知道实际后端位于哪台机器，代理可负责路由或缓存；增加跳数、故障定位难度 |
+| Code on Demand（可选） | 服务端可向客户端传送可执行代码（如浏览器脚本），增加扩展能力，也使行为审查困难 |
 
-无状态不是服务端不能保存订单或会话数据，而是请求处理不依赖调用者省略的会话上下文来理解这次操作；客户端应携带必要请求信息和凭证。HTTP 应用可以使用 Session，但要说明这与严格 REST 无状态约束的关系，而不能用“我没有进程内变量”证明协议无状态。
+**先分清四个对象**：
 
-贯穿例子：电商订单可创建、查询、取消；取消可能触发库存释放和退款。业务目标是调用方能判断“操作是否完成、失败怎样恢复、重试会不会重复副作用”。方法、状态码与 Header 应服务于这个目标。单独把 /cancelOrder 改名为 /cancellations，并不会自动提供这些保证。
-
-## 2. 资源建模：从身份、生命周期和不变量决定 URI
-
-### 2.1 集合、成员与关系
-
-~~~http
-POST /orders
-GET /orders/ord-42
-GET /customers/cus-7/orders
-POST /orders/ord-42/cancellations
-GET /orders/ord-42/cancellations/can-9
+~~~text
+客户端持有 URI /orders/ord-42
+    -> GET + Accept: application/json
+API 解析身份、权限、选择表述
+    -> 领域对象 {id: ord-42, tenant: A, state: PAID, version: 7}
+    -> 存储行 orders(id, owner, state, total_cents, version)
+    <- 200 + Content-Type + ETag + JSON 表述
 ~~~
 
-/orders 是订单集合，POST 表示由服务端按此资源语义处理创建请求；/orders/ord-42 是已识别成员；客户下的订单集合表达受客户范围约束的查询。路径可用复数名词是常见约定，不是 HTTP 规范硬性要求；真正重要的是一致的身份、方法和响应契约。
+资源（Resource）是可寻址的概念、身份和交互边界；URI 是标识；Representation 是某时刻、某权限和内容协商下可交换的状态信息；Entity 是业务/存储实现。一个 URI 可以先后对应不同状态，也可同时有不同表述（JSON、HTML、不同语言）。把订单从关系表迁到文档库不必改变 URI。相反，商品改名一般不应改变其稳定 ID。
 
-嵌套深度应反映有意义的所属关系，不必把数据库外键链全部展开。若明细不能脱离订单存在，/orders/{id}/items 合理；若商品有独立身份与生命周期，应有独立 /products/{id}。多层路径会放大客户端对内部模型的依赖，也增加转移归属时的 URI 稳定性问题。
+HTTP 请求包括 method、target、headers、可选 content；响应包括 status、headers 和按语义允许的 content。以相同 URI 做媒体协商：
 
-URI 中出现 tenantId 或 customerId 不代表授权已经成立。必须验证当前主体是否可在该范围操作，并确认路径父子关系真实存在。否则调用者可把自己的客户 ID 与别人的订单 ID 拼在一起绕过范围检查。
+| 请求 | 服务端行为（假定只支持 JSON 和 HTML） | 结果 |
+|---|---|---|
+| GET /orders/ord-42 + Accept: application/json | 序列化 JSON | 200，Content-Type: application/json |
+| GET 同 URI + Accept: text/html | 生成 HTML | 200，Content-Type: text/html |
+| GET 同 URI + Accept: application/xml | 契约选择拒绝无法满足的媒体偏好 | 406 |
+| POST /orders + Content-Type: text/plain | 创建接口仅处理 JSON | 415 |
 
-### 2.2 把复杂动作建模成资源，还是 Command Endpoint
+Accept 表示偏好的**响应**媒体，Content-Type 描述消息当前的**内容**，两者互不替代。JSON 与 HTML 需要独立的强验证器；若可缓存，应考虑 Vary: Accept。规范允许服务端在无法满足 Accept 时忽略偏好或给 406，本 API 选择后者。
 
-取消不是简单修改 status 字段：可能需要理由、操作者、时间、退款状态和拒绝原因。建模取消申请资源有助于跟踪生命周期、查询结果与审计。创建申请成功可以是 201，但它只表示“申请资源已创建”；订单取消是否完成由申请状态表达，不能让客户端误解。
+**无状态推演**：请求 1 到节点 A 读取订单，请求 2 带凭证、订单 ID 和待取消原因到节点 B；B 从共享存储读取状态并校验即可。若请求 2 只带“取消上一张订单”，依赖 A 的内存变量，即使 B 正常也无法理解。共享 Session 可降低粘性路由要求，但若请求依赖服务端保存的会话上下文，仍不满足严格 REST stateless 约束。订单、任务和授权数据持久化不与无状态冲突：它们是资源及权限状态，而非隐藏的对话步骤。
 
-若动作极简单、没有独立生命周期，明确的命令端点也可以合理，例如 POST /orders/{id}/cancel。它采用资源导向 API 的工程折中，应文档化幂等与失败语义。不要为了名词纯度凭空创建五层空资源，也不要把所有业务动作都变成可任意覆盖 status 的 PATCH。
+超媒体（Hypermedia as the Engine of Application State, HATEOAS）：例如在 PAID 状态返回 self、cancel 链接及受约定的 rel、方法、输入媒体类型；SHIPPED 时不提供 cancel 而提供 return。客户端懂这些关系而不是从订单 ID 拼硬编码取消 URL。少一个链接不等于安全（恶意客户端可以直接发请求）；服务端仍执行状态与权限判断。只返回 JSON 和固定 URI 的工程 API 可以可靠，但应诚实称资源导向 HTTP API，不假称完全符合 REST。
 
-建模要保护不变量：已发货订单不能按普通规则直接取消；允许取消时，订单状态、取消记录与待发布事件需在可证明的一致性边界协调。HTTP 表达不能代替数据库事务、幂等键和补偿流程。
+## 2. 从订单身份和生命周期推导资源建模
 
-### 2.3 表述与输入模型不要直接等同 Entity
+### 2.1 集合、成员、关系与所有权
 
-创建订单输入只允许商品、数量、配送信息等可写字段；订单 ID、价格计算结果、所有者、审计字段由服务端决定。否则直接把 JSON 绑定持久化 Entity，可能允许调用者修改 ownerId 或 totalPrice，这叫过度绑定风险。
+以下虚构初始数据贯穿本章：
 
-读取表述可以按角色隐藏敏感字段，但要设计缓存隔离。身份相同资源的不同语言、媒体类型、权限视图可能是不同表述；ETag 和缓存键也必须与实际表述一致。内部数据库 version 可辅助构造验证器，但不能不加分析把它当作所有视图的强 ETag。
+| 资源 ID | tenant / customer | 状态 | version | 备注 |
+|---|---|---|---:|---|
+| ord-42 | A / cus-7 | PAID | 7 | p-1 两件，共 2000 分 |
+| ord-43 | A / cus-8 | SHIPPED | 5 | 已交付配送 |
+| ord-99 | B / cus-9 | PAID | 3 | 与 A 隔离 |
 
-## 3. HTTP 方法：安全、幂等与业务副作用
+约定认证后的 principal 为 A/cus-7，仅能访问自己订单（租户员工管理权限另行定义）。
 
-### 3.1 Safe 不表示服务器什么都不能改变
+| 请求 | 解析和检查 | 结果 |
+|---|---|---|
+| POST /orders | 在 A/cus-7 下创建新 ID | 新订单 Location |
+| GET /orders/ord-42 | 根据 ID 查询并校验 A/cus-7 | 200 |
+| GET /customers/cus-7/orders | 校验客户范围，查询该客户集合 | 200，列表只包含 ord-42（过滤前） |
+| GET /customers/cus-7/orders/ord-43 | 子资源实际所属 cus-8，父子关系不匹配 | 404（契约选择隐藏） |
+| GET /orders/ord-99 | tenant 不匹配 | 404，即使 ID 可猜到 |
+| GET /orders/ord-42/items/item-1 | 明细仅在订单范围内存在 | 先校验父订单，再查属于此订单的 item |
 
-安全（Safe）方法表示客户端没有请求改变业务状态。GET 可以产生访问日志、统计或缓存填充，这些附带行为不使它变成业务写接口。GET 不应用于扣款、删除、确认收货等动作，因为浏览器、爬虫、链接预取和缓存可能自动触发读取。
+集合与成员 URI 不是数据库表名；用复数名词只是惯例。若商品 p-1 作为独立资源，以 /products/p-1 暴露；删除订单不能等同删除商品。子资源有独立身份时避免仅因外键存在而强行嵌套；例如客户转移归属后仍可保持 /orders/ord-42 稳定。任何别名/父路径都应解析到同一订单并按真实归属授权，不能以路径拼接当验权。
 
-HEAD 获取与 GET 相对应的响应元数据而不返回响应内容，适合检查资源/缓存信息；服务端不应为 HEAD 执行业务写入。OPTIONS 可描述通信能力，但不是身份认证或业务授权替代品。即使路径名看起来只读，也必须检查其实际实现是否改变业务状态。
+### 2.2 业务命令还是生命周期资源？
 
-GET 请求体没有普遍定义的语义，代理和客户端支持不一致。不要依赖 GET Body 传递关键过滤条件；普通过滤用 Query，大而敏感的复杂查询可设计 POST 查询资源/搜索接口，同时明确其缓存和副作用规则。
+订单状态机（简化，教学）：
 
-### 3.2 Idempotent 不表示响应必须相同
+~~~text
+PENDING -> PAID -> SHIPPED
+    |        |
+    +-------> CANCELLED
+              （PAID 取消则可能还有 refund=PENDING）
+~~~
 
-幂等（Idempotent）关注重复相同请求的预期作用与执行一次相同，而不是每次状态码、时间戳或日志都一样。DELETE 第一次删除成功返回 204，再次返回 404，目标仍是不存在，并不因此违反幂等性。协议也允许每次写审计日志等附带动作，业务关键效果仍需受控。
+ord-42 处于 PAID。一次取消不仅改状态，还要记录 reason、申请 ID、操作者与退款结果。选择 POST /orders/ord-42/cancellations 创建申请；GET /orders/ord-42/cancellations/can-9 读取申请。若已 SHIPPED，普通取消须拒绝（409），即使请求格式正确。申请独立生命周期让客户端能区分“申请已创建”“取消已生效”“退款完成”。如果只是关闭本地 UI 配置而无独立过程，可以用 PUT/PATCH 属性；如果动作很简单而没有独立身份，用 POST /orders/{id}/cancel 也合理，不必为了名词纯度制造空资源。具体差别是是否需要持久的独立对象、是否能查询、重试怎样识别同一命令。
 
-幂等方法便于在连接断开、响应丢失时考虑重试，但不保证任何重试都安全：调用方仍应尊重前提条件、并发变化、重试预算与具体契约。重复 DELETE 不能实现成“每调用一次退款一次”，否则目标状态虽相同，业务副作用却错了。
+不能让调用者直接 PATCH {"status":"CANCELLED"} 就跳过退款和订单状态机。即使接口采用 PATCH，也必须验证允许的状态转换，并在本地事务中协调订单状态、记录和待发布事件。事务外的支付或库存系统另有失败语义，HTTP 的方法名不会提供跨系统原子性。
 
-| 方法 | 常见意图 | 安全 | 协议幂等属性 | 主要边界 |
-|---|---|---|---|---|
-| GET/HEAD | 读取表述/元数据 | 是 | 是 | 不执行用户请求的业务写操作 |
-| PUT | 在指定 URI 创建或替换可写表述 | 否 | 是 | 不偷偷改成累加操作 |
-| PATCH | 按补丁文档修改 | 否 | 不保证 | 由格式和操作决定是否幂等 |
-| POST | 按目标资源语义处理输入 | 否 | 不保证 | 创建、命令等需业务幂等设计 |
-| DELETE | 移除目标 URI 与当前功能的关联 | 否 | 是 | 不等同物理清除全部历史数据 |
+### 2.3 Request DTO、Response DTO 和 Entity 分离
 
-### 3.3 PUT 与 PATCH 必须说明“完整”和“部分”的范围
+合法创建输入：{"items":[{"productId":"p-1","quantity":2}]}。反例：额外传入 {"ownerId":"cus-9","tenant":"B","totalCents":1,"state":"PAID"}。若直接将 JSON 映射为 Entity 并 save，可能导致越权和价格篡改。正确定义输入白名单；本接口选择拒绝未知/不可写字段（400），而非采用输入的价格。服务端从 principal 得到租户/所有者，用可信商品价格计算 2000 分、生成订单 ID，初始状态 PENDING。响应按权限选择字段，客服视图和客户视图可以不同，数据库 version 相同也不自动意味着能用同一个强 ETag。字段级授权同样适用于 PATCH 路径和嵌套对象。
 
-PUT 的客户端选择目标 URI，例如 PUT /preferences/current 替换该资源的可写配置。若资源不存在且允许创建，成功可返回 201；替换已存在资源可返回 200 或 204。完整替换针对定义好的可写表述，不意味着客户端必须写服务端 ID、计算字段或内部存储列；缺失可写字段如何处理要在契约中说明。
+## 3. HTTP 方法：操作语义怎样约束客户端和服务端
 
-PATCH 不是任意 JSON 天然获得“只更新非 null 字段”。JSON Merge Patch（application/merge-patch+json）对对象字段进行合并，null 表示移除成员，数组通常整体替换；如果业务必须区分“字段存在且值为 null”和“删除成员”，它不总是合适。
+### 3.1 Safe 与 Idempotent 是两条独立维度
 
-JSON Patch（application/json-patch+json）是一组 add、remove、replace、move、copy、test 操作，通过路径描述修改。向数组末尾 add 元素重复执行可能重复追加，故不能默认幂等。服务端还需限制可修改路径、操作数量和展开成本，不能让补丁修改租户/价格/权限字段。
+安全（Safe）描述请求的预期语义是读取，而非用户请求业务写入。GET 产生访问日志、统计、缓存填充等附带行为是允许的。GET /orders/ord-42/cancel 若实际发起退款，浏览器预取或搜索爬虫打开链接就可能取消订单，因此不应使用 GET。CSRF 防护和鉴权依然必要，但并不能改变 GET 的语义。
 
-PATCH 文档的应用应遵循原子性要求，不能第三步失败却悄悄保留前两步的部分变更；这通常需要业务与事务实现配合。涉及并发编辑时应结合 If-Match，而不是仅因请求字段少就认为不会丢更新。
+幂等（Idempotent）比较重复相同请求的**预期作用**与执行一次相同，而非响应字节或状态码相同。例如初始 /drafts/d-1 存在，第一次 DELETE 204，第二次 404，最终均不存在；审计可写两条，但如果删除同时每次重复退款 2000 分，则业务期望效果未幂等。若两次 DELETE 中间另一个用户用同 URI 新建对象，第二次可能删除新对象；这不是对无其他干预状态的幂等推导，需用条件请求保护具体版本。
+
+| 方法 | 预期行为 | Safe | 协议幂等属性 |
+|---|---|---|---|
+| GET | 读取表述 | 是 | 是 |
+| HEAD | 与 GET 对应元数据，不传响应内容 | 是 | 是 |
+| OPTIONS | 询问通信能力，可能有 Allow、Accept-Patch | 是 | 是 |
+| PUT | 指定目标 URI 创建或替换可写表述 | 否 | 是 |
+| DELETE | 移除 URI 与功能/当前表述的关联，不必物理清除历史 | 否 | 是 |
+| POST | 按目标资源定义处理输入（创建、命令、搜索等） | 否 | 不保证 |
+| PATCH | 应用补丁文档 | 否 | 不保证 |
+
+HEAD 可以返回与 GET 相同的 Content-Length（若提供，必须对应假想 GET 的内容长度），不能据此再读取正文。OPTIONS 与 CORS 预检可能使用同一方法，但 OPTIONS 成功不代表当前主体获得写权限。GET Body 没有普遍定义语义，代理/服务器可能拒绝或忽略，也存在请求走私相关互操作风险；过滤条件用 Query，超长复杂检索可设计 POST /order-searches，注明是否产生资源、缓存和重试契约。不把秘密放在 Query。
+
+幂等允许客户端在通信失败时考虑自动重试，但需要有限次数、总时限和业务状态保护。默认不自动重试非幂等请求，除非能确认其真实语义幂等或能判断原请求从未执行。GET / HEAD 可能缓存，PUT/DELETE 响应不可缓存；POST 响应仅在明确新鲜度且满足 Content-Location 等条件时可缓存并用于后续 GET/HEAD，不能直接用缓存 POST 响应省去再次 POST 的执行。PATCH 缓存特殊条件见 RFC 5789；不要默认缓存写响应。
+
+### 3.2 PUT、Merge Patch、JSON Patch：同一初始数据，改动结果不同
+
+教学资源 /preferences/current 当前可写状态（不含只读 id/version）：
+
+~~~json
+{"theme":"dark","nickname":"Ana","alerts":{"email":true,"sms":false},"tags":["a"]}
+~~~
+
+契约：PUT 是完整替换，theme 和 alerts 为必填，nickname/tags 可缺省（默认移除/空数组）；PATCH 采用显式媒体类型，完整验证结果后才提交。
+
+| 输入（每行从初始状态独立开始） | 结果/理由 |
+|---|---|
+| PUT + application/json + {"theme":"light"} | 422，缺 alerts，不做部分更新 |
+| PUT + {"theme":"light","alerts":{"email":false,"sms":true}} | 200 或 204，theme=light，nickname 不存在，alerts 被替换，tags=[]；再执行一次仍是该预期状态 |
+| PATCH + application/merge-patch+json + {"alerts":{"sms":true},"nickname":null} | email 保持 true，sms=true，删除 nickname，theme/tags 不变 |
+| Merge Patch + {"tags":["b"]} | 整个数组变为 ["b"]，不是追加或逐项合并 |
+| JSON Patch + [{"op":"add","path":"/tags/-","value":"b"}] | 一次 ["a","b"]，两次 ["a","b","b"]；不是幂等 |
+| JSON Patch + [{"op":"replace","path":"/theme","value":"light"}] | 两次均 theme=light（路径持续存在时），该具体操作幂等 |
+| JSON Patch + [{"op":"replace","path":"/theme","value":"light"},{"op":"test","path":"/alerts/email","value":false}] | 第 2 步失败，整个 PATCH 不提交，theme 仍 dark |
+
+Merge Patch 对对象递归合并，null 意味着移除成员；不能用它表达“设置 JSON 成员为显式 null”而非删除。非对象补丁会替换整个目标值，本 API 对根类型仍做校验。JSON Patch 是有顺序的操作数组：add、remove、replace、move、copy、test；路径用 JSON Pointer，数组尾部用 /-，路径中的 ~ 和 / 字符分别转义成 ~0 和 ~1。test 仅检查补丁内的指定值；整个补丁须原子应用（包括不向并发 GET 暴露中间结果）。如果服务端先写 theme 再检查 test，在检查失败后仍保留 theme，就违反 PATCH 原子性。需要临时副本/事务及最终原子提交。限制允许路径、操作数、内容体积和展开后的资源大小。
+
+PUT 是客户端选择 URI 的替换/创建；不存在且允许创建可返回 201，已存在成功返回 200 或 204；不要求客户端写只读 ID、计算字段。重复相同完整替换与 POST /orders（由服务端分配新 ID）不同。部分更新也会有竞态：两人都基于 tags=["a"] 替换数组为 ["a","b"] 和 ["a","c"]，最后一个覆盖前一个，PATCH 不自动合并并发。第 6 节用 If-Match 与原子版本检查解决。分页、批量与更多补丁设计见 [本目录 02](02-分页、过滤、排序、批处理与部分更新.md)，这里仅讲 HTTP 语义及基本行为。
 
 ## 4. 状态码不是装饰：表达调用方下一步该做什么
 
