@@ -2569,7 +2569,9 @@
       "wip_branch": "architect-interview/v2-wip/8a5e46e72a8d1f64",
       "run_token": "v2-2026-12-23T12:35:23.708Z-tpr40en1oz",
       "lease_epoch": 11,
-      "lease_until": "2026-12-23T12:50:23.708Z"
+      "lease_until": "2026-12-23T12:53:55.294Z",
+      "last_checkpoint_commit_sha": "c423bca20f4ab65692f8cf525784b485f9133f57",
+      "last_checkpoint_seq": 2
     },
     "lease_epoch": 11,
     "lease_duration_seconds": 900,
