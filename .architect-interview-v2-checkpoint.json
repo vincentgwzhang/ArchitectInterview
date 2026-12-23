@@ -3,11 +3,11 @@
   "path": "04-Java后端架构/03-API设计/01-REST资源建模、HTTP语义与状态码.md",
   "base_commit_sha": "b6e0b9a4c258e398e9e05c4ab302cf01121549eb",
   "base_blob_sha": "72dd8c14fbaf88b751bf33610af221a7753a05d6",
-  "draft_blob_sha": "5115321c33443b5db039b708abd0375e4c836a1c",
+  "draft_blob_sha": "06a73de49286f717c861836623d620f9716fe1c6",
   "run_token": "v2-2026-12-23T12:35:23.708Z-tpr40en1oz",
   "lease_epoch": 11,
-  "checkpoint_seq": 2,
-  "previous_checkpoint_commit_sha": "d99cb96b740de51dd6a060ee1585c56d17fa22d0",
+  "checkpoint_seq": 3,
+  "previous_checkpoint_commit_sha": "c423bca20f4ab65692f8cf525784b485f9133f57",
   "knowledge_units": [
     {
       "id": "U1",
@@ -28,14 +28,18 @@
     {
       "id": "U3",
       "title": "HTTP 状态与创建/取消状态机",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "保留原状态码，补请求层级、具体 Header、1xx/3xx、订单创建/取消/退款时序和失败分支；RFC9110/6585 核验"
+      ]
     },
     {
       "id": "U4",
       "title": "条件请求与并发写、缓存求值",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "强弱比较表、If-Match/If-None-Match/*、条件优先级、CAS SQL、Age/Vary/s-maxage 逐秒推演、失效与负缓存；RFC9110 §13 和 RFC9111 §3–5 核验"
+      ]
     },
     {
       "id": "U5",
@@ -51,9 +55,9 @@
     }
   ],
   "pending_issues": [
-    "状态与异步契约需推演",
-    "条件、缓存、安全、错误、面试与实验待完善"
+    "Error/Security/结果未知的可推演场景待补",
+    "完整面试与可运行验证待做"
   ],
-  "next_action": "整改 §§4–7",
+  "next_action": "整改 §§8–15，实测协议及原子更新，全文验收",
   "final_review": "PENDING"
 }
