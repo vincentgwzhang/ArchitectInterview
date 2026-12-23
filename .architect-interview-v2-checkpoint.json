@@ -3,11 +3,11 @@
   "path": "04-Java后端架构/03-API设计/05-REST、GraphQL、gRPC与异步API的选择.md",
   "base_commit_sha": "1f569932a36c4fdff75d443d92ae0de6685f7e87",
   "base_blob_sha": "68ca896b7896d06ac6dd24eaa4220e46b9c5a581",
-  "draft_blob_sha": "058dca846be2af5cbb8c769bc613b2d9834d9cf3",
+  "draft_blob_sha": "378b428356e22c7396b394c9c7bc27058cb0ba71",
   "run_token": "v2-2026-12-23T20:33:44.860Z-1fmuxterubcj",
   "lease_epoch": 15,
-  "checkpoint_seq": 5,
-  "previous_checkpoint_commit_sha": "8930340adecede5adf88a1895fdafbbe40315888",
+  "checkpoint_seq": 6,
+  "previous_checkpoint_commit_sha": "bc1963e7cc63b172403abe016b960c70c9227bf3",
   "knowledge_units": [
     {
       "id": "U1",
@@ -63,20 +63,27 @@
     {
       "id": "U6",
       "title": "选型矩阵、组合迁移、故障定位（六–七节）",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "6–7节以构造的250ms目标、5请求依赖图、4ms编码差额、开票积压和SLO推导协议选择与条件变化；保留原成本/版本/治理实质",
+        "具体权限/单位/失败/重试/消费者兼容迁移测试，影子流量1100/s与分层诊断表",
+        "本章范围与6条跨章节交叉引用对照当前tree，避免重复平台部署"
+      ]
     },
     {
       "id": "U7",
       "title": "面试与自测、官方来源与整章最终验证（八–十一节）",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "整章11个主节及全部原有知识主题、原有10道自测答案保留；6组明确面试练习及连续追问",
+        "逐节检查机制、输入输出、参数变更、失败语义、选型和来源；原先仅结论处就地深化，引用可选",
+        "23个围栏全部配对、5个JSON代码块均解析、9条相对链接均存在、标题无重复；24条来源链接；表格列检查通过",
+        "Python 3.12.16 loopback HTTP、批对齐/拆批、Varint与帧、SQLite3.55.0 rollback与去重、PyYAML6.0.3引用解析实际通过；区分未运行GraphQL/gRPC/Java/broker/真实CDN与规范推演",
+        "修订验证汇总，不宣称完整集成或负载测试；题目非官方真题"
+      ]
     }
   ],
-  "pending_issues": [
-    "U6 选型/组合/故障",
-    "U7 整章验收（含验证说明更新）"
-  ],
-  "next_action": "第六七节量化选型与故障定位，再改面试题和验证汇总，整章最终检查。",
-  "final_review": "PENDING"
+  "pending_issues": [],
+  "next_action": "整章V2验收通过，核验最新默认分支租约和base blob后原子发布。",
+  "final_review": "PASSED"
 }
