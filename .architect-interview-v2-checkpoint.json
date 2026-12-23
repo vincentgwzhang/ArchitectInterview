@@ -3,11 +3,11 @@
   "path": "04-Java后端架构/01-Java核心与JVM/05-GC算法、内存泄漏、性能分析与JVM调优.md",
   "base_commit_sha": "e43996d3151ba55976166314d958cbfa3da78af4",
   "base_blob_sha": "2199fa005420611ce1e99732c61152d07608488c",
-  "draft_blob_sha": "bc90afb1f5e18ffe8eb57346831b33a575686802",
+  "draft_blob_sha": "85789227c99e21ad0a099cf930a362ee38944623",
   "run_token": "v2-2026-12-23T00:38:41.178Z-8z4z0acmtzj",
   "lease_epoch": 5,
-  "checkpoint_seq": 4,
-  "previous_checkpoint_commit_sha": "43cc662cc931cb398cd5afb542374a56b6d61bcc",
+  "checkpoint_seq": 5,
+  "previous_checkpoint_commit_sha": "f006efbb3310621a36a5b387d95bd8041b09a5f3",
   "knowledge_units": [
     {
       "id": "U1",
@@ -84,13 +84,13 @@
     {
       "id": "U10",
       "title": "面试追问、自测、来源和整章验收",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "逐节核对原16章主题均保留、结构未变，压缩含混验证说明；机制题、配置/状态推演、失败及连续追问与13题自测答案；相邻和相关章节相对链接均存在，围栏平衡、标题无重复，实际运行代码与正文一致；核查JDK21 Oracle GC/G1/java/jcmd/MXBean、JDK23/24 ZGC及Linux cgroup官方出处；无虚构性能结果。全文验收通过。"
+      ]
     }
   ],
-  "pending_issues": [
-    "U10面试、逐节最终复核、补来源和清理待办"
-  ],
-  "next_action": "最终补面试和反例、核对全文及来源，完成V2验收",
-  "final_review": "PENDING"
+  "pending_issues": [],
+  "next_action": "整章验收通过，核验默认target与租约后原子发布",
+  "final_review": "PASSED"
 }

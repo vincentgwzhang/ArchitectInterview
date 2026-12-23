@@ -4,9 +4,14 @@
 
 垃圾收集（Garbage Collection，GC）解决自动内存回收，但不会判断业务是否还需要一个仍被引用的对象，也不会自动关闭所有外部资源。JVM调优的目标是用可接受的成本满足业务SLO（Service Level Objective，服务水平目标），而不是让GC次数最少或某个参数最大。
 
-本章以HotSpot JDK21解释G1、Serial、Parallel和ZGC的可核查行为；Shenandoah作为需要核实发行版支持的低暂停候选。不同JDK、厂商构建、CPU配额和收集器参数不能混用。数字、日志和业务均为原创教学示例，没有编造生产benchmark。前章详讲运行时区域，本章只在调优所需处解释前置知识，不以交叉链接代替正文。
+本章以HotSpot JDK21解释G1、Serial、Parallel和ZGC的可核查行为；Shenandoah作为需要核实发行版支持的低暂停候选。不同JDK、厂商构建、CPU配额和收集器参数不能混用。除第九、十一节明确标注的本地实验日志外，数字、业务与算例均为教学假设，不是生产benchmark。前章详讲运行时区域，本章只在调优所需处解释前置知识，不以交叉链接代替正文。
 
-读完应能从业务指标推导假设、挑选证据、解释算法取舍、给出修复与回滚计划，并回答为什么“加堆”“换ZGC”“复制参数模板”可能无效。
+读完应能独立完成这些技术任务：
+
+- 从根引用画出可达对象图，推导清扫后的连续空间、复制目的空间与整理后的引用变化；能推演跨代引用、RSet、三色标记和SATB漏标反例。
+- 用具体CSet、晋升年龄、Region与分配速率解释G1周期、Humongous、IHOP、疏散失败；区分不同收集器的并行/并发取舍与ZGC版本参数。
+- 计算分配、保留、支配空间、CPU配额和堆外预算；判断何时为泄漏、何时为合理工作集或分配压力。
+- 执行本地GC实验、阅读GC ID及阶段时间，明确何时使用JFR、heap dump和指标；设计证据可证伪的对照、上线和回滚方案，解释为什么“加堆”“换ZGC”“复制参数模板”可能无效。
 
 ## 一、先定义要优化的结果，而不是先选收集器
 
@@ -188,6 +193,8 @@ Shenandoah同样把大量工作包括压缩相关工作与应用并发，旨在�
 
 Shenandoah的并发压缩也必须解决同样的旧址问题，典型实现通过对象转发与加载引用屏障访问正确位置，和ZGC的colored-pointer设计不同。若并发回收跟不上分配，不代表数据可直接覆盖：可能进入更同步的退化收集或Full GC后备路径，详细名称和触发条件随版本而变化。先用目标JDK `java -XX:+UseShenandoahGC -version` 确认能启动，再在该发行版的官方文档确定支持级别；这里只解释原理，不假定所有构建可用。
 
+本地OpenJDK 21.0.13.1 (Debian) 还分别以 `java -Xms64m -Xmx128m <收集器选择参数> -Xlog:gc -version` 运行Serial、Parallel、ZGC（含21分代开关）及Shenandoah的启动探测（将占位符替换为本节实际参数）。均打印对应收集器启动日志；仅说明本构建可用及21参数可识别，不意味着其它发行版支持或应用质量已验证。
+
 ### 3.5 面试中的选择顺序
 
 先用目标JDK的合理默认建立基线；小应用/极少CPU可评估Serial，吞吐与批处理可评估Parallel，通用服务先看G1，严格暂停需求再评估ZGC或支持构建中的Shenandoah。这里是实验入口，不是规模阈值决策树。
@@ -206,6 +213,8 @@ Shenandoah的并发压缩也必须解决同样的旧址问题，典型实现通�
 Allocation Rate是每秒新分配字节，Retained/Live增长描述持续保留的数据。每秒分配1GB但大部分很快死亡，可能产生频繁年轻代收集而基线稳定；每秒只保留1MB，一小时也可能累计约3.6GB，足以压垮小堆。
 
 同样流量下分配突然上升，要看新版本是否增加JSON中间树、字符串拼接、装箱、全量列表或重复拷贝；基线持续涨则看缓存、队列、会话与对象生命周期。不能见GC频繁就认定泄漏。
+
+在HotSpot，普通对象常从线程本地分配缓冲（Thread Local Allocation Buffer，TLAB）分配：例如T1有64KiB缓冲，已用56KiB，分配4KiB后游标增加到60KiB；再请求8KiB不能在剩余4KiB内放下，可能申请新缓冲或走共享分配慢路径。多线程各自局部更新游标避免每个小对象争同一个全局指针；缓冲剩余空间、重填和慢路径都会影响分配成本。TLAB不是线程私有对象的保证：对象可以被共享引用，GC仍追踪它。若Eden没有合适的分配空间，普通分配路径可能触发GC/等待；Humongous采用不同路径。实际TLAB大小是动态的，这些数字不是固定HotSpot参数。分配率是一定窗口内累计分配量/时长，包含之后被回收的对象，不能直接用heap used的差除时间估算；有对象分配采样、线程分配字节等合适工具时才建立其口径。更完整的对象创建、TLAB与运行时内存区域见[前章](04-JVM内存模型、类加载与对象生命周期.md)。
 
 ### 4.2 一个有前提的容量算例
 
@@ -380,7 +389,7 @@ Humongous分配导致连续区域需求与碎片时，优先查大数组、全�
 
 **疏散失败推演。** 8个1MiB Region，CSet三个源区内的活对象共2.4MiB，只有2个空Region作为目的区（忽略其他碎片）。至少需要2.4MiB目的空间，不能完成全疏散。G1 JDK21可保留已迁移对象在新地址、未迁移对象留在源区并修正相应引用，之后恢复业务；日志的 evacuation failure/to-space 相关提示不是对象已损坏。如果随后的分配没有足够空间，可能进入全堆压缩Full GC；仍不能满足就可能OOM。若空Region变为3个，且各对象可被有效装入（还受大小、空间浪费等影响），有机会成功；若把活量降为1.2MiB，也改善。单调增加reserve有时降低失败机会，但同时减少实际可用经济容量；固定Xmx时可能更早、更频繁收集。需要联合堆大小测。
 
-**Humongous边界算例。** JDK21 G1对总对象尺寸超过半个Region的对象走特殊路径（临界值附近受对象头、对齐及具体实现判断影响，不以数组payload直接判断）。Region=1MiB时，600KiB byte[] 的实际占用稍大于600KiB，明显高于512KiB，典型占1整个老区，尾部近424KiB暂不能用于其他对象；1.4MiB数组需要2个地址连续的Region，若自由区编号1、3、5，虽空3MiB仍不满足两块连续要求。改为2MiB Region，600KiB数组低于1MiB阈值，走普通年轻区分配；1.4MiB仍为Humongous。变化可能降低连续区压力或内部浪费，也可能增加单区搬迁量。大对象通常标记后回收或特定机会提前回收（比如某些原始类型数组）；不可断言“永不移动、只能Full GC释放”。Region边界实验见十一节。
+**Humongous边界算例。** JDK21 G1围绕半个Region的总对象尺寸阈值划分Humongous对象（临界值附近受对象头、对齐及具体实现判断影响，不以数组payload直接判断）。Region=1MiB时，600KiB byte[] 的实际占用稍大于600KiB，明显高于512KiB，典型占1整个老区，尾部近424KiB暂不能用于其他对象；1.4MiB数组需要2个地址连续的Region，若自由区编号1、3、5，虽空3MiB仍不满足两块连续要求。改为2MiB Region，600KiB数组低于1MiB阈值，走普通年轻区分配；1.4MiB仍为Humongous。变化可能降低连续区压力或内部浪费，也可能增加单区搬迁量。大对象通常标记后回收或特定机会提前回收（比如某些原始类型数组）；不可断言“永不移动、只能Full GC释放”。Region边界实验见十一节。
 
 ## 八、容器与资源：堆之外、CPU之外还要留余量
 
@@ -480,6 +489,8 @@ GC(3)结束后启动GC(4)并发周期，12.563ms是整个周期经过的时间�
 固定相同到达流量和资源，查看CPU分布、分配等待、队列和依赖；对照旧收集器、不同CPU预算或受控接纳。若多给CPU才能满足目标，应明确成本并比较替代方案，而非只宣传低暂停数字。
 
 ## 十一、完整实验：有界保留与短命分配的对照
+
+### 11.1 固定分配量，改变保留量
 
 保存为GcWorkloadDemo.java，在完整JDK21可使用javac编译后运行，也可用JDK11+支持的单文件source launcher直接启动；需要包含编译器相关模块的运行时。启动时加上本章日志配置。每次仅选一个模式，避免把实验当成真实压力基准。retain模式最多保留约64MiB有效数组负载，churn模式只把最近一个数组发布到静态槽。
 
@@ -583,9 +594,9 @@ java -Xms128m -Xmx128m -XX:+UseG1GC -XX:G1HeapRegionSize=2m '-Xlog:gc*,gc+heap=i
 | 1MiB | `GC(0) Humongous regions: 1->1` | `payload=614400` |
 | 2MiB | `GC(0) Humongous regions: 0->0` | `payload=614400` |
 
-两次均观察到 `Pause Full (System.gc())`，并非自然分配压力引发。Region 1MiB时对象超过半区且仍存活，1个Humongous Region没有释放；2MiB时同一数组明显低于半区，不属于该计数。这证实分类随Region变化，不证明2MiB一定更快或更节省内存，也不保证显式GC在所有Flag/收集器下都是Full。若业务对象释放引用、下一次适当收集到达，则有机会回收；若始终强可达，改变Region不会让其变垃圾。VM启动时指定 `-XX:+DisableExplicitGC` 等还会改变System.gc请求行为，不用这个实验预测它。
+两次均观察到 `Pause Full (System.gc())`，并非自然分配压力引发。Region 1MiB时对象超过半区且仍存活，1个Humongous Region没有释放；2MiB时同一数组明显低于半区，不属于该计数。这证实在测试的两组配置中分类随Region变化，不证明2MiB一定更快或更节省内存，也不保证显式GC在所有Flag/收集器下都是Full。若业务对象释放引用、下一次适当收集到达，则有机会回收；若始终强可达，改变Region不会让其变垃圾。VM启动时指定 `-XX:+DisableExplicitGC` 等还会改变System.gc请求行为，不用这个实验预测它。
 
-本次额外执行无业务 `java -XX:+UseG1GC -Xmx128m -XX:G1ReservePercent=15 -XX:InitiatingHeapOccupancyPercent=30 -XX:G1MixedGCCountTarget=12 -XX:G1HeapRegionSize=2m -XX:ParallelGCThreads=4 -XX:ConcGCThreads=2 -XX:MaxGCPauseMillis=100 '-Xlog:gc+ihop=debug,gc+ergo+cset=debug' -version`，成功退出，并通过 `-XX:+PrintFlagsFinal` 确认本构建G1ReservePercent=10、MaxTenuringThreshold=15、G1MixedGCCountTarget=8等默认；仅核验该版本Flag及日志语法，不是性能验证或推荐配置。attach/JFR CLI、生产压测和cgroup配额实验未执行。
+本次还执行无业务 `java -XX:+UseG1GC -Xmx128m -XX:G1ReservePercent=15 -XX:InitiatingHeapOccupancyPercent=30 -XX:G1MixedGCCountTarget=12 -XX:G1HeapRegionSize=2m -XX:ParallelGCThreads=4 -XX:ConcGCThreads=2 -XX:MaxGCPauseMillis=100 '-Xlog:gc+ihop=debug,gc+ergo+cset=debug' -version`，成功退出，并通过 `-XX:+PrintFlagsFinal` 确认本构建G1ReservePercent=10、MaxTenuringThreshold=15、G1MixedGCCountTarget=8等默认；仅核验该版本Flag及日志语法，不是性能验证或推荐配置。attach/JFR CLI、生产压测和cgroup配额实验未执行。
 
 
 ## 十二、可审核的调优记录与上线策略
@@ -598,7 +609,11 @@ java -Xms128m -Xmx128m -XX:+UseG1GC -XX:G1HeapRegionSize=2m '-Xlog:gc*,gc+heap=i
 
 性能改善也有安全与维护边界：不能移除必要授权、审计和加密来达标；不能共享可变对象换取低分配却泄露租户数据。架构师要把资源成本、业务风险与团队运维能力一起解释。
 
-## 十三、完整面试回答与深入追问
+具体上线决策演练：假设10实例原始总能力10000成功请求/s，峰值8000/s；每实例1000/s，任意1实例不可用仍有9000/s余量。目标p99≤150ms、错误率≤0.1%、无OOMKill。先只更新1个实例（约10%流量），确保灰度接近真实每实例800/s且热点与批量请求有代表性；记录相同时间窗口其它9实例基线。若新GC在原资源仅能稳定处理750/s，灰度实例局部过载，即使其他实例总容量仍够、全局p99掩盖问题，也不应继续。可隔离并回退该单实例。若分批更新过程中同时停2个实例，只剩8000/s，已无恢复余量，尖峰会积压，故设置逐台更新与健康门槛。若提高CPU可以恢复能力，按每实例资源新增成本和真实成功吞吐重新验收。该数字是上线推演，不是压测成绩。保留上一镜像及JVM配置，变更记录要明确能一键恢复实际参数，更改堆/GC通常需要重启进程。
+
+## 十三、面试练习：完整回答与连续深入追问
+
+以下是围绕本章机制设计的练习题，不是任何公司官方真题。先尝试把每个答案中的对象、状态与过程说出来，再做follow-up。
 
 **问：你如何做JVM调优？**
 
@@ -623,6 +638,50 @@ java -Xms128m -Xmx128m -XX:+UseG1GC -XX:G1HeapRegionSize=2m '-Xlog:gc*,gc+heap=i
 **追问：怎样证明优化确实有效？**
 
 “固定请求组合、数据和资源，独立观察目标指标与机制指标，重复生产式测试并覆盖预热、突发、长周期和故障。新方案不能靠拒绝更多请求美化p99，灰度要看真实租户和坏输入，结果与回滚条件写入记录。”
+
+**问：追踪式GC与引用计数核心区别？为什么可解决环？**
+
+“引用计数只看入边数量，孤立E↔F中两者计数都非零。追踪从GC Roots开始，标出从根能到达的图，E和F没有根路径便都属于可回收对象。业务上不用而强可达的对象仍不能回收。若存在弱引用，需按引用类型规则判断，不应把所有边当强引用。”
+
+- 追问：标记清扫后总空闲16块，为什么分配10块失败？答：如果连续空闲大小分别8、4、4，就没有10块的连续空间；需要整理、选择其他连续区或改变分配表示。
+- 再追问：复制是否一定成功？答：活对象16、目的区只有12时不能全部搬迁。收集器必须有安全失败/后备处理，不能覆盖活对象。若死亡更多，复制活量降为8才可能成功。即使内存足够，分配粒度和对象大小也影响可用空间。
+- 再追问：搬迁破坏Java引用相等吗？答：根和对象字段通过重定向/转发、停顿或屏障协议访问新位置，两个引用还是同一个对象；地址并不定义Java语言层对象身份。
+
+**问：G1为什么需要两种引用写入相关机制？**
+
+“分代收集只回收局部CSet，需要定位外部指入内部的引用。后写屏障的脏卡与RSet辅助发现 old→young 边及更新搬迁后的指针。并发标记又需要解决扫描后的图变化；SATB前写屏障维护被覆盖的旧引用，防止应为起始快照存活的对象漏标。它们目的不同，不能相互代替。”
+
+- 追问：黑B获得A原先指向的X，A随后清空，为什么不是GC再扫A就能找到？答：A已经为空；B已扫描，X仍白。SATB记录旧A.child使X进入标记处理。若X真正已死亡也可能本轮保留，是浮动垃圾。
+- 再追问：RSet脏卡仍指向已经清空的字段怎么办？答：卡记位置近似而不是旧对象强引用；扫描真实字段找不到目标边，不会仅凭脏记录认定Y活着。仍需其他根、收集器本轮标记规则决定。
+- 再追问：写屏障意味着业务线程可无锁共享Map？答：不是。GC维护对象图可达和搬迁安全，业务可见性、互斥、复合原子性仍需要Java内存模型规定的同步。
+
+**问：G1的Young/Concurrent Start/Mixed/Full各有什么状态？**
+
+“正常Young以年轻区为集合疏散；Concurrent Start在Young停顿中启动全局并发标记，Remark结束标记、Cleanup等准备候选区；空间回收阶段Mixed在年轻区上加入选出的老区。不一定每个周期都mixed；Full是空间严重不足等情况下的后备全堆处理，也可能因显式GC等其他原因触发。”
+
+- 追问：日志显示 86M→74M，2.551ms，接着12.563ms Concurrent Mark Cycle，应该累计15.114ms暂停吗？答：不能。并发周期12.563ms不是全暂停，应用可同时运行；应找其中Remark/Cleanup及其他STW事件，结合safe point，不重复计算。
+- 再追问：Concurrent Start是不是越早越好？答：太早可能频繁标记、增加CPU并减少回收收益；太晚则空间耗尽。用实测的标记时长、老区分配速率和可用余量判断，默认Adaptive IHOP通过历史估计调整，固定百分比可能应对不了突发。
+
+**问：给定G1 Region=1MiB，创建600KiB数组；改成2MiB后会发生什么？**
+
+“前者总对象尺寸明显跨半区阈值，走Humongous分配，消耗整个Region并占老区；后者低于半区，以普通路径分配。实验看到1→1和0→0。但这并不改变数组业务保留量，且更大Region影响CSet颗粒度。”
+
+- 追问：空闲Region有3个不相邻，能放1.4MiB数组（1MiB Region）吗？答：此刻没有两个连续区，可能不能直接分配，需要有效回收和连续空间，不能只看总空闲。
+- 再追问：为什么强制Full后仍然1→1？答：程序静态sink仍引用数组；Full不忽略根。
+
+**问：如何区分泄漏和合理业务工作集？**
+
+“控制键数与生命周期，在可比GC边界比较基线趋势，检查Dominator和到根路径。例中Map retained13MiB并非包含共享Q的33MiB，另一个Queue持有Q。删Map不能释放Q；若Queue先断开路径，Map就支配Q。判断是否泄漏依赖对象是否已经应释放，不仅字节大小。”
+
+- 追问：监控每秒分配600MiB，但始终回降到约1GiB该如何优化？答：先分配剖析，验证每请求字节与重复序列化/临时结构；不是先dump找泄漏。每秒分配大但死亡快不等于持有。
+- 再追问：设置TTL是否足够？答：流量无界时TTL内存仍可能无界；500/分钟、10分钟、256KiB≈1250MiB，翻倍流量也翻倍，需容量/权重界限并检查其他所有者。
+
+**问：容器2GiB、Xmx=1280MiB，是否可直接改为1730MiB减少GC？**
+
+“其他预算共768MiB，则潜在需求2498MiB，超出2GiB约450MiB。先看Java OOM类别、实际RSS/cgroup、native分类和头部余量，判断工作集是否真的需要增堆。若固定limit，可能必须减少缓存、线程、直接缓冲或提升容器规格，而非直接改Xmx。”
+
+- 追问：堆used稳定，退出码137，能否认定native泄漏？答：不能，137不是OOM专属；先看memory.events、OOMKilled reason、平台事件。稳定堆used也不证明堆RSS不变；检查已提交/触页与非堆各项。
+- 再追问：4个GC线程为何在1CPU quota可能更慢？答：并行不增加配额，可能快速耗光100ms CPU预算后等待下一周期；查看cpu.stat增量与暂停窗口，先减少GC/业务工作或改资源。
 
 ## 十四、扫雷自测与完整答案
 
@@ -666,6 +725,18 @@ GC与业务共享受限CPU预算，限流会拖慢并行暂停和并发周期。
 
 外部OOMKill可能没有Java异常处理机会；磁盘、权限、容器生命周期和空间不足也会让dump缺失或丢失。应提前演练并同时保留日志、指标和平台终止记录，安全管理dump里的敏感数据。
 
+### 14.11 600KiB数组、两个Region尺寸，哪些结果一定不能由实验推出？
+
+能推出该JDK/配置观察到的Humongous分类变化（1MiB的1→1，2MiB的0→0），不能推出所有JDK、所有数组或生产性能都相同。数组对象头也参与实际尺寸判断，临界点需查具体实现。两次调用System.gc且对象仍强可达，无论分类都不会因为GC请求消失。
+
+### 14.12 用队列模型推演更小暂停是不是必然更好
+
+到达800/s、暂停20ms、处理1000/s，积压16个，恢复80ms；若新方案仅暂停5ms但处理750/s，则长期输入大于能力，每秒积压50个，仍可能超时或被拒绝。故低暂停不等于端到端p99达标。再把输入降到400/s，剩余能力充足，结果可能反转。
+
+### 14.13 读到“new threshold 1 (max threshold 15)”应如何理解？
+
+策略这一轮计算的目标阈值是1，而允许的上限是15；实际对象年龄、Survivor容量和复制时序决定晋升。不能解释为每个对象已经晋升，也不能用配置上限断言15次以后才进入老区。结合age表、Young回收前后老区变化及对象生命周期继续判断。
+
 ## 十五、复习连接与速记
 
 GC调优先看业务目标，再看分配与存活如何消耗资源。算法决定标记、搬迁和同步成本，收集器把这些机制组合成具体策略；容器CPU与总内存限制策略的实际空间。证据链必须把Metric、假设、Profile、变更与Load Test连接起来，才知道改善来自哪里。
@@ -674,14 +745,16 @@ GC调优先看业务目标，再看分配与存活如何消耗资源。算法决
 
 ## 十六、来源、版本与验证范围
 
-核查日期：2026-11-10。正文按HotSpot JDK21阐释通用机制与G1参数，ZGC模式说明明确限定版本，Shenandoah需目标发行版支持。来源仅供核验，不替代正文讲解。
+核查日期：2026-12-23。正文按HotSpot JDK21阐释通用机制与G1参数，ZGC模式说明明确限定版本，Shenandoah需目标发行版支持。来源仅供核验，不替代正文讲解。
 
 - [JDK21收集器选择](https://docs.oracle.com/en/java/javase/21/gctuning/available-collectors.html)：Serial、Parallel、G1及当时ZGC模式。
 - [JDK21 G1机制](https://docs.oracle.com/en/java/javase/21/gctuning/garbage-first-g1-garbage-collector1.html)与[G1调优](https://docs.oracle.com/en/java/javase/21/gctuning/garbage-first-garbage-collector-tuning.html)：Region、阶段与启发式边界。
+- Oracle官方ZGC指南：[JDK21](https://docs.oracle.com/en/java/javase/21/gctuning/z-garbage-collector2.html)、[JDK23](https://docs.oracle.com/en/java/javase/23/gctuning/z-garbage-collector.html)、[JDK24](https://docs.oracle.com/en/java/javase/24/gctuning/z-garbage-collector.html)，及[JDK23收集器选择](https://docs.oracle.com/en/java/javase/23/gctuning/available-collectors.html)：soft max、模式和版本参数。
 - [OpenJDK ZGC项目变更记录PDF](https://wiki.openjdk.org/spaces/flyingpdf/pdfpageexport.action?pageId=34668579)：分代模式的版本演进。
 - [OpenJDK Shenandoah项目说明PDF](https://wiki.openjdk.org/spaces/flyingpdf/pdfpageexport.action?pageId=25002018)：并发压缩与低暂停目标；不等于当前构建支持承诺。
 - [JDK21 java命令](https://docs.oracle.com/en/java/javase/21/docs/specs/man/java.html)与[jcmd命令](https://docs.oracle.com/en/java/javase/21/docs/specs/man/jcmd.html)：启动参数、日志与诊断语法。
 
-原章全部知识点已原位覆盖：四类目标与收集器、六步调优顺序、泄漏/分配/Live压力辨识、dump支配与保留路径、容器native余量/Xms/Xmx/百分比/RSS/throttling、OOM dump风险，以及证据驱动的完整面试和总结。纠正“Full GC后不降即泄漏”的绝对化。
+- [JDK21 MemoryMXBean](https://docs.oracle.com/en/java/javase/21/docs/api/java.management/java/lang/management/MemoryMXBean.html)与[GarbageCollectorMXBean](https://docs.oracle.com/en/java/javase/21/docs/api/java.management/java/lang/management/GarbageCollectorMXBean.html)：Java管理API统计口径。
+- [Linux kernel cgroup v2接口（5.3文档）](https://docs.kernel.org/5.3/admin-guide/cgroup-v2.html)：CPU及内存控制接口；发行版/内核不同需核对实际文件。
 
-验证：逐节检查机制、例子、边界和推理，Markdown标题/围栏/链接核对；有效负载算术独立运行。Java应用实验与attach诊断未运行，启动参数仅做无业务语法探测，均不构成GC性能或生产SLO验证。
+验证范围：逐节核对原有主题（GC目标与算法、选型、Live Set与晋升、泄漏、调优流程、G1、容器、诊断、日志、实验、上线、面试和自测）以及新增状态推演。第十一节两个Java实验分别运行两种参数/模式并成功退出，日志为实际输出；其他数字均为教学模型。G1参数及收集器启动探测已执行；attach、JFR CLI、真实业务压测、cgroup限额变动及各收集器的对比benchmark未执行，不以此宣称生产性能。
