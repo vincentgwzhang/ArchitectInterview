@@ -1,0 +1,60 @@
+{
+  "quality_standard_id": "mechanism-scenario-v2",
+  "path": "04-Java后端架构/04-数据与持久化/01-关系型数据库建模、范式与反范式.md",
+  "base_commit_sha": "29c63445f4a09c79c8edd2aa80360353efb978a8",
+  "base_blob_sha": "aa8532ad8bf9b014de1180cc8690a637904614b2",
+  "draft_blob_sha": "aa8532ad8bf9b014de1180cc8690a637904614b2",
+  "run_token": "v2-2026-12-23T22:29:03.841Z-2wkt897lc06",
+  "lease_epoch": 16,
+  "checkpoint_seq": 1,
+  "previous_checkpoint_commit_sha": null,
+  "knowledge_units": [
+    {
+      "id": "U1",
+      "title": "业务事实、ER基数、约束与所有权（一）",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U2",
+      "title": "候选键/函数依赖/1NF–BCNF、无损与依赖保持（二）",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U3",
+      "title": "PostgreSQL订单DDL、约束、并发与SQL操作（三）",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U4",
+      "title": "历史快照/反范式/投影状态与重建（四）",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U5",
+      "title": "自然键、代理键、UUID、精确金额/时间/审计（五–六）",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U6",
+      "title": "版本迁移并发、实际选型与故障定位（七–八）",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U7",
+      "title": "面试与答案、验证结果、来源及全文逐节验收（九–十二）",
+      "status": "PENDING",
+      "checks": []
+    }
+  ],
+  "pending_issues": [
+    "原文完整阅读；保留正确核心，深化实体/关系、FD具体演算、DDL/RDBMS限制、投影事务与重建、类型与迁移并发；各组仍待复审"
+  ],
+  "next_action": "先整改第一、二节，实验FD闭包、无损与反例。",
+  "final_review": "PENDING"
+}
