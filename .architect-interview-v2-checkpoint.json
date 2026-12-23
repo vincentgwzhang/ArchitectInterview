@@ -3,29 +3,35 @@
   "path": "04-Java后端架构/02-Spring生态/02-Spring-Boot配置、Starter、Profile与Actuator.md",
   "base_commit_sha": "d3d1e603e73ca00a92d134adc8be8afb015e0c7c",
   "base_blob_sha": "62b9ce6c61933c1bd41723ceb5bb3fab80d4f57c",
-  "draft_blob_sha": "62b9ce6c61933c1bd41723ceb5bb3fab80d4f57c",
+  "draft_blob_sha": "627d1e8abba663009c45d6cba775d1a72356bd75",
   "run_token": "v2-2026-12-23T04:32:29.777Z-dqncuidvr6e",
   "lease_epoch": 7,
-  "checkpoint_seq": 1,
-  "previous_checkpoint_commit_sha": null,
+  "checkpoint_seq": 2,
+  "previous_checkpoint_commit_sha": "1392c57b724aec38f28ed042703ba919bf7d71df",
   "knowledge_units": [
     {
       "id": "U1",
       "title": "配置模型、Environment与PropertySource优先级、启动过程",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "Boot 3.5官方外部配置文档、v3.5.0 ConfigDataEnvironmentPostProcessor/ConfigDataEnvironment源核验；启动时序、来源表、CLI/JSON/null/环境变量/JVM五层推演、对象默认值和产物兼容"
+      ]
     },
     {
       "id": "U2",
       "title": "ConfigData位置/导入、Profile文件与列表/Map绑定、排障",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "位置/位置组/导入/缺失/configtree、List替换/Map合并和索引原始键反例；实际排障时序，Boot官方文档核验"
+      ]
     },
     {
       "id": "U3",
       "title": "Binder、类型转换、校验、可运行测试与失败行为",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "v3.5.0 Binder、ConfigurationPropertiesBindingPostProcessor、DurationStyle源码及Jakarta 3.0约束；类型/单位/构造绑定、完整固定版本Maven项目和验证矩阵；Spring未运行，纯Java领域实验留U10"
+      ]
     },
     {
       "id": "U4",
@@ -71,17 +77,8 @@
     }
   ],
   "pending_issues": [
-    "U1",
-    "U2",
-    "U3",
-    "U4",
-    "U5",
-    "U6",
-    "U7",
-    "U8",
-    "U9",
-    "U10"
+    "U4–U10；纯Java实验待运行，Maven/Spring依赖缺失"
   ],
-  "next_action": "先完成配置模型、配置来源与ConfigData机制和绑定",
+  "next_action": "Profile/Starter及Actuator逐节改写",
   "final_review": "PENDING"
 }

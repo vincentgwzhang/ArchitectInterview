@@ -2,6 +2,10 @@
 
 > 适用基线：Java 17+、Spring Boot 3.5.x、Spring Framework 6.2.x、Jakarta Validation 3.0。本文的管理端点属性和自动配置注册方式以此为准；不要把 Boot 2 的示例直接混用。所有场景均为教学示例，不代表读者真实项目经历。配置样例中的域名和参数用于解释机制，不是生产推荐值。
 
+**学完可独立推演：** 从启动参数、环境变量、配置文件得到最终属性；根据 Profile 和 import 确定文件与 Bean；区别 Environment、Binder、配置实例与客户端；写出依赖版本/自动配置退让测试；判断端点注册、暴露、授权和真实 HTTP 响应；根据探针时序和指标计算资源风险；设计本地可验证的完整配置快照与安全回滚。
+
+本章专注 Boot 装配入口以外的配置、依赖交付和运维机制。BeanDefinition、IoC/AOP 及自动配置导入的底层由[前一章](01-IoC、DI、AOP、Bean生命周期与自动配置.md)详述；这里重点看配置数据先于容器实例化如何决定装配，以及部署后的可观测行为。
+
 ## 1. 先建立模型：配置也是生产行为的一部分
 
 外部化配置（Externalized Configuration）把部署间需要变化的数据移出代码，让相同构建产物（Artifact，例如同一摘要的容器镜像）进入测试、预生产和生产。它解决“每个环境重新编译一份”的漂移问题，但没有自动解决配置正确性。把支付地址改错，与发布有缺陷的代码一样可以造成事故。
@@ -10,45 +14,154 @@
 
 本章贯穿场景：订单服务通过支付 HTTP 接口扣款，有连接超时、读取超时、通道地址和监控。业务目标是避免重复扣款、控制请求延迟，并能在事故时说明“哪一版配置在何时作用于哪批实例”。这决定配置不能只是任意字符串字典，而需要类型、范围、负责人、审计和回退路径。
 
+**一个产物、两种配置的具体边界。** 假定 jar 摘要 D1，Staging 使用 C1 (endpoint=沙箱，read=2s)，Prod 使用 C2 (endpoint=正式网关，read=2s)。两实例启动由配置文件字符串转换成 URI/Duration，然后创建不同客户端。将 Prod 的 C2 改成 C3 (read=4s) 不改变 jar；若进程没有读取新数据或仍用 C2 对象，行为不会改变。应用版本 D2 新增必填字段 region 时，回滚到 D1+C3 是否可用还取决于 D1 对未知字段处理；若 D1 开启严格绑定并不认识 region，回滚甚至无法启动。发布记录至少含 {imageDigest, starterVersion, configRevision, activeProfiles, instanceId}（不得含密钥值），能够区别 D1/C2 与 D1/C3 两批运行实例。实际工程升级应验证 D1/C2、D2/C3 以及灰度期间新旧组合；不支持的组合不能接流。
+
 “配置化一切”也有成本。把复杂结算规则藏进几十个开关，会失去代码审查、类型约束和可测试性。稳定业务规则适合代码或有独立版本治理的规则模型；部署地址、连接池上限等适合配置；逐步放量新功能适合功能开关（Feature Flag），后文解释三者的边界。
 
 ## 2. 配置从哪里来：覆盖规则与排障方法
 
-### 2.1 从 PropertySource 到最终值
+### 2.1 从 PropertySource 到最终值：输入不是对象
 
-Spring 的 Environment 是读取属性与活动 Profile 的统一入口；PropertySource 是一个带来源身份的键值集合。多个来源可以定义同一键，框架按优先级选最终值。文件不是“读到了就必然生效”，它可能被更高优先级的来源覆盖。
+Environment 是 Spring 的运行环境接口，主要承担属性读取、placeholder 解析及 Profile 状态查询；`ConfigurableEnvironment` 允许框架调整 PropertySource 列表。PropertySource 是有名称的值来源，例如 `systemProperties`、`systemEnvironment`、一个配置文档。Spring 的解析器通常从高优先级到低优先级找第一个非 null 值；不要把所有来源混成一个失去来源的 Map。
 
-对普通独立应用，常见来源由低到高可简记为：包内配置、包外配置、操作系统环境变量、Java 系统属性、SPRING_APPLICATION_JSON、命令行参数。测试和 Servlet 容器还存在额外来源，这个简记不能替代所有运行方式的完整排序。Config Server 也不是天然最高优先级；它需要相应客户端和导入机制，排序取决于接入方式，不能仅凭产品名判断。
+以 Boot 3.5 默认应用入口为例（不考虑定制 listener/env）：
 
-例如文件设置 payment.read-timeout=2s，环境变量 PAYMENT_READTIMEOUT=3s，启动参数再传 --payment.read-timeout=4s，正常启用命令行属性时最终为 4s。这不是“最后修改文件的人获胜”，而是来源优先级决定。Java 系统属性要放在 -jar 之前，如 java -Dpayment.read-timeout=3s -jar app.jar；放在 jar 后面不会变成 JVM 系统属性。
+~~~text
+SpringApplication.run(args)
+  ├─ 读取 JVM system properties、环境变量和 --key=value 参数
+  ├─ prepareEnvironment -> EnvironmentPostProcessor
+  │    ConfigDataEnvironmentPostProcessor: resolve/load ConfigData
+  │    -> 根据位置、导入、Profile 得到有顺序的 PropertySources
+  ├─ 将 Environment 交给 ApplicationContext
+  ├─ refresh: 处理配置类、条件、注册 BeanDefinition
+  ├─ 创建 Bean: placeholder / Binder / 校验 / 注入
+  └─ 创建依赖该配置的客户端，启动 Runner / 就绪
+~~~
 
-工程上应限制同一关键键的合法配置入口。例如常规发布统一由部署清单提供，命令行覆盖仅用于留痕的应急变更。若文件、环境变量、平台注入和脚本均可自由改值，即使排序明确，人的理解成本仍然很高。
+Boot v3.5.0 中 ConfigDataEnvironmentPostProcessor 调用 ConfigDataEnvironment 的 processAndApply，把解析出的配置数据和 Profile 应用到 Environment；这是实现细节，不是自行注册同名后处理器的公共扩展契约。早期配置（例如 `spring.config.location`）决定去哪里找文件，不能等配置类的 @PropertySource 到 refresh 才设置；logging 和 spring.main 也有早于 refresh 的读取阶段。
 
-### 2.2 文件、Profile 与导入：不要把“覆盖”误当“合并”
+下表为 Boot 3.5 文档约定的来源优先级，**从低到高**，每一行的概念还可包含多个 PropertySource。普通命令行应用只使用其中部分：
 
-同类配置数据通常由包内普通文件、包内 Profile 文件、包外普通文件、包外 Profile 文件逐步覆盖。多个活动 Profile 对同一键发生冲突时，顺序有意义。配置位置分组和 import 会影响细节，所以不能在排障时只看 application-prod.yaml。
+| 顺序 | 来源 | 例子 |
+|---:|---|---|
+| 1 | 默认属性 | SpringApplication.setDefaultProperties |
+| 2 | @PropertySource | refresh 时从配置类读取，晚于早期启动参数解析 |
+| 3 | Config Data | application.properties/yaml、profile 特定文件及 import |
+| 4 | RandomValue | 只提供 random.* |
+| 5 | OS 环境变量 | PAYMENT_READTIMEOUT |
+| 6 | Java System properties | -Dpayment.read-timeout=3s |
+| 7–9 | JNDI、ServletContext、ServletConfig | 外置 Servlet 容器可能有这些来源 |
+| 10 | JSON 应用属性 | SPRING_APPLICATION_JSON / spring.application.json |
+| 11 | 命令行 options | --payment.read-timeout=4s |
+| 12–14 | 测试 properties、DynamicPropertySource、TestPropertySource | 测试特有；独立运行没有这些来源 |
+| 15 | Devtools global settings | devtools 激活才有 |
 
-spring.config.location 用于替换默认查找位置；spring.config.additional-location 用于添加位置。想增加挂载目录却误用前者，可能导致默认文件不再加载。目录位置应带末尾斜杠，以明确按目录查找配置文件。
+实际 Framework 测试上下文还受测试注解与 context customizer 细节影响；不要从此表推断任意自定义测试处理器的排序。普通命令行若被 `SpringApplication#setAddCommandLineProperties(false)` 禁用，则该层不存在。Config Server 要由相应 Spring Cloud 版本接入，不是凭名称天然优先。
 
-下面是一个独立示例，适用于以挂载文件提供配置的部署：
+**逐层覆盖实验设计。** 假定 jar 内 application.properties：
 
 ~~~properties
+payment.read-timeout=2s
+payment.connect-timeout=500ms
+payment.endpoint=https://payments.example.invalid
+~~~
+
+启动（bash 示例，在读者构建好的实验项目运行，不访问网络）：
+
+~~~bash
+PAYMENT_READTIMEOUT=3s SPRING_APPLICATION_JSON='{"payment":{"read-timeout":"3500ms"}}' \
+  java -Dpayment.read-timeout=3200ms -jar target/config-lab-1.0-SNAPSHOT.jar --payment.read-timeout=4s
+~~~
+
+| 改变一项输入（其它条件不变，使用规范键名） | Environment 最终值 | Binder 的 Duration |
+|---|---|---|
+| 保留全部 | 4s（CLI） | PT4S |
+| 去掉 --payment.read-timeout | 3500ms（JSON） | PT3.5S |
+| 再去掉 JSON | 3200ms（JVM） | PT3.2S |
+| 再去掉 JVM 属性 | 3s（env） | PT3S |
+| 再去掉 env | 2s（文件） | PT2S |
+| JSON 为 {"payment":{"read-timeout":null}}，无 CLI，保留 JVM 3200ms | 3200ms | PT3.2S |
+
+JSON 的 null 由属性解析视为缺失，不能用 null 删除低优先级值。空字符串是不同情况：可能是明确空值、绑定失败或 null 的转换结果（取决于目标类型），不能用它代替可靠删除协议。JVM -D 必须在 -jar 前；在 jar 之后只是传给 main 的普通参数，不等价于系统属性。CLI 取 --key=value 选项，而不是所有 argv。配置中心变更还需装配客户端到 Environment 的机制。
+
+Environment.getProperty("payment.read-timeout") 取得当前解析值（可请求类型转换）；`@Value` 是 Spring 对 Bean 注入点的 placeholder/表达式处理，例如 `@Value("${payment.read-timeout:2s}")` 可提供缺失时默认。Boot Binder 则以规范名称（canonical name）、可绑定类型（Bindable）和转换服务建立结构化对象。三者不是相同读法；不要依赖任意非规范属性名能在所有 API 一样匹配。JavaBean 字段默认值或构造绑定 @DefaultValue 不会反写 Environment：没有键时 Environment.getProperty 可为 null，配置对象却含有效默认。条件注解也不自动读取对象默认值。选择 @Value 时使用小写短横线规范键；不要把用户输入拼成 SpEL 执行。
+
+### 2.2 Config Data：文件位置、Profile、导入以及集合覆盖
+
+Boot 3.5 在默认位置寻找 application.properties/application.yaml：classpath 根、classpath:/config/、当前工作目录、./config/、./config/ 的直接子目录。默认组合中包内基础 → 包内特定 Profile → 包外基础 → 包外特定 Profile，后者优先；同位置同时有 properties 与 YAML，properties 优先，团队宜统一一种格式。
+
+具体设以下 6 个已有文件或资源（每行只改同一个键 read-timeout），工作目录固定为 /lab/app：
+
+| 位置 | read-timeout |
+|---|---|
+| jar!/application.yaml | 1s |
+| jar!/application-prod.yaml | 2s |
+| /lab/app/application.yaml | 3s |
+| /lab/app/application-prod.yaml | 4s |
+| /lab/override/application.yaml | 4500ms |
+| /lab/override/application-prod.yaml | 5s |
+
+启用 prod 且无更高优先级值，默认得到4s；若启动加 `--spring.config.additional-location=file:/lab/override/`，两处默认位置仍被读，新增位置中 prod 给5s。若改为 `--spring.config.location=file:/lab/override/`，默认位置被替换，只得到该目录值；其它仅在包内存在的配置也会丢失。若移除 override 的 prod 文件，前者从新增目录普通文件取4500ms（新增位置优先），后者也取4500ms，但缺少其它默认键。末尾斜杠让 loader 拼 spring.config.name 所生成的文件名；直接文件位置也会查对应 Profile 变体。三个 `spring.config.name/location/additional-location` 需来自启动早期属性，如 CLI、系统属性或环境变量。
+
+**位置分组和最后一个 Profile 胜出。** 有 `/cfg/application-live.properties`=1s、`/ext/application-prod.properties`=2s；active 按 prod,live。若 `spring.config.location=file:/cfg/,file:/ext/`，这是两个组，ext 整组更晚，结果2s。若改为 `spring.config.location=file:/cfg/;file:/ext/`（CLI 中要给分号参数加引号），两位置同组，组内按 Profile 的优先级应用，live 更晚，结果1s。前提目录都存在且没有其他同键值。不能只背“最后一个 Profile 赢”，还要知道位置层级。
+
+**import 与缺失：** 在包内普通 application.properties 中：
+
+~~~properties
+payment.read-timeout=2s
 spring.config.import=file:/etc/order/payment.properties
 ~~~
 
-该文件若不存在，应让部署失败，因为支付必需配置缺失不是可接受的降级。只有确实可选的本地覆盖文件才考虑 optional:file: 前缀。optional 表示允许位置缺失，不表示里面的错误值可以忽略。使用 configtree:/run/secrets/ 时，目录内文件名构成属性键、内容构成值，适合平台把 Secret 挂载为文件的情况；这仍需文件权限和最小权限控制，不是加密功能。
+若 /etc/order/payment.properties 含 read-timeout=3s，导入文档相对于声明它的文档优先，结果3s（若有更高优先来源还可覆盖）。导入只加载一次，文档里 import 出现在行首还是行尾不决定优先级。多个 import 按声明顺序处理，后导入可覆盖前导入，且可能发现 profile-specific 导入变体。以 `file:` 或绝对路径开始的固定位置按自身解析；不带协议的 `overrides/payment.properties` 是相对于声明文件的位置解析。必需位置缺失时通常在 ConfigData 阶段抛 ConfigDataLocationNotFoundException 或对应的资源缺失异常，甚至还没有业务 Bean；`optional:file:...` 允许缺失，不代表 YAML 语法/值类型错误可以忽略。不要把所有生产 Secret 都 optional 再默认空字符串。
 
-集合尤其容易误判。若基础配置有两个支付路由，较高优先级来源重新定义该 List，应按整个列表替换理解，不能假设补一个元素就会追加。Map 可以按不同键组合，但同键冲突仍有优先级。路由表、白名单等安全敏感集合，最好按完整版本发布，明确预期集合并验证，避免靠隐式组合构造生产策略。
+目录树挂载方式：
+
+~~~text
+/run/secrets/
+  payment.api-key   (文件内容为凭证，本文不提供真实值)
+  payment.region    (文件内容 eu)
+~~~
+
+`spring.config.import=configtree:/run/secrets/` 把文件路径/文件名作为属性键，读内容为值（如 payment.region=eu）；可以绑定字符串或 byte[]，适合容器 Secret volume 注入；不提供加密或刷新承诺。只给必要进程读取权限，不允许将凭证输出到端点/日志。若缺少某个文件但目录存在，依旧需要在绑定时验证必填字段。
+
+**单值覆盖与集合绑定不是一回事。** 假定 Java 属性类型为 List<Route> routes 和 Map<String, Route> channels，Route 有 name、timeout 两属性。两个 YAML 文档：
+
+~~~yaml
+payment:
+  routes:
+    - {name: a, timeout: 1s}
+    - {name: b, timeout: 2s}
+  channels:
+    a: {name: a, timeout: 1s}
+    b: {name: b, timeout: 2s}
+---
+spring:
+  config:
+    activate:
+      on-profile: prod
+payment:
+  routes:
+    - {name: c}
+  channels:
+    a: {timeout: 3s}
+~~~
+
+未激活 prod: routes=[a/1s,b/2s]、channels={a:a/1s,b:b/2s}。激活 prod：routes 只剩 [c/null]（假设 timeout 无 Java 默认且不做校验）；channels={a:a/3s,b:b/2s}。List 以来源为单位整体绑定，并非依索引合并各元素的子字段；Map 可从多个来源按键组合，对同键的嵌套属性也选高优先级，未声明的 b 不会自动删除。注意 `Environment.getProperty("payment.routes[1].name")` 仍可能找到低优先级文档的 b，这并不能证明 Binder 的 List 中还存在 b。对于安全相关名单、路由，应发布完整集合，Map 若需删除设计显式 tombstone/全量快照而不是用 null 猜测。
+
+Map 键包含特殊字符时需要考虑规范化，如 YAML `payment.labels: {"[/v1/order]": "read"}` 保留 slash；无括号的非字母数字/短横线等字符可能被移除。对 Map<String,String> 的点键可按标量保留，Map<String,Object> 则可能解释为嵌套路径；采用方括号及引用包住 YAML key 可显式表达。环境变量映射键会小写，不能依赖其中保留大写 Map 键。复杂集合配置请实际检查绑定后的值。
 
 ### 2.3 一次“改了配置没生效”的完整排查
 
-先确认正在看的实例：镜像摘要、启动时间、配置版本、活动 Profile、实际启动命令。经常出现旧 Pod 尚未退出或只更新了一部分实例，读错实例会让后续推理全部失效。
+初始：实例 A(C2，启动 10:00) 和 B(C3，10:05) 镜像相同，文件都已经更新到3s；运维在 A `/actuator/env/payment.read-timeout`（仅受控诊断）看到有效来源 commandLineArgs 为4s（旧启动仍存在），B 看到 file property source 为3s，而业务日志中 A 客户端读4s，B 读3s。排查先定位实例与真实有效来源：
 
-接着针对一个规范键名追踪，例如 payment.read-timeout：检查部署清单环境变量、JVM 属性、命令行覆盖、包外文件与导入文件。受控使用 env 端点查看来源与 origin（配置文件位置等来源信息），用 configprops 检查绑定对象；敏感值保持脱敏，不通过“打印所有环境变量”排障。端点不开放时，用部署系统和经审查的针对性日志完成同样的来源核对。
+| 观察 | 下一步 |
+|---|---|
+| A 的 env 仍4s | 查启动命令及 manifest，不继续改 YAML；撤掉 CLI 覆盖后滚动重启 |
+| env=3s 而 configprops 绑定值2s | 看绑定何时发生、是否真的重绑及使用哪个配置对象 |
+| configprops=3s 而实际客户端仍2s | 客户端构造时复制了旧 Duration；创建新客户端并在途排空 |
+| 三者均3s，请求仍5s超时 | 查入口 deadline、前置连接池等待、重试、另一层代理/SDK 的 idle vs total timeout |
 
-再区分三个层次：Environment 已有新值、配置对象是否重绑、实际 HTTP 客户端是否重建。客户端通常在构造时读取配置；Environment 变化并不意味着已建连接池会自动更新。若对象值已更新而行为未变，应查消费者的生命周期，不能继续反复改 YAML。
-
-最后验证请求确实走到目标客户端、没有缓存或另一层代理覆盖超时，并留下复现步骤与最终来源。配置排障要从“文件内容是什么”推进到“这一请求实际使用了什么”。
+Environment 的 origin（如文件名、位置）可由 Boot origin-tracked property source/Actuator 表达；不是所有来源都有行号。配置值默认脱敏，别为排障开放所有敏感值。可临时在隔离环境输出明确非敏感字段的来源、绑定值和客户端版本，结合实例名与启动时间。不要打印整个系统环境。Actuator 具体访问/授权见第6节。
 
 ## 3. 类型化绑定、校验与失败语义
 
@@ -60,9 +173,36 @@ spring.config.import=file:/etc/order/payment.properties
 
 Duration 明确表达时间，不再让 2000 隐含“毫秒还是秒”。仍建议写 2s、500ms 这样的显式单位，并在边界层转换为客户端接受的类型。类型化只能防一部分错误，2h 也是合法 Duration，却可能使故障请求长时间占住资源，因此还要范围和业务约束。
 
+**Binder 的执行链。** 假设 `payment.read-timeout=2s`，PaymentProperties 已通过 @EnableConfigurationProperties 注册。通常由 ConfigurationPropertiesBindingPostProcessor 在普通 JavaBean 初始化前绑定属性：从 Environment 适配 ConfigurationPropertySources，Binder 按前缀及目标类型匹配属性 → ConversionService 将 "2s" 变成 Duration.ofSeconds(2) → JavaBean setter 写值 → BindHandler/Validator 处理约束 → 对象进入其余初始化流程。构造绑定则由注册基础设施使用值构造对象，不是先 new 空对象再 setter。直接 `new PaymentProperties()` 不会触发绑定/校验；直接 `Binder.get(env).bind("payment", Bindable.of(PaymentProperties.class))` 能做程序化绑定，但默认不能假定执行与 @Validated Bean 注册同一套校验及 unknown field 策略。
+
+| 配置目标 | 输入 | 结果或失败 |
+|---|---|---|
+| Duration | 500ms / 2s / PT2S | 500毫秒 / 2秒 / 2秒 |
+| Duration 默认单位 | 2000 | 2000毫秒；可用 @DurationUnit 改默认，但显式单位不受其影响 |
+| Duration | fast | 无法转换，绑定阶段失败 |
+| DataSize | 10MB | 10×1024×1024 字节（Boot DataSize）；缺省单位字节，可用 @DataSizeUnit |
+| URI | /pay | URI 语法合法但非 HTTPS 绝对地址；领域约束失败 |
+| Duration | 0s / 10s | 类型合法，应用范围约束拒绝 |
+| String | ${missing:demo} | 通过 placeholder 机制解析缺失时的默认；不适用于任意 Java 字段的隐式重新注入 |
+
+Relaxed Binding 将规范键 `payment.read-timeout` 对应 env 的 `PAYMENT_READTIMEOUT`（连字符删除，不是替换为 underscore）；List 元素的数字索引用下划线包围，如 `PAYMENT_ROUTES_0_NAME` 对应 payment.routes[0].name。不要将 `PAYMENT_READ_TIMEOUT` 想当然作为等价写法，它表达不同的分段；严格绑定或诊断必须使用实际规范键。
+
+构造绑定适合不可变配置：
+
+~~~java
+// 独立示例：没有在本章 JavaBean 测试中同时注册
+@ConfigurationProperties("client")
+public record ClientProperties(
+    @DefaultValue("2s") Duration timeout,
+    @DefaultValue("true") boolean enabled
+) {}
+~~~
+
+Boot 3.5 通常推断单有参构造器/record 的构造绑定；多个构造器要标相应 @ConstructorBinding，需参数名（-parameters，Boot parent/plugin 通常已配置）。使用 @EnableConfigurationProperties 或 @ConfigurationPropertiesScan 注册，不能指望普通 @Component/@Bean 创建方式同时实现构造绑定。构造参数的 @DefaultValue 只对缺失值生效，不普遍替代错误值。包含 List/Map 的 record 只是引用 final，若要线程安全快照还需 defensive copy。嵌套配置的 @Valid 是级联校验，若整个对象缺失需要额外 @NotNull 或默认构造；只有 @Valid 不会要求对象非 null。
+
 ### 3.2 一个正确的支付配置示例
 
-应用引入 spring-boot-starter-validation，以获得 Jakarta Validation 实现；只放注解 API 依赖不等于校验会执行。下面的类使用字段绑定和标准约束，避免把不支持的约束套在 URI、Duration 上。每个 public 类分别保存为同名 Java 文件；包名示例为 example.config。
+应用引入 spring-boot-starter-validation，以获得 Jakarta Validation 实现；只放注解 API 依赖不等于校验会执行。下面的类使用 JavaBean setter 绑定和字段/方法标准约束，避免把不支持的约束套在 URI、Duration 上。每个 public 类分别保存为同名 Java 文件；包名示例为 example.config。
 
 ~~~java
 package example.config;
@@ -145,6 +285,149 @@ payment:
 
 HTTPS 与 host 校验也不是 SSRF（服务端请求伪造）的完整防护。若配置输入不完全可信，还需要目标主机/端口允许列表、受控 DNS 与出口网络策略，防止请求打到内部敏感地址。不要把校验通过等同于“目标就是合法支付商”。
 
+**可复现的最小 Boot 工程：** 前文的 PaymentProperties.java 和 PaymentConfiguration.java 放入 src/main/java/example/config/，另建 src/main/java/example/ConfigLabApplication.java 与 src/main/resources/application.properties（取2.1示例）。固定 Boot 3.5.0 仅用于实验机制，不是生产推荐补丁。网络只用于 Maven 解析依赖，应用不向支付域名发请求。
+
+~~~xml
+<project xmlns="http://maven.apache.org/POM/4.0.0">
+    <modelVersion>4.0.0</modelVersion>
+    <parent>
+        <groupId>org.springframework.boot</groupId>
+        <artifactId>spring-boot-starter-parent</artifactId>
+        <version>3.5.0</version>
+        <relativePath/>
+    </parent>
+    <groupId>example</groupId>
+    <artifactId>config-lab</artifactId>
+    <version>1.0-SNAPSHOT</version>
+    <properties><java.version>17</java.version></properties>
+    <dependencies>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-validation</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-test</artifactId>
+            <scope>test</scope>
+        </dependency>
+    </dependencies>
+    <build><plugins><plugin>
+        <groupId>org.springframework.boot</groupId>
+        <artifactId>spring-boot-maven-plugin</artifactId>
+    </plugin></plugins></build>
+</project>
+~~~
+
+~~~java
+package example;
+import example.config.PaymentProperties;
+import org.springframework.boot.ApplicationRunner;
+import org.springframework.boot.SpringApplication;
+import org.springframework.boot.autoconfigure.SpringBootApplication;
+import org.springframework.context.annotation.Bean;
+import org.springframework.core.env.Environment;
+
+@SpringBootApplication
+public class ConfigLabApplication {
+    public static void main(String[] args) {
+        SpringApplication.run(ConfigLabApplication.class, args);
+    }
+    @Bean ApplicationRunner report(Environment env, PaymentProperties p) {
+        return args -> {
+            System.out.printf("env=%s, read=%s%n",
+                env.getProperty("payment.read-timeout"), p.getReadTimeout());
+        };
+    }
+}
+~~~
+
+测试 src/test/java/example/config/PaymentPropertiesTest.java：
+
+~~~java
+package example.config;
+import java.time.Duration;
+import org.junit.jupiter.api.Test;
+import org.springframework.boot.test.context.runner.ApplicationContextRunner;
+import static org.assertj.core.api.Assertions.assertThat;
+
+class PaymentPropertiesTest {
+    private final ApplicationContextRunner base =
+        new ApplicationContextRunner().withUserConfiguration(PaymentConfiguration.class);
+    private final ApplicationContextRunner valid = base.withPropertyValues(
+        "payment.endpoint=https://payments.example.invalid",
+        "payment.connect-timeout=500ms",
+        "payment.read-timeout=2s");
+
+    @Test void bindsTypedValues() {
+        valid.run(ctx -> {
+            assertThat(ctx).hasNotFailed();
+            PaymentProperties p = ctx.getBean(PaymentProperties.class);
+            assertThat(p.getConnectTimeout()).isEqualTo(Duration.ofMillis(500));
+            assertThat(p.getReadTimeout()).isEqualTo(Duration.ofSeconds(2));
+        });
+    }
+    @Test void requiresEndpoint() {
+        base.withPropertyValues("payment.connect-timeout=500ms",
+            "payment.read-timeout=2s").run(ctx -> assertThat(ctx).hasFailed());
+    }
+    @Test void rejectsDomainAndConversionErrors() {
+        for (String value : new String[]{"0s", "-1s", "6s", "fast"}) {
+            valid.withPropertyValues("payment.read-timeout=" + value)
+                .run(ctx -> assertThat(ctx).hasFailed());
+        }
+        for (String value : new String[]{"/pay", "http://payments.example.invalid",
+                "https://user@payments.example.invalid"}) {
+            valid.withPropertyValues("payment.endpoint=" + value)
+                .run(ctx -> assertThat(ctx).hasFailed());
+        }
+    }
+    @Test void rejectsUnknownProperty() {
+        valid.withPropertyValues("payment.read-timout=2s")
+            .run(ctx -> assertThat(ctx).hasFailed());
+    }
+}
+~~~
+
+另一个测试用于区分直接查平面属性和 Binder 的集合（不依赖真实文件系统，模拟两层 PropertySource），src/test/java/example/config/CollectionBindingTest.java：
+
+~~~java
+package example.config;
+import java.util.List;
+import java.util.Map;
+import org.junit.jupiter.api.Test;
+import org.springframework.boot.context.properties.bind.Bindable;
+import org.springframework.boot.context.properties.bind.Binder;
+import org.springframework.core.env.MapPropertySource;
+import org.springframework.core.env.StandardEnvironment;
+import static org.assertj.core.api.Assertions.assertThat;
+
+class CollectionBindingTest {
+    @Test void listReplacesMapCombines() {
+        var env = new StandardEnvironment();
+        env.getPropertySources().addFirst(new MapPropertySource("base-demo", Map.of(
+            "routing.routes[0]", "a", "routing.routes[1]", "b",
+            "routing.channels.a", "1s", "routing.channels.b", "2s")));
+        env.getPropertySources().addFirst(new MapPropertySource("prod-demo", Map.of(
+            "routing.routes[0]", "c", "routing.channels.a", "3s")));
+        var binder = Binder.get(env);
+        List<String> routes = binder.bind("routing.routes", Bindable.listOf(String.class)).get();
+        Map<String,String> channels = binder.bind("routing.channels",
+            Bindable.mapOf(String.class, String.class)).get();
+        assertThat(routes).containsExactly("c");
+        assertThat(env.getProperty("routing.routes[1]")).isEqualTo("b");
+        assertThat(channels).containsExactlyInAnyOrderEntriesOf(Map.of("a","3s","b","2s"));
+    }
+}
+~~~
+
+运行 `mvn clean package` 将执行这些断言、打包可执行 jar；然后使用2.1命令预期看到 `env=4s, read=PT4S`；删除高优先级输入按表变化。也可以把 application 配置替换为2.2的实际文件进行位置/导入实验，但必须始终提供合法 payment.endpoint、connect-timeout。ApplicationContextRunner 本身不加载所有 SpringApplication ConfigData 路径，验证来源合并的单元测试不等于验证打包及实际查找路径。
+
+**状态与失败分类：** 当 read-timeout=fast，先转换失败，Validator 未必能执行；read-timeout=6s 可转换，违反 isTimeoutPolicyValid；拼写 read-timout 即使正确 read-timeout 同时存在，严格绑定也应报告未绑定元素；endpoint 缺失则 @NotNull 失败。异常常包在 ConfigurationPropertiesBindException / BeanCreationException 等上层中，记录最深有效原因而非泄露整个原始配置。测试应使用单一无关错误以便定位。正常 case 明确验证绑定对象，而非只测 context 启动。当前环境无 Maven/Spring 依赖，上述 Spring 项目与断言均未运行；下文单独提供实际 Java 实验核实领域校验与快照原理，不把它们当 Boot 测试。
+
 ### 3.3 Fail Fast 不等于把所有依赖检查塞进启动
 
 Fail Fast 是在不可恢复的静态配置错误出现时尽早失败：地址缺失、格式错误、超时非正数、相互矛盾的参数，都应在实例进入流量前发现。它的价值是错误定位到发布阶段，避免某个稀有业务路径首次使用时才炸掉。
@@ -152,6 +435,8 @@ Fail Fast 是在不可恢复的静态配置错误出现时尽早失败：地址�
 但“数据库此刻暂时不可达”与“数据库地址写错”不同。对网络依赖进行无限启动重试会使发布挂死；启动一次探测失败就令整个集群反复重启也可能放大共享故障。应分别设定静态校验、带上限的初始化、Readiness 控流和运行期降级策略。
 
 某些 Bean 被延迟初始化时，绑定错误也可能被推迟暴露。不能仅看到 @Validated 就宣称全应用启动必然完成所有配置验收，应以实际注册和初始化路径验证。嵌套对象还需要 @Valid 触发级联约束，并明确空对象、字段缺失和默认值的语义。
+
+具体预算：入口3s，已耗0.4s，连接池等待最多0.2s，建立连接最多0.5s，预留响应后处理0.2s，则剩余可用于远端读及其后续重试约1.7s。配置2s虽满足教学静态政策，仍可能超请求预算；运行时应把剩余 deadline 传递给实际客户端，重试每次都重新扣减。若客户端 read-timeout 是两次读取之间的最大空闲时间而非总时限，还需要额外总 deadline。不能把合法 Duration 当端到端延迟保证。
 
 密钥尽量不进入会自动生成 toString 的配置模型；日志中的绑定失败上下文也应审查，不能让敏感原值随异常发送到开放告警渠道。
 
