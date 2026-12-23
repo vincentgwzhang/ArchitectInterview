@@ -185,98 +185,203 @@ t0：数据库 money 为 old totalCents=1234（固定 EUR），S1/C1 全量；�
 
 例如假设线上 C1=100 台移动端、C2=900 台，月结 partner=M 仅每月第一天触发。最新 SDK Pact 通过不能证明 M 或 C1 正确；需收集实际已登记依赖和适用版本。合同测试不证明并发同键、不重复扣款、授权回收、跨版本真实路由/缓存、数据库迁移或性能，需独立故障、集成、安全和性能实验。观察按注册 client_id、API Major、SDK 版本和有限路由聚合；不以完整 Token、请求体或用户 ID 当指标标签。回放/影子流量仅对只读或隔离模拟环境，写请求不能重复执行真实扣款。工具细节与契约门禁在下一章展开。
 
-## 6. 幂等性：固定的是业务意图，不是网络尝试
+## 6. 幂等性：方法语义、业务意图、请求身份是三层问题
 
-### 6.1 Key、Fingerprint、状态、结果缺一不可
+RFC 9110 §9.2.2 的 Idempotent Method（幂等方法）指重复同样的请求，其预期服务端效果与执行一次相同，而不是每次 HTTP 响应字节相同。DELETE /orders/O42 首次 204、再次 404，资源都不存在，仍可满足幂等语义；PUT 把备注设为 "leave at reception"，重复提交目标状态相同。服务仍可有每次尝试的访问日志。GET 等安全方法也幂等。POST、PATCH 不因方法名自动幂等，可以在业务协议中提供去重，或针对特定操作设计幂等。反例：POST /payments 语义为每次扣 1234 分，重复两次扣 2468 分，虽然 body 相同却可能是两个合法独立意图。
 
-支付、订单创建等 POST 不默认幂等。应用可约定 Idempotency-Key 标识同一业务意图，客户端首次提交前生成并持久保存，所有恢复尝试沿用此键。用户确实要再下另一单才使用新键；每次 HTTP 重试随机换键会绕过去重。
+### 6.1 四种标识及其作用域
 
-服务端保存至少包括可信作用域、业务动作、键、请求指纹（Request Fingerprint）、执行状态和可重放结果/资源引用。作用域应包括租户与必要主体/商户边界，避免不同客户相同键相互冲突或泄露结果。服务端每次仍要认证授权，键不是绕过权限的通行证。
+商户 A 在结算页提交订单 O42，金额 EUR 1234 分，使用本 API 自定义协议（Idempotency-Key 是 Header 名，本文不是某厂商或所有 HTTP API 的通用实装保证）。
 
-相同键与相同语义输入返回已保存结果；同键不同输入在本章契约中返回 409 和稳定 IDEMPOTENCY_KEY_REUSED 码；正在处理中可返回相同操作状态地址或有界等待，不能无限占线程。409 是本文选择，不是凭 Header 名称就自动存在的跨平台规则。
+~~~http
+POST /v1/orders HTTP/1.1
+Host: api.example.invalid
+Content-Type: application/json
+Idempotency-Key: k-42
 
-指纹应覆盖影响业务的输入、目标资源、操作语义与相关版本。排除 traceId 等每次尝试变化字段，但不能排除金额、币种或收款方。保存指纹摘要不等于脱敏完成，低熵敏感信息仍可能被猜测，应按数据风险处理。
+{"merchantOrderRef":"cart-checkout-42","totalCents":1234}
+~~~
 
-### 6.2 字节相同与语义相同的选择
+客户端先生成足够唯一的随机键并把它与持久操作意图关联（例如本地待同步表）；在第一次发送前保存，进程崩溃重启后还能读取。如果用户明确再次下单则新建业务引用/键。不要仅把 body 的 hash 当幂等键，两笔金额一样的合法订单要能独立处理。
 
-原始 JSON 字节哈希简单，但字段顺序或空白变化会得到不同指纹。先解析再规范化可将某些表示差异视为相同，不过 1、1.0、null、缺失和默认值是否等价必须按领域明确，不能靠“排序 JSON key”解决全部语义。
+| 对象 | 例子 | 作用 |
+|---|---|---|
+| Idempotency key | k-42 | 同一业务意图的多次网络尝试保持不变 |
+| Request/Trace ID | trace-1、trace-2 | 各自链路诊断，可跨服务关联；不等于请求去重 |
+| Stable operation identity | create-order | 服务端命名的业务动作，跨 v1/v2 语义相同时相同 |
+| Business resource/reference | O42 / cart-checkout-42 | 订单实体/业务端唯一引用，可作更长期防重复或恢复查询 |
 
-例如 amountMinor 应为整数，currency 统一验证后使用允许的代码；缺省 captureMode 与显式旧默认是否相同，应在输入模型中定义。拒绝重复 JSON 成员名和模糊数字解析，避免验证器与业务解释不同内容。RFC 8785 是可参考的 JSON 规范化方案，不能把任意语言 json.dumps(sort_keys=true) 冒称其完整实现。
+服务端以已认证租户和商户范围、operation_name、request_key 为唯一命名空间（本例 actor_scope=merchant-A，来自可信身份；更细的用户级授权仍每次检查）。保存请求指纹、状态、结果及失效时间。不同租户 A/B 发 k-42 不共享记录：不能仅以 key 作为全局数据库查询条件，更不能仅用“知道 key”作为授权。
 
-规范化/指纹算法要版本化并在保留窗口内兼容旧记录。若发布后改变默认值或规范化规则，同一键旧请求重试可能产生冲突甚至再次执行。稳定操作身份和迁移期指纹策略必须随 API 版本设计。
+| 尝试 | 记录状态/指纹 | 服务端本契约 |
+|---|---|---|
+| A create-order k-42, EUR 1234 | 不存在 | 认领并执行 |
+| A 同键同输入，已完成 O42 | 相同、COMPLETED | 重放 O42，不创建 O43 |
+| A 同键但金额改 EUR 1334 | 不同 | 409 / IDEMPOTENCY_KEY_REUSED，保持 O42 不变 |
+| A 同键同输入，异步操作已接受但未完成 | 相同、PENDING/RUNNING | 202 与同一 operation URL；不另启支付 |
+| B 自己的 k-42 | 另一作用域 | 可创建 B 自己的新订单（先授权） |
+| A 权限撤销后重放 | 即使记录匹配 | 403/不可见响应，不泄露历史结果 |
 
-## 7. 本地数据库幂等：把并发与崩溃窗口讲完整
+请求头长度、可用字符和缺失行为是应用契约；例如该 POST 强制 key，1–128 ASCII 字符，缺失/非法返回 400；状态 409 与 202 也为本 API 选择。认证、基本格式与业务前置检查要独立，不能绕过。对于短同步事务并发第二请求可能等待唯一约束，超出预算返回可恢复的错误（§7）；不要将“处理中的 202”返回给没有持久可查 operation 的同步接口。
 
-### 7.1 唯一约束仲裁，而不是先查再写
+### 6.2 指纹怎么生成，为什么不是原始 JSON 字符串
 
-下面是 PostgreSQL 17 的教学表结构，展示约束关系，未包含生产所需加密、清理分区和完整索引策略：
+三个输入：
+
+~~~json
+{"merchantOrderRef":"cart-checkout-42","totalCents":1234}
+~~~
+
+~~~json
+{"totalCents":1234, "merchantOrderRef":"cart-checkout-42","captureMode":"AUTHORIZE_ONLY"}
+~~~
+
+~~~json
+{"money":{"currency":"EUR","minorUnits":1234},"merchantOrderRef":"cart-checkout-42"}
+~~~
+
+本 API 规定 v1/v2 无 captureMode 时均保留旧 AUTHORIZE_ONLY，且 v1 totalCents 是 EUR 分。因此三份在同一作用域内被规范化成同一指令（先完成版本适配、类型/权限校验）：
+
+~~~json
+{"action":"create-order","captureMode":"AUTHORIZE_ONLY","currency":"EUR","merchantOrderRef":"cart-checkout-42","minorUnits":1234}
+~~~
+
+对这个确定性结构的编码计算 SHA-256（指纹算法版本 fp-v1）；字段排序、JSON 空白不影响。traceId、Accept（只选择输出投影）不进入指纹，实际 target resource、金额、币种、业务引用、收款方、影响效果的模式必须进入。改变为 CAPTURE_NOW 就必须产生不同指纹；如果两个 API 版本默认副作用不同，缺省也会映射成不同指令。同键不同键值拒绝，不能“只 hash 业务 id”就让修改输入悄悄通过。
+
+原始字节 hash 方案简单，若同一客户端保存并原样发送请求可以采用，但 JSON 属性重排和显式默认值会被视为不同。语义规范化需拒绝重复 JSON 成员（如 {"totalCents":1234,"totalCents":1334}，不同解析器可能 first/last wins）；本契约 amountMinor 必须为精确整数，禁止浮点、超范围、模糊数字，币种大写允许列表。缺失与 null 不总等价，明确 captureMode 不接受 null。RFC 8785 的 JCS 是对符合 I-JSON 的 JSON 数据作确定性编码（属性排序、数字序列化等），不是从 arbitrary JSON 数字/默认值自动推断业务相等，也不是任意 json.dumps(sort_keys=true) 的同义词。本章实验只对受控整数/字符串模型编码，非通用 JCS 实现。
+
+指纹版本存于记录；保留窗口内若规范化函数升级，检查旧记录时用其原有版本/兼容转换，不能把 fp-v2 摘要直接与 fp-v1 比较或把同键操作派到另一个 namespace。旧客户端重放时若新适配默认改变必须拒绝冲突而非重新执行。指纹摘要不是加密，低熵金额等可被枚举；限制访问、最小化响应/日志，必要时使用受管理密钥的 HMAC 作指纹，明确密钥轮换与旧记录策略。即使 fingerprint 匹配仍需验证授权。
+
+## 7. 本地事务幂等：精确的 SQL、时序、失效窗口
+
+### 7.1 记录结构与同步短事务
+
+PostgreSQL 17 示例（命名参数由客户端绑定，SQL 片段为说明；完整生产需事务管理、校验、索引、保留策略）。先聚焦本地订单创建，不在事务内调用远程支付。订单表的 business_ref 作为长期的第二道防线。
 
 ~~~sql
+CREATE TABLE orders (
+  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  tenant_id text NOT NULL,
+  actor_scope text NOT NULL,
+  merchant_order_ref text NOT NULL,
+  currency text NOT NULL,
+  amount_minor bigint NOT NULL CHECK (amount_minor >= 0),
+  UNIQUE (tenant_id, actor_scope, merchant_order_ref)
+);
 CREATE TABLE api_requests (
-    tenant_id text NOT NULL,
-    operation_name text NOT NULL,
-    request_key text NOT NULL,
-    fingerprint bytea NOT NULL,
-    state text NOT NULL CHECK (state IN ('IN_PROGRESS','COMPLETED')),
-    resource_id text,
-    response_status integer,
-    response_body jsonb,
-    expires_at timestamptz NOT NULL,
-    PRIMARY KEY (tenant_id, operation_name, request_key),
-    CHECK (state <> 'COMPLETED'
-        OR (resource_id IS NOT NULL AND response_status IS NOT NULL))
+  tenant_id text NOT NULL,
+  actor_scope text NOT NULL,
+  operation_name text NOT NULL,
+  request_key text NOT NULL,
+  fingerprint_version integer NOT NULL,
+  fingerprint bytea NOT NULL,
+  state text NOT NULL CHECK (state IN ('IN_PROGRESS','COMPLETED')),
+  resource_id bigint,
+  response_status integer,
+  response_body jsonb,
+  expires_at timestamptz NOT NULL,
+  PRIMARY KEY (tenant_id, actor_scope, operation_name, request_key),
+  CHECK (state <> 'COMPLETED'
+         OR (resource_id IS NOT NULL AND response_status IS NOT NULL))
 );
 ~~~
 
-正常同步本地写入可在同一短事务中：尝试插入请求记录，创建订单，保存完成状态与稳定结果，最后共同提交。主键唯一约束让并发同键只能有一个请求获得创建权；不能先 SELECT 不存在再各自 INSERT 订单。
+为 ORD(A;k-42) 定义在 READ COMMITTED 一笔事务里：
 
-可用 INSERT ... ON CONFLICT DO NOTHING RETURNING ... 判断是否获得该键。冲突方还需按数据库隔离与快照规则重新读取已提交记录、比较指纹并按状态响应，不能假设单个 SQL 的所有并发结果都自动可见。等待唯一约束也可能阻塞，必须设定可接受等待与错误恢复。
+~~~sql
+BEGIN;
+INSERT INTO api_requests
+  (tenant_id,actor_scope,operation_name,request_key,fingerprint_version,
+   fingerprint,state,expires_at)
+VALUES (:tenant,:actor,'create-order',:key,1,:fp,'IN_PROGRESS',:expiry)
+ON CONFLICT (tenant_id,actor_scope,operation_name,request_key) DO NOTHING
+RETURNING request_key;
+~~~
 
-不应在 JPA 中捕获唯一约束异常后继续复用已经失败的事务；可用合适的冲突语句，或结束该事务后在新事务读取原结果。实现要验证事务管理器与实际数据库行为，不能从 Java catch 成功推断数据库事务可继续提交。
+返回 1 行是本次认领；此分支执行订单 INSERT ... RETURNING id，再 UPDATE api_requests SET state='COMPLETED',resource_id=:id,response_status=201,response_body=:stable_projection WHERE 唯一键匹配。要求更新恰好一行；COMMIT 后才向客户端返回 201 和 Location。任何错误在 COMMIT 前回滚，不提交不完整请求记录。本同步示例失败响应策略为：格式/授权等前置失败不认领，事务内确定性业务拒绝回滚整个事务并返回稳定错误；若应用需要保存可重放的拒绝结果，须另外定义终态 FAILED_FINAL、错误 payload、无资源的约束及重试语义，不能把它混成成功的 COMPLETED。
 
-### 7.2 三个关键故障点
+返回 0 行代表本次没有认领。**下一条** SELECT 按可信唯一键取已提交记录，比较指纹版本/内容及权限、expiry 策略，根据状态重放或报冲突；不执行 INSERT orders。不是在同一条 SQL 的 CTE 中假设已经能读到竞争方。若查不到（例如并发合法清理或其它异常），结束本事务、按保留期规则核对业务引用/有限重试，不能直接绕开约束创建。若新 key 但 business_ref 重复，订单唯一约束同样阻止第二单；必须回滚并查询原业务单、核对输入/权限后按接口政策返回既有结果或业务冲突，而不是吞 SQL 错误。
 
-| 故障时点 | 同事务设计的预期结果 | 恢复动作 |
+### 7.2 两个连接竞争同一个 key
+
+初始没有 k-42 和订单。T1、T2 都以 A/merchant-A/create-order/k-42 与完全相同的 fp 发起事务，PG 默认 READ COMMITTED：
+
+| 时刻 | T1 | T2 | 别的事务可见 |
+|---|---|---|---|
+| t1 | INSERT api_requests 返回 1 | 尚未写 | 未提交请求对正常读不可见 |
+| t2 | INSERT orders 得 id=42 | INSERT 同唯一键，等待冲突事务决定 | 无已提交订单 |
+| t3 | UPDATE 记录 COMPLETED,42 | 仍等待 | 无已提交订单 |
+| t4 | COMMIT | 唯一约束判定冲突，DO NOTHING 返回 0 | ORD42 和请求记录同时持久 |
+| t5 | 201 O42 | 新 SELECT 读 COMPLETED,42，比较 fp 后重放 | 只有一个业务订单 |
+
+PG 17 READ COMMITTED 的每条语句获新快照；ON CONFLICT DO NOTHING 可以因 INSERT 命令快照未见的另一事务产生冲突而不插入，因此需要下一条 SELECT。若 t4 T1 ROLLBACK，T2 可获得插入权并执行，之前分配的 ID 可能有空洞（sequence 分配不是事务回滚的业务承诺）；不能保证新单一定仍叫 42。若 T2 fp 不同，等待后发现已有记录，返回 409，不执行任何第二次业务操作。
+
+常见错误：T1 和 T2 都先 SELECT 没找到，再各自创建订单；除非有效唯一约束阻止，同步时序会创建两笔。单 JVM synchronized 只能约束这台实例；Redis SET NX EX 锁可能在暂停时过期、新执行者进入，且外部副作用与锁状态不同事务。唯一键与业务事务要协调，而不是仅先查再写。
+
+PostgreSQL 的普通 unique violation 使该事务进入失败状态，JPA catch Exception 后继续用同事务 SELECT/COMMIT 不能恢复；使用 ON CONFLICT 或正确 savepoint/rollback，或在新事务读取。REPEATABLE READ/SERIALIZABLE 可能因为并发更新出现序列化错误，回滚并重新执行整个事务、重新检查 key。锁等待也耗连接并可能超时；例如用数据库 lock_timeout/statement_timeout 与请求总 deadline 配合，在超时后回滚并返回本协议允许的有限同键恢复，而非无限忙等。不要假定所有数据库有 PG 的 SQL 语义和并发可见性。
+
+### 7.3 COMMIT 和 HTTP 是两种确认
+
+| 故障 | DB 的可能状态 | 准确恢复方式 |
 |---|---|---|
-| 事务提交前进程崩溃 | 业务与请求记录共同未提交 | 同键可重新竞争执行 |
-| 提交成功，HTTP 响应丢失 | 业务与完成结果均持久存在 | 同键查询/重放既有结果 |
-| COMMIT 时连接中断，客户端不知道提交是否成功 | 结果未知，不能直接断言回滚 | 新连接按唯一键查询并按协议恢复 |
+| 创建订单后、COMMIT 前进程退出 | DB 回滚事务（连接结束后），业务及 key 未提交 | 同键重新竞争 |
+| COMMIT 成功后响应丢失 | ORD42+COMPLETED 已持久 | 同键重放 201/Location |
+| 发送 COMMIT 后连接断开，无确认 | 可能已提交或未提交，客户端不能判定 | 新连接查询稳定 key / 业务引用，同键重新按仲裁协议处理 |
+| 已提交，故障切换到落后副本 | 若系统允许已确认事务丢失，记录和资源可能缺失 | 按数据库持久/复制契约与恢复点核对；外部效果必须对账 |
 
-完整实现还要为数据库故障恢复、主从切换和备份还原定义保证。若灾难恢复回滚了幂等记录，却保留外部实际扣款，仅靠本地表无法防重复，需要外部业务引用和对账。
+客户端超时只是没有得到结果，并不证明服务端取消。幂等事务能协调本地写入和记录，不涵盖跨系统真实扣款。不要在业务方法里先创建订单并提交、再异步写幂等表到缓存，崩溃间隙会导致第二单。SYNC 模式的 IN_PROGRESS 未提交时其它事务通常不能读取；T2 等唯一锁或超时，不能直接根据 SELECT 不存在断言没人在处理。
 
-该同步模式中 IN_PROGRESS 在事务提交前通常不对其他正常隔离事务可见，冲突请求更多是等待/超时后再查。若想立即返回“正在处理”，需将接受记录先单独持久化，再由 worker 执行；这变成有状态操作模型，不能假装仍是原来那一笔事务。
+### 7.4 若必须短响应，持久操作状态另行设计
 
-### 7.3 持久 IN_PROGRESS 需要恢复协议
+异步接受模式：请求事务共同保存操作 op-42=QUEUED 与 Outbox/待执行记录，COMMIT 后才返回 202、Location:/operations/op-42；同 key 返回相同操作地址。worker 通过条件状态/租约认领，而非每个 HTTP 重试重新执行。
 
-异步设计可先提交 PENDING/IN_PROGRESS 与待处理记录，返回操作 ID。worker 必须处理崩溃、重复领取和结果保存；状态中要有执行代次、租约/心跳、恢复策略和唯一业务效果保护。
+~~~text
+QUEUED -> RUNNING(epoch=1,lease=t+30s) -> SUCCEEDED | FAILED_FINAL
+                              |
+                              +-> UNKNOWN/RECONCILING (远端结果未知)
+                                -> SUCCEEDED | FAILED_FINAL | MANUAL_REVIEW
+~~~
 
-租约过期不等于旧 worker 已停止，它可能因长暂停或网络分区仍在执行。新 worker 接管后需要 fencing token（单调执行代次，存储/下游拒绝旧代次）或其他能防重复效果的协议，不能只设置 Redis 锁超时便宣布安全。对于无法支持 fencing 的外部支付，依赖稳定支付幂等键、结果查询与对账，而非仅依赖本地锁。
+本地写入受 epoch（单调执行代次）约束：W1 pause 40s，W2 在 30s 后接管 epoch=2。W1 恢复时如执行 UPDATE operations SET ... WHERE id='op-42' AND epoch=1，受影响行数为 0；本地副作用与 epoch 检查需在同一事务协调（锁定认领行或条件写，不能先读 epoch 再无条件写）。租约过期不是旧 worker 已停止；外部支付不一定理解本地 epoch，必须另有下游去重/状态查询，见 §8。立即可读的 IN_PROGRESS 与同步单事务未提交标记不是一回事。
 
-## 8. 外部副作用、重放结果与跨版本边界
+## 8. 跨系统副作用、结果重放、跨版本及保留窗口
 
-### 8.1 本地幂等不能包住支付商的事务
+### 8.1 支付故障时序：Outbox 不是 exactly-once 的魔法
 
-本地数据库提交与远端 HTTP 扣款没有共同本地事务。若先扣款再写请求结果，进程在两者之间崩溃，重试可能再次扣款；先标成功再调用支付又可能假成功。不能为了“锁住键”持有数据库事务等待任意长的外部网络。
+教学系统在本地 op-42 对应扣款 EUR 12.34，稳定外部键 p-A-42；假设支付服务支持同商户相同键同金额的去重、按键或交易引用查询且保留时间覆盖恢复窗口。Outbox 是同本地业务事务写入的待发送记录，用于在提交后可靠地尝试发送，不表示支付已成功。
 
-可在本地短事务记录支付意图和 Outbox（与业务数据同事务保存的待发送消息），提交后发送者重试，使用稳定外部业务键调用支持幂等的支付 API；记录返回并推进状态。发送与确认之间仍可能重复，因此接收方幂等不可省略。
+| 时点 | 订单 DB/Outbox | 支付系统 | 结果 |
+|---|---|---|---|
+| t0 | op-42=QUEUED, outbox event=p-A-42 同事务提交 | 无扣款 | 可返回 202 |
+| t1 | W1 认领，op RUNNING | 请求 charge(p-A-42,1234) | 尚未得到结果 |
+| t2 | W1 等响应 | 实际扣款一次，paymentId=P9 | 网络响应丢失 |
+| t3 | 本地 UNKNOWN，W1 崩溃或租约过期 | P9 已存在 | 不把失败视为未扣 |
+| t4 | W2 以同 p-A-42 查询或重试；不能生成新 key | 返回 P9，实际扣款仍 1234 | 核对金额/订单/状态 |
+| t5 | 条件确认 epoch、保存 P9、状态 SUCCEEDED；持久标记待发记录完成 | 同一 P9 | 重放 op-42 的完成结果 |
 
-如果远端没有去重能力，发生响应丢失应尽可能查状态、进入人工/自动对账和补偿，不能保证恰好一次。Saga（长业务流程的本地事务与补偿协议）可协调失败，但退款也可能失败，补偿不是时间倒流。应明确承诺的故障模型与风险边界。
+Outbox 的发送者可能在发送后、记录确认前崩溃，并重复发送；它解决本地意图可靠发布而不保证外部恰好一次，必须让接收方也支持去重。不要持有 DB 事务等待任意长远端网络；这样既无法回滚远程已提交扣款，又占连接和锁。
 
-### 8.2 “返回原结果”要区分业务结果和传输元数据
+如果支付商不提供幂等或结果查询，t4 的盲目 charge 可能第二次扣 1234（总计 2468）。此时没有仅靠本地锁/数据库就能区分 t2 成功但响应丢失与请求从未到达的方法。采用 UNKNOWN/人工核对、账单/商户引用查证；不能证实前暂停再次扣款。已证实多扣需受控退款（新的退款业务意图、唯一退款引用、查询状态），Saga 补偿可能失败也要有状态、重试与对账，不是自动回到原时刻。外部键的保留期必须覆盖重试；超期才重发不能依赖旧去重承诺。
 
-可重放原业务状态码、资源引用和稳定响应内容，但 Date、traceId 等可能按本次尝试生成。不要重放旧 Set-Cookie、已失效签名下载地址或其他不适合复用的敏感 Header。若原响应资源需要重新授权，重放前仍检查当前访问权。
+### 8.2 重放的是业务结果还是 HTTP 字节？
 
-若保存的响应包含敏感数据，要加密/最小化并设置保留策略；可保存资源引用后按当前授权生成结果，但这会改变“字节相同”承诺，需公开说明是同一业务结果还是完全相同表述。资源后来被删除，也要明确同键重放返回历史创建结果还是当前查询状态。
+定义本 API 同版本成功重放返回原 201、原资源 ID/location、稳定创建快照；Date、traceId 等反映本次传输。绝不盲目重放旧 Set-Cookie、授权 token、已过期签名下载 URL；按当前认证授权重新检查。若采用只存 resource_id 后重新投影最新数据，结果可变化，例如首次 O42 state=AUTHORIZED、后变 CAPTURED，第二次 body 不再是首份。两者都可防重复，但必须明确选择：这里普通读 GET 当前状态，幂等 POST 返回创建快照；快照受删除/隐私策略限制，若无法安全返回旧数据则约定重放不披露、仍不得创建第二单。
 
-跨 API 版本重试尤其危险：客户端从 v1 升到 v2 后对同一支付意图再次提交，若作用域按 URI 版本隔离，会绕过去重。可用稳定的内部 operation identity 跨版本关联，再按请求版本投影结果；若两个版本语义确实不同，就要求明确的新业务意图，而不是静默复用。应设计业务唯一键作为第二道保护。
+跨版本示例（参见 §6 指纹）：
 
-### 8.3 保留期、权限与成本
+~~~text
+v1 POST k-42 {totalCents:1234,...} -> create-order -> O42
+HTTP 响应丢失，SDK 升级
+v2 POST k-42 {money:{currency:"EUR",minorUnits:1234},...} -> 同指令
+~~~
 
-保留时间至少覆盖公开的客户端重试窗口，还要考虑离线客户端、队列重投、合作方补发与时钟差。窗口之外删除记录后，同键可能再次执行，不能对外宣称永久幂等。某些资金操作需长期保留业务唯一引用或轻量墓碑记录，即使完整响应已清理。
+如果唯一键包含 /v1 与 /v2 URI，第二请求落入不同 namespace，可能重复执行业务；必须跨版本用稳定 operation_name=create-order，复用指纹与业务引用。返回 v2 能理解的 O42 创建结果投影（EUR/1234），不是把 v1 JSON 原样给 v2；可存版本中立的资源/创建快照供投影，或明确限制不可无损重放时的错误与查询指引。若 v2 请求其实 CAPTURE_NOW 而 v1 只 AUTHORIZE_ONLY，同 key 指纹不同，应拒绝 409；不能把授权与扣款当同一个业务效果，也不能静默再扣一次。不同动作使用稳定命名空间且明确其业务关系。客户端若想执行授权后的 capture，应调用单独且合法的业务动作、使用其意图键。
 
-容量可估算为请求速率乘保留秒数，再乘平均记录大小与索引/复制开销。教学假设每秒 100 个新键、保留 24 小时，就有 864 万条记录；即使每条有效负载只有 1 KiB，也已是数 GiB 量级，实际还要加存储结构。需限制键长度、按租户配额、分批清理并防止键洪泛。
+### 8.3 过期不是可重做许可证：容量、租约与恢复期限
 
-过期清理不能直接删除仍运行或结果未知的操作。必须先按恢复协议判定，避免旧 worker 仍在执行、新请求因键消失又开始一次。权限撤销后也不能为兑现“同键返回”而继续向已无权主体泄露订单。
+假设公开幂等窗口 24h，100 个**新键**/秒（重试复用键），86400 秒×100=864 万条记录；每条有效负载平均 1024 字节约 8.85 GB（约 8.24 GiB），尚未计行头、索引、日志、复制、备份与峰值。延长到 7 日，条目约 6048 万、有效负载约 61.9 GB；具体存储取决于记录大小和数据库实现。合理分级：返回必要结果或资源引用，配置每租户键数/长度/配额；后台按过期终态分批清理/归档，避免单事务删数百万记录导致锁/日志膨胀。若用 PG 分区优化清理，必须先验证分区唯一约束的适用条件，不能把唯一键因按天分区变成仅单日唯一而允许重放（长期业务引用仍保护订单）。
+
+t=23h59m 重试 k-42：记录仍在，O42 重放。t=25h record 已清：API 不能承诺此前历史结果仍可重放；若 business_ref=cart-checkout-42 长期唯一仍存在，拒绝或恢复既有 O42，不增加订单。若没有长期引用/墓碑，单靠过期 key 可能再次执行；尤其资金业务要按实际离线、队列重投、合作方补发和灾难恢复窗口设计额外保护。有效期检查要以可信服务时间与明确契约为准，不信客户端 clock；不能删除状态 RUNNING/UNKNOWN 的记录只因为到期，新请求可能接管时旧 worker 仍支付。清理需状态与认领互斥、先完成核对并保留必要的引用/墓碑、对仍未终态的操作告警或人工处理。权限撤销也必须先检查，不能为了兑现重放继续泄露旧信息。
 
 ## 9. 错误模型：让客户端知道改输入、重试还是查状态
 

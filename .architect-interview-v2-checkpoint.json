@@ -3,11 +3,11 @@
   "path": "04-Java后端架构/03-API设计/03-API版本、向后兼容、幂等性与错误模型.md",
   "base_commit_sha": "41b4c742284933db312d26e95be4049633b299fd",
   "base_blob_sha": "fe7a901614d752428738131e52cef93e6d9bd097",
-  "draft_blob_sha": "0b3502a98fe489355da7f15ac99dc521ef2321de",
+  "draft_blob_sha": "25ef376bc640422083fba3b40fead7c07c960962",
   "run_token": "v2-2026-12-23T16:27:22.975Z-7q4kfit38ca",
   "lease_epoch": 13,
-  "checkpoint_seq": 2,
-  "previous_checkpoint_commit_sha": "34458fc7939f241381efb142df8e3bd6a51baeda",
+  "checkpoint_seq": 3,
+  "previous_checkpoint_commit_sha": "58ec53e8c8e7257bcb153d2752ae7529fd366160",
   "knowledge_units": [
     {
       "id": "U1",
@@ -28,14 +28,18 @@
     {
       "id": "U3",
       "title": "请求身份、规范化、指纹及并发事务（§6–7）",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "HTTP 幂等定义、作用域/标识/指纹、v1/v2 规范化与重复 JSON；PG17 原子认领 SQL、T1/T2 commit/rollback/快照、未知提交、异步 epoch；核对 RFC9110、8785、PG17"
+      ]
     },
     {
       "id": "U4",
       "title": "远端支付、重放、跨版本与保留期（§8）",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "同键远端支付吞回执重放、Outbox 边界、无下游能力的 UNKNOWN、跨版本/投影与当前授权、保留期容量计算、长期业务引用/清理；未真实支付"
+      ]
     },
     {
       "id": "U5",
@@ -51,8 +55,9 @@
     }
   ],
   "pending_issues": [
-    "U3 幂等事务、U4 外部结果、U5 错误/退役、U6 实验和逐节验收"
+    "U5 错误与退役",
+    "U6 实验和整章审核"
   ],
-  "next_action": "重写 §§6–8",
+  "next_action": "重写 §§9–16，执行本地安全实验",
   "final_review": "PENDING"
 }
