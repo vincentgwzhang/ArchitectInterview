@@ -3,11 +3,11 @@
   "path": "04-Java后端架构/02-Spring生态/02-Spring-Boot配置、Starter、Profile与Actuator.md",
   "base_commit_sha": "d3d1e603e73ca00a92d134adc8be8afb015e0c7c",
   "base_blob_sha": "62b9ce6c61933c1bd41723ceb5bb3fab80d4f57c",
-  "draft_blob_sha": "ca4fc565cda14c90b38317437a8d5052838a574d",
+  "draft_blob_sha": "e0f37db297249d21429afe16e73b1d5cf59e0bc7",
   "run_token": "v2-2026-12-23T04:32:29.777Z-dqncuidvr6e",
   "lease_epoch": 7,
-  "checkpoint_seq": 4,
-  "previous_checkpoint_commit_sha": "f67c5240523e8abc98001da6ca42c23ee7f3aafe",
+  "checkpoint_seq": 5,
+  "previous_checkpoint_commit_sha": "f91cd46c06c145d57b0215c399cd1d8a3da181ec",
   "knowledge_units": [
     {
       "id": "U1",
@@ -84,13 +84,15 @@
     {
       "id": "U10",
       "title": "面试/自测、官方来源、运行验证及全文验收",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "逐节核对原14大节、各主题与当前知识链，标题调整不丢主题；所有围栏闭合、无重复标题、5处相对交叉引用均在最新目录存在。",
+        "7组面试练习及连续追问、12道自测完整答案；参数变化、组件状态、依赖/端点/探针对比与事故模型一致。核对 Boot 3.5 文档、固定 v3.5.0 源码、Framework 6.2.0 API、Jakarta 3.0、Micrometer 1.15.0、Maven/Gradle 与 Kubernetes 官方来源。",
+        "OpenJDK 21.0.13.1 实际执行 ConfigSnapshotLab.java 返回0，9个URI/Duration判断、CountDownLatch读者捕获、旧版拒绝、无效候选保留原配置及高版本回滚全部通过。Spring/Maven/Gradle/Micrometer HTTP 与 Kubernetes 示例明确未执行，静态核对。"
+      ]
     }
   ],
-  "pending_issues": [
-    "U10完成实际Java验证、面试跟进/自测、官方来源、全文核对"
-  ],
-  "next_action": "实际Java验证、面试题、源码来源和完整验收",
-  "final_review": "PENDING"
+  "pending_issues": [],
+  "next_action": "默认分支最新HEAD原子发布并读回",
+  "final_review": "PASSED"
 }

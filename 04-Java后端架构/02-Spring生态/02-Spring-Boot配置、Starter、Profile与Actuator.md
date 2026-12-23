@@ -56,7 +56,7 @@ Boot v3.5.0 中 ConfigDataEnvironmentPostProcessor 调用 ConfigDataEnvironment 
 | 12–14 | 测试 properties、DynamicPropertySource、TestPropertySource | 测试特有；独立运行没有这些来源 |
 | 15 | Devtools global settings | devtools 激活才有 |
 
-实际 Framework 测试上下文还受测试注解与 context customizer 细节影响；不要从此表推断任意自定义测试处理器的排序。普通命令行若被 `SpringApplication#setAddCommandLineProperties(false)` 禁用，则该层不存在。Config Server 要由相应 Spring Cloud 版本接入，不是凭名称天然优先。
+测试层还受 Framework TestContext 注解及 context customizer 影响；例如 @DynamicPropertySource 与 @TestPropertySource 同用时，[Framework 6.2.0 的动态属性 API 文档](https://docs.spring.io/spring-framework/docs/6.2.0/javadoc-api/org/springframework/test/context/DynamicPropertySource.html)约定前者优先。不能从表中测试组的列举顺序推断任意组合的精确结果；应在实际测试中读取 Environment 核验。普通命令行若被 `SpringApplication#setAddCommandLineProperties(false)` 禁用，则该层不存在。Config Server 要由相应 Spring Cloud 版本接入，不是凭名称天然优先。
 
 **逐层覆盖实验设计。** 假定 jar 内 application.properties：
 
@@ -169,7 +169,7 @@ Environment 的 origin（如文件名、位置）可由 Boot origin-tracked prop
 
 @ConfigurationProperties 把同一前缀绑定成有意义的结构，让调用方依赖 PaymentProperties，而不是到处读取字符串。它使字段名称、类型、文档、默认值和约束集中，便于审查跨字段关系。@Value 仍适合少量简单注入，但大量分散使用会使哪些键必需、哪些 Bean 依赖它们难以发现；它也不是结构化配置治理的替代品。
 
-宽松绑定（Relaxed Binding）允许规范属性名与环境变量表达对应，但不要猜下划线。规范键 payment.read-timeout 的环境变量按“点变下划线、连字符移除、转大写”写成 PAYMENT_READTIMEOUT。正文和配置文档统一使用小写短横线规范名，复杂 Map 键和集合绑定应单独测试。
+宽松绑定（Relaxed Binding）允许不同来源的名称对应同一结构化属性；下文给出规范名称与环境变量的转换规则。
 
 Duration 明确表达时间，不再让 2000 隐含“毫秒还是秒”。仍建议写 2s、500ms 这样的显式单位，并在边界层转换为客户端接受的类型。类型化只能防一部分错误，2h 也是合法 Duration，却可能使故障请求长时间占住资源，因此还要范围和业务约束。
 
@@ -548,7 +548,7 @@ payment:
 
 **轮换时序示例：** 3个实例 A/B/C 以 K1 创建连接客户端，Secret Manager 写 K2（假设提供方允许双密钥10分钟），平台把文件更新只改变磁盘字节。A 读到 K2但未重建客户端，B 已完成重建，C 尚未读取文件。此时撤销 K1 将使 A/C 新请求认证失败。将每批实例的凭证版本（非原值）和实际新连接认证成功作为确认条件：先启用 K2，分批重建并验证（失败则保留 K1且不扩大），在所有消费者迁移完成或隔离后才撤销 K1。若 K1 已确认泄露，安全处置可要求立即吊销，即使造成短时不可用；不能为保持可用性无限延长已泄露凭证。环境变量通常在进程创建时继承，外部修改部署对象不等于已运行 JVM 的 env 被改；文件挂载更新还取决于平台方式、读取频率和客户机重建。更多平台细节见[Secret 管理](../../06-CICD与DevOps/04-Infrastructure-as-Code与GitOps/04-Secret管理、密钥轮换与最小权限.md)，本节只解释应用消费边界。
 
-若密钥已经提交，删除文件不能撤回历史泄露，优先吊销/轮换凭证、检查访问记录，再按组织流程处理历史。轮换应支持新旧凭证短暂交叠并确认消费者已切换，避免在所有实例完成更新前就撤销旧凭证。
+若密钥已经提交，删除文件不能撤回历史泄露，优先吊销/轮换凭证、检查访问记录，再按组织流程处理历史。
 
 ## 5. 内部 Starter：提供可升级的默认路径
 
@@ -997,6 +997,8 @@ AtomicReference 的 CAS 是针对此进程 reference 的条件更新，保证读
 
 ## 10. 面试完整回答与深入追问
 
+以下均为本章设计的面试练习题，不是任何公司的官方真题。先给出结论，再用操作过程、反例和条件变化说明依据。
+
 ### 10.1 “你怎样管理多个环境的 Spring Boot 配置？”
 
 可表达的回答：“我会让同一构建产物晋级到不同环境，把地址、容量参数与 Secret 外部化，同时为关键配置建立类型、单位、范围和跨字段校验。部署记录代码、依赖和配置版本；明确哪些键重启生效，哪些支持受控动态切换。Profile 用于有限的装配模式，而不是复制整套配置。发生覆盖冲突时，我会追踪最终 PropertySource 和实际消费者，不只检查 YAML。生产密钥走受控凭证系统，诊断只暴露必要来源与脱敏信息。”
@@ -1020,6 +1022,45 @@ AtomicReference 的 CAS 是针对此进程 reference 的条件更新，保证读
 追问：“管理端口健康，但用户访问失败可能是什么？”答案：两个端口可能不共享网络路径、连接容量和 Web 组件。业务端口故障而管理端口仍响应是可能的，应从主端口探测并结合入口与业务监控。但也不能把所有业务依赖重活都塞进探针，避免检查本身成为压力源。
 
 追问：“暴露 env 并脱敏后是否安全？”答案：不能直接这样判断。还要考虑键名、来源、内部拓扑，以及谁能访问、响应是否被缓存或留存。通常保持不暴露，事故中按授权临时开最小范围，完成后撤销；排障也可从部署配置与受控日志追踪来源。
+
+### 10.4 给定启动参数，推演 Environment、Binder 与条件的三个结果
+
+**题目：** jar 内 `payment.read-timeout=2s`，系统属性 `-Dpayment.read-timeout=3s`，JSON 中该键为 null，无命令行覆盖。配置类型为 Duration，缺失时构造默认 1s。最终三者如何取值？
+
+**答案：** Environment 按来源查找，JSON 的 null 不覆盖低优先级，因而读到 3s；Binder 转为 PT3S，默认值不会使用。若所有来源都删掉键，Environment 读到 null，构造型配置对象得默认 PT1S。若自动配置使用 `@ConditionalOnProperty(name="payment.enabled", havingValue="true")`，未配置该键时默认不匹配，即使另一个配置对象把 enabled 字段初始化为 true；条件判定针对 Environment，不针对已初始化对象。
+
+**追问：** 两个 Profile 都给 read-timeout，是否最后一个必胜？在同一位置组内按激活顺序后者优先；如果不同位置组，后组可覆盖前组，即使前组中的 Profile 更晚。先确定组，再确定组内 Profile，而不是按文件修改时间排序。
+
+**继续追问：** 对 List 的第二项单独调用 Environment，返回 b 是否证明对象仍有 b？不证明。Environment 对单键取值，而 Binder 以完整 List 绑定；高优先级列表取代低优先级列表。Map 可按键合并，但遗漏某个键不代表删除。
+
+### 10.5 Maven 解析到旧 SDK，自动配置为什么突然失效？
+
+**题目：** Starter 声明 sdk 2.0，业务 pom 直接声明 sdk 1.0，均为同 groupId/artifactId 且无其他管理规则；自动配置用 `@ConditionalOnClass(NewClient.class)`，只有 SDK 2.0 才含该类。
+
+**答案：** Maven 最近路径 1.0 胜出，运行类路径缺 NewClient；如果条件声明与类加载隔离正确，自动配置退让，不创建默认客户端；依赖该客户端的业务 Bean 可能随后失败。用 dependency:tree 检查真实解析结果，不以 Starter pom 声明当作已打包版本。用一致的 BOM/显式依赖约束选择兼容版本，再检查最终包与测试上下文。BOM 管版本，不会凭空引入 SDK。
+
+**追问：** SDK 已正确升级，但自定义了一个 PaymentClient 类型的 Bean 呢？`@ConditionalOnMissingBean(PaymentClient.class)` 应使默认 Bean 退让；这是查询已处理 BeanDefinition/类型信息的结果，不是先实例化两个客户端再关掉一个。若只有名字相同但类型不同、Bean 注册顺序不正确或者工厂方法返回类型太宽泛，不能假设退让正确，应通过上下文测试断言类型与数量。
+
+### 10.6 端点访问链和指标行为判断
+
+**题目：** Boot 3.5 配置 `management.endpoint.env.access=none`，HTTP exposure include 包含 env，且用户有 ADMIN 权限，能否读取 env？如果改为 read-only 呢？
+
+**答案：** none 使端点不可用、从上下文移除，不会因为 exposure 或授权而恢复；对应请求不会由该端点处理。改 read-only 后，只允许读取操作；还需要 exposure、HTTP 映射、实际安全链匹配、身份权限和网络路径全部满足。即使获授权也不自动显示原始值，show-values 另有控制。404/401/403 还受请求先经过何种安全规则及应用路由影响，不能单凭状态码反推唯一根因。
+
+**追问：** 记录 100ms、250ms、650ms 三次 Timer，和一个值先后为 1、3、0 的 Gauge 有何区别？Timer count=3，总时长=1s，累计区间平均约333ms；并不能由平均值推导 P99。Gauge 是对当前值采样，若只在第三次采集可能仅看到0，无法据此认定没有峰值。分别用于完成事件耗时与当前资源状态，不能用高频 Gauge 模拟事件总数。
+
+**继续追问：** 把 userId 作为标签会怎样？每个不同 userId 与其他标签组合构成不同 Meter ID/时序；如果10万用户都请求，可能远超低基数路由/状态标签的规模，内存、采集、存储和查询成本都上升。用规范路由和有限结果分类，逐请求身份放到受控日志或 trace，而不是换一种名字继续高基数。
+
+### 10.7 探针和回滚的状态推演
+
+**题目：** Startup Probe 尚未成功时，Readiness 和 Liveness 是否执行？Startup 成功后一次 Readiness 失败，会自动重启容器吗？
+
+**答案：** 对同一容器，Startup Probe 成功之前其他两种探针不工作。成功后启动各自探测；Readiness 连续失败达到阈值后，容器仍运行但 Pod 不再 Ready，正常 Service 路由会逐步停止向它分发新流量；这不是瞬时全局屏障，也不保证既有连接被强制切断。Liveness 达失败阈值才走重启路径；将共享数据库故障放入 Liveness 会重启健康进程，数据库并不会因此恢复。
+
+**追问：** 停机窗口30s，请求最多20s、摘流传播预留5s、关闭连接池预留4s，是否必然足够？模型预算 5+20+4=29s，仅余1s，且传播、并发关闭、调度、preStop 等可能消耗时间，Spring 每阶段 timeout 与 Kubernetes 总宽限不同，不能机械相加后保证成功。测真实传播和在途请求上限，预留安全余量，避免将 hook 和 grace period 配成互相矛盾的值。
+
+**继续追问：** 收到配置 v12 再收到 v11，且有人建议用 v10 回滚。答案：旧 v11 不应覆盖 v12；若 v10 内容确实是已验证的回滚目标，应以更高发布修订号 v13 重新发布其内容。这保留顺序判断。若请求 R1 已持有 v10，切换后仍使用该不可变快照；R2 读取 v13。若快照内含连接池，要单独管理引用计数/租约，不能在 CAS 成功后直接关闭仍被 R1 使用的池；进程崩溃后要从持久发布记录重建，不把内存 CAS 当持久事务。
+
 
 ## 11. 扫雷自测：每题都有推理答案
 
@@ -1055,6 +1096,23 @@ AtomicReference 的 CAS 是针对此进程 reference 的条件更新，保证读
 
 仅阻止继续扩大风险。已经发出的请求可能成功，资金状态不会随代码回滚。必须以订单、幂等键、支付流水核对结果，对重复扣款做受控退款或补偿，并避免查单超时后再次直接扣款。技术恢复与业务修复必须分别确认。
 
+### 11.9 只把外部文件从 2s 改为 4s，仍有 PAYMENT_READTIMEOUT=3s，重启后是否使用 4s？
+
+不会。在普通来源优先级下环境变量覆盖 Config Data，仍绑定 PT3S；删除 env 再重启才会从新文件绑定 PT4S，除非还有更高优先来源或验证失败。若不重启，本地 Config Data 又没有额外刷新机制，单改文件甚至不保证 Environment 更新。
+
+### 11.10 同一个环境启用了 payment-live 和 payment-mock，是否一定能按“后者优先”选 Bean？
+
+不一定。Profile 文件的属性覆盖规则不等于 @Profile 的 Bean 注册规则。两个 Profile 均活动时，两个独立的 @Profile 条件都可能为真。若类型相同且无显式选择，注入可能歧义。使用互斥 Profile 表达式并检查恰一个实现，或清晰的单值模式属性与条件装配，不以配置文件顺序代替实例选择。
+
+### 11.11 定时器已有 40 个标签组合，再添加 1000 个不同订单编号会产生多少 Meter ID？
+
+假设每个原组合都出现过每种编号，最多 40×1000=40,000 个组合；不是简单相加。还要考虑每个 Timer 导出的 count、sum、histogram bucket 等多条时序。未出现组合不会自动创建；实际数量应检查 registry/后端。若标签仅固定为订单处理结果两类，上界则是80个组合。限制标签基数不是丢弃业务错误，而是分离聚合指标与可按请求查询的诊断信息。
+
+### 11.12 在综合事故场景中，把每次慢请求的超时降为 1s，但保留两次重试，是否能恢复容量安全？
+
+按第9节同样的20%慢请求假设，三次尝试各1s，平均服务时间需求为 0.8×0.1+0.2×3=0.68s，100/s 对应68个平均在途需求，低于200并发槽。但慢请求仍可能产生最多3次副作用尝试，理论尝试率仍为140/s；并且真实排队、重试退避、下游承载、连接池瓶颈和业务 deadline 未计入。不能以68小于200就证明投产安全，须验证幂等、失败分类、总预算与实际压测。
+
+
 ## 12. 验证方法与本文边界
 
 先用小型上下文测试验证配置绑定：合法地址和显式单位启动成功；endpoint 缺失、URI 为相对路径/HTTP/含凭证，超时为 0s、负数、上界外值，以及规范前缀内拼错字段均应失败。注意“无效 URI 解析失败”和“合法 URI 违反领域约束”是不同路径，失败信息应能定位字段且不泄露敏感值。Profile 的每一种受支持组合要验证恰有一个预期实现，遗漏或同时启用真实/模拟实现要拒绝。
@@ -1063,7 +1121,119 @@ AtomicReference 的 CAS 是针对此进程 reference 的条件更新，保证读
 
 这不是以“启动一次成功”覆盖所有路径。上下文测试证明装配与绑定，HTTP 实验验证客户端超时和重试，编排环境验证探针及摘流量，三者证据不同。涉及支付副作用的测试只用受控测试服务器或沙箱，不调用真实扣款。
 
-**执行范围说明：**本次环境仅有 Java 运行时，没有 javac、Maven 与项目 Spring 测试依赖；本文 Java、Spring 上下文及 Kubernetes 片段未实际编译或运行。已人工核对导入、约束支持类型、配置路径、失败语义和示例前后一致性；上面的验证矩阵是落地时应执行的检查，不是已通过测试的声明。
+### 12.1 实际执行的纯 Java 最小实验
+
+以下实验只依赖 JDK，不需要访问支付通道，也不需要启动 Spring。它将 URI/Duration 的领域约束与配置快照的版本、原子发布和读取动作剥离出来。在临时目录保存为 ConfigSnapshotLab.java，使用 Java 17+ 的 source-file mode 运行 `java ConfigSnapshotLab.java`。这里不模拟 Spring Binder、Jakarta Validator 或远程配置中心，也没有实现第8节的连接池退休协议；证明范围仅限本地数据模型。
+
+~~~java
+import java.net.URI;
+import java.time.Duration;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.atomic.AtomicReference;
+
+public class ConfigSnapshotLab {
+    record Snapshot(long revision, URI endpoint, Duration connect, Duration read) {}
+    static boolean endpointAllowed(URI endpoint) {
+        return endpoint != null
+            && "https".equalsIgnoreCase(endpoint.getScheme())
+            && endpoint.getHost() != null
+            && endpoint.getUserInfo() == null
+            && endpoint.getQuery() == null
+            && endpoint.getFragment() == null;
+    }
+    static boolean positiveAndAtMost(Duration v, Duration max) {
+        return v != null && v.compareTo(Duration.ZERO) > 0 && v.compareTo(max) <= 0;
+    }
+    static void validate(Snapshot s) {
+        if (!endpointAllowed(s.endpoint())
+            || !positiveAndAtMost(s.connect(), Duration.ofSeconds(2))
+            || !positiveAndAtMost(s.read(), Duration.ofSeconds(5)))
+            throw new IllegalArgumentException("invalid snapshot");
+    }
+    static Snapshot snapshot(long rev, String host, long readMs) {
+        return new Snapshot(rev, URI.create("https://" + host + ".example.invalid"),
+            Duration.ofMillis(500), Duration.ofMillis(readMs));
+    }
+    static boolean update(AtomicReference<Snapshot> ref, Snapshot candidate) {
+        validate(candidate);
+        for (;;) {
+            Snapshot old = ref.get();
+            if (candidate.revision() <= old.revision()) return false;
+            if (ref.compareAndSet(old, candidate)) return true;
+        }
+    }
+    static void check(boolean ok) {
+        if (!ok) throw new AssertionError();
+    }
+
+    public static void main(String[] args) throws Exception {
+        check(endpointAllowed(URI.create("https://a.example.invalid")));
+        check(!endpointAllowed(URI.create("/pay")));
+        check(!endpointAllowed(URI.create("http://a.example.invalid")));
+        check(!endpointAllowed(URI.create("https://demo@a.example.invalid")));
+        check(!endpointAllowed(null));
+        check(!positiveAndAtMost(Duration.ZERO, Duration.ofSeconds(5)));
+        check(!positiveAndAtMost(Duration.ofSeconds(-1), Duration.ofSeconds(5)));
+        check(positiveAndAtMost(Duration.ofSeconds(5), Duration.ofSeconds(5)));
+        check(!positiveAndAtMost(Duration.ofSeconds(6), Duration.ofSeconds(5)));
+        System.out.println("URI and Duration policy: 9 checks passed");
+
+        AtomicReference<Snapshot> ref = new AtomicReference<>(snapshot(10, "a", 2000));
+        CountDownLatch captured = new CountDownLatch(1);
+        CountDownLatch published = new CountDownLatch(1);
+        AtomicReference<Snapshot> readerResult = new AtomicReference<>();
+        Thread r1 = new Thread(() -> {
+            Snapshot local = ref.get();
+            captured.countDown();
+            try {
+                published.await();
+                readerResult.set(local);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        });
+        r1.start();
+        captured.await();
+        try {
+            check(update(ref, snapshot(12, "b", 3000)));
+            check(!update(ref, snapshot(11, "c", 3000)));
+            try {
+                update(ref, snapshot(14, "bad", 6000));
+                throw new AssertionError("invalid accepted");
+            } catch (IllegalArgumentException expected) {
+                check(ref.get().revision() == 12);
+            }
+        } finally {
+            published.countDown();
+        }
+        r1.join();
+        Snapshot old = readerResult.get(), fresh = ref.get();
+        check(old.revision() == 10 && old.endpoint().getHost().startsWith("a.")
+            && old.read().equals(Duration.ofSeconds(2)));
+        check(fresh.revision() == 12 && fresh.endpoint().getHost().startsWith("b.")
+            && fresh.read().equals(Duration.ofSeconds(3)));
+        System.out.printf("R1=v%d/%s, R2=v%d/%s%n",
+            old.revision(), old.read(), fresh.revision(), fresh.read());
+        System.out.println("v11 rejected; v14 invalid, current v12");
+        check(update(ref, snapshot(13, "a", 2000)));
+        check(ref.get().revision() == 13 && ref.get().read().equals(Duration.ofSeconds(2)));
+        System.out.println("rollback content published as v13");
+    }
+}
+~~~
+
+实测环境：OpenJDK 21.0.13.1，使用 `java -Xmx128m ConfigSnapshotLab.java`，退出码 0，输出：
+
+~~~text
+URI and Duration policy: 9 checks passed
+R1=v10/PT2S, R2=v12/PT3S
+v11 rejected; v14 invalid, current v12
+rollback content published as v13
+~~~
+
+为什么能验证时序而不仅是碰运气：captured 闭锁保证 R1 已读 v10，主线程随后成功发布 v12，published 闭锁再允许 R1 返回原来的快照；因此比较结果不依赖 sleep 的长短。晚到 v11 被拒绝、非法 v14 不改变当前版本；随后以 v13 发布旧内容。9 个纯 Java 断言覆盖合法/相对/HTTP/含凭证/null URI 与零、负、等于上界、超过上界的 Duration，未模拟 Bean Validation 的其他约束及框架启动路径。
+
+**其余验证范围：** 运行环境未安装 javac 命令、Maven、Gradle 或项目所需 Spring/Micrometer 测试依赖，也未启动 Kubernetes 集群。因此第2–7节的 Spring 上下文、HTTP、依赖解析、指标及探针样例是基于指定版本的文档/源码静态检查与确定性推演，并未实测；第8节的资源退休与 Feature Flag 也是设计推演。不要将第12.1节的实验通过视为整个部署验证通过。
 
 ## 13. 面试前速记
 
@@ -1085,4 +1255,10 @@ AtomicReference 的 CAS 是针对此进程 reference 的条件更新，保证读
 3. [Spring Boot 3.5：Creating Your Own Auto-configuration](https://docs.spring.io/spring-boot/3.5/reference/features/developing-auto-configuration.html)：Starter、自动配置注册、条件与测试入口。
 4. [Spring Boot 3.5：Actuator Endpoints](https://docs.spring.io/spring-boot/3.5/reference/actuator/endpoints.html)：访问级别、暴露、安全、脱敏、健康组与探针附加路径。
 5. [Jakarta Validation 3.0：NotBlank](https://jakarta.ee/specifications/bean-validation/3.0/apidocs/jakarta/validation/constraints/NotBlank.html) 与 [Positive](https://jakarta.ee/specifications/bean-validation/3.0/apidocs/jakarta/validation/constraints/Positive.html)：标准约束支持类型；不把 URI/Duration 误作它们支持的类型。
-6. [Kubernetes：Liveness、Readiness 与 Startup Probes](https://kubernetes.io/docs/concepts/configuration/liveness-readiness-startup-probes/)：平台探针动作语义；具体清单还需结合目标集群版本验证。
+6. [Kubernetes：Liveness、Readiness 与 Startup Probes](https://kubernetes.io/docs/concepts/workloads/pods/probes/)：平台探针动作语义；具体清单还需结合目标集群版本验证。
+7. [Spring Boot 3.5：Metrics](https://docs.spring.io/spring-boot/3.5/reference/actuator/metrics.html) 与 [Graceful Shutdown](https://docs.spring.io/spring-boot/3.5/reference/web/graceful-shutdown.html)：指标配置、关闭阶段及服务器差异。
+8. Boot v3.5.0 源码：[ConfigDataEnvironmentPostProcessor](https://github.com/spring-projects/spring-boot/blob/v3.5.0/spring-boot-project/spring-boot/src/main/java/org/springframework/boot/context/config/ConfigDataEnvironmentPostProcessor.java)、[ConfigDataEnvironment](https://github.com/spring-projects/spring-boot/blob/v3.5.0/spring-boot-project/spring-boot/src/main/java/org/springframework/boot/context/config/ConfigDataEnvironment.java)、[Binder](https://github.com/spring-projects/spring-boot/blob/v3.5.0/spring-boot-project/spring-boot/src/main/java/org/springframework/boot/context/properties/bind/Binder.java)、[ConfigurationPropertiesBindingPostProcessor](https://github.com/spring-projects/spring-boot/blob/v3.5.0/spring-boot-project/spring-boot/src/main/java/org/springframework/boot/context/properties/ConfigurationPropertiesBindingPostProcessor.java)、[DurationStyle](https://github.com/spring-projects/spring-boot/blob/v3.5.0/spring-boot-project/spring-boot/src/main/java/org/springframework/boot/convert/DurationStyle.java)：用于核验启动时的调用与转换实现；类内部实现可在后续 patch 变化。
+9. Micrometer v1.15.0 源码：[Timer](https://github.com/micrometer-metrics/micrometer/blob/v1.15.0/micrometer-core/src/main/java/io/micrometer/core/instrument/Timer.java)、[Gauge](https://github.com/micrometer-metrics/micrometer/blob/v1.15.0/micrometer-core/src/main/java/io/micrometer/core/instrument/Gauge.java)、[MeterFilter](https://github.com/micrometer-metrics/micrometer/blob/v1.15.0/micrometer-core/src/main/java/io/micrometer/core/instrument/config/MeterFilter.java)：核验计量、采样与基数限制 API；实际依赖版本以解析结果为准。
+10. [Apache Maven：Dependency Mechanism](https://maven.apache.org/guides/introduction/introduction-to-dependency-mechanism.html) 与 [Gradle：Platforms](https://docs.gradle.org/current/userguide/platforms.html)：依赖仲裁、约束与平台语义；分别对应本文 Java/Maven 和 Gradle 示例，不能假设两个解析器冲突策略一致。
+
+核验日期：2026-12-23；Boot 3.5 系列文档与固定源码 v3.5.0 对照，Micrometer API 按 v1.15.0 源码；未声称在其他版本实际运行。
