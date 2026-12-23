@@ -3,11 +3,11 @@
   "path": "04-Java后端架构/03-API设计/01-REST资源建模、HTTP语义与状态码.md",
   "base_commit_sha": "b6e0b9a4c258e398e9e05c4ab302cf01121549eb",
   "base_blob_sha": "72dd8c14fbaf88b751bf33610af221a7753a05d6",
-  "draft_blob_sha": "06a73de49286f717c861836623d620f9716fe1c6",
+  "draft_blob_sha": "71a33ab846cfb93153d11e5b032a4b2e6b04b113",
   "run_token": "v2-2026-12-23T12:35:23.708Z-tpr40en1oz",
   "lease_epoch": 11,
-  "checkpoint_seq": 3,
-  "previous_checkpoint_commit_sha": "c423bca20f4ab65692f8cf525784b485f9133f57",
+  "checkpoint_seq": 4,
+  "previous_checkpoint_commit_sha": "5a9f134e8f042de79c83f53e19e4800bb3efa4a9",
   "knowledge_units": [
     {
       "id": "U1",
@@ -44,8 +44,10 @@
     {
       "id": "U5",
       "title": "错误契约、安全、未知结果与重试",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "RFC9457 状态/type/扩展与 SDK 输入输出；对象授权 SQL、缓存隔离、真实状态指标例；未知结果/同键事务重放、并发键、过期与失败顺序"
+      ]
     },
     {
       "id": "U6",
@@ -55,9 +57,10 @@
     }
   ],
   "pending_issues": [
-    "Error/Security/结果未知的可推演场景待补",
-    "完整面试与可运行验证待做"
+    "面试按学习目标补完整追问、自测",
+    "HTTP/SQLite 实验已执行，待写入可复现代码与结果",
+    "检查全文链接、围栏、旧主题、修复细微措辞"
   ],
-  "next_action": "整改 §§8–15，实测协议及原子更新，全文验收",
+  "next_action": "完成 §§11–15 与最终审查；仅最终通过后默认分支发布",
   "final_review": "PENDING"
 }
