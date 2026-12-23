@@ -2562,17 +2562,7 @@
       "10-面试冲刺与检查清单/04-面试前最终检查/04-准备简洁、量化且诚实的项目答案.md",
       "10-面试冲刺与检查清单/04-面试前最终检查/05-保留时间反问架构挑战、团队职责与成功标准.md"
     ],
-    "active": {
-      "path": "04-Java后端架构/02-Spring生态/01-IoC、DI、AOP、Bean生命周期与自动配置.md",
-      "base_commit_sha": "4d1f5be9e2cb12d761f18544b75fb436c283c699",
-      "base_blob_sha": "03274021847b8545b8fc8294720ee58a9007444e",
-      "wip_branch": "architect-interview/v2-wip/4e48c0cf7aaaa47d",
-      "run_token": "v2-2026-12-23T02:33:49.003Z-uj4mk1ix7s",
-      "lease_epoch": 6,
-      "lease_until": "2026-12-23T03:02:34.247Z",
-      "last_checkpoint_commit_sha": "d94c0c1366f34235c8607c63d5486d5e787dbac5",
-      "last_checkpoint_seq": 4
-    },
+    "active": null,
     "lease_epoch": 6,
     "lease_duration_seconds": 900,
     "lease_renew_interval_seconds": 300,
@@ -2710,6 +2700,40 @@
         ],
         "commit_sha": null,
         "checkpoint_commit_sha": "4ac8c3206af182d0788e420a322e18daf508d5da"
+      },
+      "04-Java后端架构/02-Spring生态/01-IoC、DI、AOP、Bean生命周期与自动配置.md": {
+        "path": "04-Java后端架构/02-Spring生态/01-IoC、DI、AOP、Bean生命周期与自动配置.md",
+        "status": "REWRITTEN",
+        "quality_standard_id": "mechanism-scenario-v2",
+        "reviewed_at": "2026-12-23T02:48:39.937Z",
+        "base_blob_sha": "03274021847b8545b8fc8294720ee58a9007444e",
+        "content_blob_sha": "2909ff7046de6f7056f959e3b0b73a4c347d5bf0",
+        "coverage": [
+          "IoC、DI、构造器/Setter/Field与服务定位",
+          "BeanDefinition、refresh、后处理器、FactoryBean及@Configuration",
+          "依赖候选、泛型、集合、Provider与循环",
+          "Bean创建、初始化、销毁与启动时序",
+          "Scope、并发与短作用域注入",
+          "AOP调用链、代理选择、自调用、Advice顺序与异步",
+          "Boot条件、自动配置导入、退让与可选类型",
+          "自动配置例子、构建/测试与诊断",
+          "工程排障、实验、决策与说明",
+          "面试、扫雷、来源、整章验收"
+        ],
+        "checks": [
+          "手动DI和容器DI同对象图、创建/注入失败时机、可选依赖、Service Locator白名单",
+          "Framework6.2.0 AbstractApplicationContext、ConfigurationClassEnhancer源码核验；refresh阶段、BeanDefinition与实例/FactoryBean，配置自调用身份推演",
+          "DefaultListableBeanFactory、DefaultSingletonBeanRegistry、AbstractAutowireCapableBeanFactory源码核验；候选矩阵、@Fallback、Provider与prototype、三级缓存/代理/构造器环推演；Boot3.5默认禁止循环",
+          "对象状态、Aware/BPP与三个初始化/销毁回调、lazy失败边界，Boot3.5 runner/readiness与SmartLifecycle相位停止预算；官方源码/文档核验",
+          "单例跨租户并发时序、volatile反例、request代理目标、session并发和请求终止；与相邻Web章节边界",
+          "Pointcut、Advisor、Advice状态矩阵，JDK/CGLIB final与方法边界、调用计数及事务自调用反例、嵌套顺序和Future终止；Boot3.5代理默认核验；JDK独立实验已执行，待写入正文",
+          "Boot 3.5.0 AutoConfigurationImportSelector/OnPropertyCondition/ConditionalOnMissingBean/AutoConfiguration 源码及官方3.5指南核验；导入阶段、属性真值表、父容器、可选类型、同名冲突和顺序",
+          "保留原Notifier示例与ContextRunner 4测试；增加固定版本最小Maven工程及imports发现消费测试，配置开关和明确失败边界，Spring/Maven未运行",
+          "OpenJDK 21.0.13.1 source launcher实际运行纯JDK Proxy/DI/Future断言，退出0，输出manual DI=[order=42], hits=3, proxyIsTarget=false, completion=ok；Spring代理未运行，明确验证边界；依赖、代理、条件装配及启动失败状态推演，固定启动预算/快照例，选型与回退条件",
+          "逐节阅读1–15，保留原主题与代码；补充明确学习目标、候选/配置/生命周期/代理顺序/条件练习与连续追问，13题自测及答案；对照原文标题、检查完整围栏无重复标题、3个实际存在相对路径、实验源码一致；固定Framework6.2.0和Boot3.5.0官方源码链接、Boot3.5官方文档；如实注明Spring/Maven未执行和旧参考文档检索限制"
+        ],
+        "commit_sha": null,
+        "checkpoint_commit_sha": "ec5a45ae4f31b093f65c02cebffa054bbc7d1241"
       }
     },
     "checkpoint_protocol": {
