@@ -3,11 +3,11 @@
   "path": "04-Java后端架构/03-API设计/02-分页、过滤、排序、批处理与部分更新.md",
   "base_commit_sha": "e9ac5031477e16f4423416b214c5d93c756af5b7",
   "base_blob_sha": "718beeb6e4174c61e2b377e42a3e7bc3c39c25b4",
-  "draft_blob_sha": "56e3388a57c221cd12daf35e138c7c4b9bc4b83a",
+  "draft_blob_sha": "c093df138126aa840535ad1ddedc5c5b6833df23",
   "run_token": "v2-2026-12-23T14:31:29.535Z-s1dp7mnykm",
   "lease_epoch": 12,
-  "checkpoint_seq": 4,
-  "previous_checkpoint_commit_sha": "4664f894a9c61f5492e42698a7b8e3979d2292e8",
+  "checkpoint_seq": 5,
+  "previous_checkpoint_commit_sha": "0dc0e6df03807d79c42fd298fe6e979393afe273",
   "knowledge_units": [
     {
       "id": "U1",
@@ -36,14 +36,18 @@
     {
       "id": "U4",
       "title": "Batch、持久结果、异步Job与恢复",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "ATOMIC/ PARTIAL 逐项事务状态、结果信封、207版本来源、批次+操作键持久结果、崩溃重放、Job epoch/取消/导出"
+      ]
     },
     {
       "id": "U5",
       "title": "部分更新、JSON Pointer、ETag原子更新及故障选型",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "Merge Patch/JSON Patch 精确序列及反例、Pointer 授权、条件更新 T1/T2、HTTP 412/428/409、重试故障与端到端决策"
+      ]
     },
     {
       "id": "U6",
@@ -53,8 +57,9 @@
     }
   ],
   "pending_issues": [
-    "U4 批处理、U5 PATCH、U6 面试实验验收"
+    "U6 面试实验验收",
+    "运行 SQLite/Python 机制对照，非 PG17 并发"
   ],
-  "next_action": "重写 §§8–12",
+  "next_action": "完成 §§13–17 并逐节复验",
   "final_review": "PENDING"
 }
