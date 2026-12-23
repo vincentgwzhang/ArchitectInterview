@@ -3,11 +3,11 @@
   "path": "04-Java后端架构/02-Spring生态/04-Spring-Data-JPA、事务传播与连接池.md",
   "base_commit_sha": "7e9775c9bcc7a83983525a48790b84adf2dc9a00",
   "base_blob_sha": "3b6583f9e7a92559706c14fae1dbe74f63298b94",
-  "draft_blob_sha": "1fb106bdeb1f5a56dd7659e5fc65f3329cb35eb9",
+  "draft_blob_sha": "81b682902533b5121f0f088a7fc7ecda390f7e1b",
   "run_token": "v2-2026-12-23T08:36:17.914Z-ehjkca7wqjk",
   "lease_epoch": 9,
-  "checkpoint_seq": 3,
-  "previous_checkpoint_commit_sha": "b1f9e4887fa16bc1814e7d76b19b5bea0daafaf3",
+  "checkpoint_seq": 4,
+  "previous_checkpoint_commit_sha": "06f1db033d3326f9863f677615d85c0b35f82eb6",
   "knowledge_units": [
     {
       "id": "U1",
@@ -44,14 +44,18 @@
     {
       "id": "U5",
       "title": "事务代理、自调用、rollbackOnly/readOnly/timeout 及远端边界",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "Spring6.2.7 TransactionAspectSupport/manager/HibernateJpaDialect/RollbackOn源码，self vs separate Bean结果、7种回滚路径、checked/unchecked/global rollback-only、readOnly/timeout单位与具体deadline/Outbox窗口；框架片段未运行"
+      ]
     },
     {
       "id": "U6",
       "title": "七种传播、物理事务与资源、REQUIRES_NEW、NESTED",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "七传播模式及实际logical/physical scope、validateExistingTransaction源码，10外层/10池等待和11/20容量反例，外层锁/独立FK/缓存陈旧，SQL保存点与JpaTransactionManager默认nested禁用的明确边界"
+      ]
     },
     {
       "id": "U7",
@@ -79,9 +83,9 @@
     }
   ],
   "pending_issues": [
-    "U5–U10 待整改",
-    "需完成实验和官方来源、全文审查"
+    "U7–U10 待整改",
+    "实际实验及全文验收尚未完成"
   ],
-  "next_action": "U5/U6 事务代理、异常、传播与保存点",
+  "next_action": "U7/U8 PostgreSQL隔离、锁与Hikari连接池",
   "final_review": "PENDING"
 }

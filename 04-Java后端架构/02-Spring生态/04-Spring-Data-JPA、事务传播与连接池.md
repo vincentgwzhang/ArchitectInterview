@@ -363,57 +363,168 @@ CREATE TABLE reservation (
 
 ### 5.1 注解生效取决于调用经过什么
 
-常见代理模式下，调用进入代理，事务拦截器按属性获取事务，再执行目标方法，最终提交或回滚。同一对象中 this.reserve 绕过代理，不会为内部方法重新应用传播规则；若外层已有事务，内部操作可能仍在外层事务中，不能笼统说“完全没有事务”。
+@Transactional 只是元数据。默认 AdviceMode.PROXY，Spring 创建 AOP 代理；TransactionInterceptor 根据目标方法和类（方法级配置优先）、事务管理器选择和 TransactionAttribute 得到传播/隔离/超时/readOnly/回滚规则，然后 getTransaction → invoke target → commit 或 rollback。若是 JPA，本地事务通常由 JpaTransactionManager 绑定当前线程 EntityManagerHolder（可与同一 DataSource 的 JDBC 连接协同），后续 Repository 代理查询相同资源；close 归还/清理。详细 AOP 机制参见[Spring IoC、AOP 与 Bean 生命周期](01-IoC、DI、AOP、Bean生命周期与自动配置.md)。
 
-方法可见性需要版本边界：Spring 6 的类代理默认可支持 protected/包可见事务方法，接口代理则要求 public 接口方法；private 方法不能通过普通代理覆盖，final 方法也限制类代理增强。因此“所有非 public 事务都无效”并不准确。工程上使用明确的 public 应用服务入口、跨 Bean 调用，更容易审查和测试。
+~~~text
+调用者 -> service proxy -> TransactionInterceptor (REQUIRED)
+                                 -> 获取/创建 T1, PC1
+                                 -> target.reserve()
+                                    -> Repository (同 T1)
+                                    -> this.inner() (普通 Java 方法，无另一拦截)
+                                 -> 完成 T1 (commit/rollback)
+~~~
 
-构造器与初始化阶段、直接 new 服务对象、切换到自行启动的线程，均不能照搬正常代理入口假设。需要短小动态事务边界时，可使用 TransactionTemplate 显式包住工作；但它也不让跨线程、跨数据库自动加入同一事务。
+假定 OSIV 关闭，audit repo 的 save 是普通 REQUIRED。上例外层事务 T1 已开始，this.inner 即使标 REQUIRES_NEW，内部 save 仍加入 T1，不能独立提交。若外层方法本身无事务，经 this.inner 调用 @Transactional 也不会开事务；但 Repository.save 自身仍可启动一个短事务，所以观察到 DB 中有行并不能证明 service 注解生效。
+
+**最小反例**（示意，AuditRepository 是有数据库表的另一个 Spring Bean；只观察事务与结果）。把下面两个类放进扫描包，caller 注入 Outer 代理。
+
+~~~java
+@Service
+class Outer {
+    private final Audit audit;
+    Outer(Audit audit) { this.audit=audit; }
+
+    @Transactional
+    public void failWithSelfCall() {
+        this.inner();                  // 没有事务切换
+        throw new IllegalStateException("rollback outer");
+    }
+
+    @Transactional(propagation=Propagation.REQUIRES_NEW)
+    public void inner() {
+        audit.writeAttempt();          // 该方法 REQUIRED，加入当前 T1
+    }
+
+    @Transactional
+    public void failWithSeparateBean() {
+        audit.writeIndependentAttempt(); // 经过 Audit 代理，真正开启 T2
+        throw new IllegalStateException("rollback outer");
+    }
+}
+@Service
+class Audit {
+    private final AuditRepository repo;
+    Audit(AuditRepository repo) { this.repo=repo; }
+
+    @Transactional
+    public void writeAttempt() { repo.save(new AuditEntry("TRY")); }
+
+    @Transactional(propagation=Propagation.REQUIRES_NEW)
+    public void writeIndependentAttempt() {
+        repo.save(new AuditEntry("TRY"));
+    }
+}
+~~~
+
+imports：org.springframework.stereotype.Service、org.springframework.transaction.annotation.Transactional、Propagation。假定两个入口分别独立执行，audit 表原先空、审计行仅记录 TRY，不依赖外层未提交外键。
+- failWithSelfCall → T1 rollback，audit=0 行。
+- failWithSeparateBean → T2 audit 提交；恢复 T1 后回滚，audit=1 行。
+- 如果 failWithSelfCall 不再标 @Transactional，this.inner 不创建 T1，但 audit.writeAttempt 经独立 Bean 代理开事务，audit 提交后外层抛错无法撤销。根因不是 @Transactional 在字面上「失效」，而是调用路径与物理事务不同。
+
+Spring 6.x 类代理可处理可覆盖的 public/protected/package-visible transaction method（默认 annotation source 支持非 public）；接口代理只经 public 接口方法，private/static 不能按普通实例代理重写，final 类不能被 subclass 代理，final 方法也不能被其增强。接口代理可拦截接口调用到 final 实现方法，不能一概说 final 永不可能被代理。直接 new、构造器、@PostConstruct 初始化阶段不依赖普通代理生效。建议用 public service 跨 Bean；或将边界明确写成 TransactionTemplate。
+
+例如显式执行代码（imports org.springframework.transaction.support.TransactionTemplate、org.springframework.transaction.PlatformTransactionManager）：
+~~~java
+TransactionTemplate tx = new TransactionTemplate(transactionManager);
+Integer result = tx.execute(status -> {
+    // 同一事务中进行 repository 操作
+    if (!businessCheck()) {
+        status.setRollbackOnly(); // 可选择正常返回，但明确不提交
+        return 0;
+    }
+    writeBothTables();
+    return 1;
+});
+~~~
+
+这里 businessCheck/writeBothTables 是应用伪接口；status.setRollbackOnly 标记由 template 结束时处理，不能把 result=0 当「提交成功」；若加入外层事务，仍受外层最终结果约束。使用多个 transactionManager 时必须明确 qualifier（@Transactional(transactionManager="stockTransactionManager")）；两个管理器对同一个 DataSource 的独立资源绑定可能冲突，跨库更不是本地原子提交。普通 imperative transaction 的资源与当前线程绑定，异步 executor/新虚拟线程不会自动继承：W1 开 T1，W2 在 @Transactional 方法创建 T2，W1 rollback 不撤销 T2。虚拟线程 carrier 切换不使同一虚拟线程的 ThreadLocal 丢失，但启动另一个虚拟线程是独立逻辑线程。
 
 ### 5.2 默认回滚规则与吞异常的后果
 
-通常默认 RuntimeException 和 Error 导致回滚，受检异常（Checked Exception）默认不触发回滚；可用 rollbackFor 指定类型。Spring 6.2 还支持全局默认回滚策略调整，所以实际系统应查配置，不能只背注解默认值。尽量按异常类型配置，不用容易误匹配的字符串规则。
+假设 stock=10；独立 @Transactional public 方法读取并 reserve(3)，且无底层 SQL 错误。只改变退出方式，Spring 默认规则下：
 
-回滚取决于拦截器看到的结果和事务状态。业务 catch 异常然后返回正常值，可能使本应失败的操作被提交；但若底层已将事务标记为 rollback-only，即使 catch 后返回，提交仍会失败。吞异常既不保证提交，也不保证已恢复，必须说明底层状态。
+| 方法的退出 | 拦截器动作（新物理事务） | 最终库存 |
+|---|---|---:|
+| 正常 return | commit | 7 |
+| 抛 IllegalArgumentException / Error | rollback | 10 |
+| 抛 IOException（checked） | 默认 commit 之后向调用者传播 IOException | 7 |
+| 抛 IOException 且 rollbackFor=IOException.class | rollback | 10 |
+| 自己 catch RuntimeException 后 return；数据库/其他参与者尚未 mark rollback | commit | 7 |
+| 自己 catch 后 status.setRollbackOnly() 并正常退出 | rollback；本地显式回滚不一定抛异常 | 10 |
+| 另一 REQUIRED 参与者将共享事务标记 global rollback-only，外层正常 return | 不会提交，外层完成时通常 UnexpectedRollbackException | 10 |
 
-例如订单用例调用另一个 REQUIRED 服务，内部因数据库错误标记同一事务回滚；外层捕获错误并继续保存“成功记录”，最后试图提交时可能收到 UnexpectedRollbackException。它是提醒调用者事务实际没有提交，不能用 noRollbackFor 试图修复一个数据库已经判定失败的事务。
+Spring 6.2 可以通过 @EnableTransactionManagement(rollbackOn=RollbackOn.ALL_EXCEPTIONS) 改变默认规则（org.springframework.transaction.annotation.RollbackOn）；实际优先遵循 transaction-specific rollbackFor/noRollbackFor 等最匹配规则。与 rollbackForClassName 字符串模式相比优先类型，避免字符串匹配相近类名。noRollbackFor 只能影响 Spring 对异常的决策，不会恢复数据库已失败的事务。
+
+**UnexpectedRollbackException 的因果链：** 初始 audit_attempt 空，stock=10。Outer.reserve 在 T1 把 stock 改7，调用另一个代理 Inner.failRequired（默认 REQUIRED）, 内层 save 一条日志后抛 RuntimeException。内层拦截器对参与事务的失败默认 globalRollbackOnParticipationFailure=true，将共享事务置 rollback-only；没有自己的 DB commit。Outer catch 后再保存「成功」记录并返回。Outer proxy 此时尝试 commit，发现全局 rollback-only，实际 rollback 整个 T1 并抛 UnexpectedRollbackException；stock=10、两条日志都不存在。若 inner 只是 private helper，RuntimeException 在外层方法体内直接被 catch，且 JDBC/provider 没标失败，结果可能 commit。两种 catch 的代码形状几乎一样，关键是异常是否越过另一个事务拦截器或底层资源是否已失败。
+
+第三层追问：如果 PostgreSQL 收到唯一约束错误（SQLSTATE 23505），当前事务进入 failed 状态，后续 SQL 一般得到 25P02，不能用 catch 然后继续同一事务写日志。保存点回滚（兼容 JDBC）或结束整事务才恢复；Hibernate PC 的失败状态也不能靠一条 rollbackFor 配置修复。建议在代理外捕获提交/冲突错误，在明确的新事务重新加载或写「失败尝试」记录；不得自动吞掉异常给客户端成功。全局早期失败开关 failEarlyOnGlobalRollbackOnly 可改变抛 UnexpectedRollbackException 的时点，缺省通常在外层边界。
 
 ### 5.3 readOnly、timeout 与远程调用
 
-readOnly 是事务意图和优化提示，具体如何影响刷新、连接与数据库取决于事务管理器/实现。它不等于数据库用户只读权限，也不是业务授权。不能依赖 readOnly=true 防止恶意写操作，应以数据库权限和应用规则保护。
+readOnly=true 是事务属性/优化提示，不是权限。Spring Framework 6.2.7 HibernateJpaDialect 对 Hibernate 只读事务可将 FlushMode 调为 MANUAL，并对 transaction-local Session 默认只读；具体还涉及 JDBC readOnly 标志。收取 50 个对象纯读无需逐个 dirty checking 的成本；但如果在 readOnly 方法里改 managed Stock 字段，不能指望自动 flush 成功，也不能保证显式 native UPDATE 一定被拒绝：取决于 manager、驱动与 DB。PostgreSQL 16 真正 READ ONLY transaction 会拒绝对非临时表的更新；不是所有 JDBC readOnly hint 都等价。DataSourceTransactionManager.setEnforceReadOnly(true) 可以对支持语句的 DB 显式设置事务只读；权限仍需数据库账号 GRANT 范围和应用授权。Spring 的 readOnly 内层 REQUIRED 也不能自动使外层写事务只读。
 
-事务 timeout、连接获取 timeout、SQL 执行 timeout、HTTP 总 deadline 属于不同层。事务超时不是强制终止任意 Java 代码的闹钟；驱动与管理器如何执行要验证。把 HTTP 请求超时改短，也不能证明数据库已撤销 SQL。
+超时按责任分层：@Transactional(timeout=2) 单位秒，用在新事务上，并由 manager/provider/资源访问层执行（现有事务参与者不能重新设置）；不是任意 Java sleep 到2s就 interrupt，更不保证 HTTP/DB 回滚瞬时完成。Hikari connectionTimeout 毫秒约束池获取，不是 SQL 执行。PostgreSQL 16 statement_timeout/lock_timeout 分别限制服务器端语句/取锁时间，pgjdbc socketTimeout 是驱动网络读上限（秒）。JPA jakarta.persistence.query.timeout 提示通常毫秒，标准允许 provider/DB 不支持，实际要核验转换/驱动；JDBC PreparedStatement#setQueryTimeout 单位秒。
 
-不要在持有写事务/锁时等待支付商。可先短事务保存 PENDING 状态及 Outbox 事件，提交后异步调用外部系统，再以幂等处理结果推进状态。Outbox 是与业务数据同事务写入的待发送记录，由独立发布者重试发送；它解决提交与可靠发布窗口，但不保证消息恰好一次，消费者仍需去重。
+给定 HTTP 总截止 1000ms，t=0 开始，计划 reserve 100ms 编解码/响应、150ms池等待、500ms DB（含锁）、其余250ms验证/前置。实际 t=200才开始借池，借到时 t=350，业务可用 deadline 只有 550ms（1000-350-100）；若 DB 锁一直等，设置服务器 lock_timeout='200ms'，statement_timeout='500ms'（会话级不能污染下一借用者，在 PostgreSQL 新事务用 SET LOCAL），出现数据库错误需 rollback 再归还连接。即使接口在1000ms超时，驱动/提交仍可能在途；commit 回复丢失不能直接判断 rollback，依幂等业务 key 查结果。不要为了满足预算把所有参数都设1000ms，否则串行各层可能超时总和远大于入口。
+
+**远端事务不可回滚的窗口：** T1 先扣 stock 3 再持锁调用支付 HTTP；远端已扣款，T1 插日志遇约束失败 rollback，stock=10 但付款已成功。另一方向 T1 commit 完成后进程崩溃，尚未发送通知，库存已经7但是下游未知。使用同库 Outbox（事务内 stock update + INSERT outbox(eventId=E123,status=PENDING) 原子提交），提交后异步发布。若发布者在 broker 接收后、标记 SENT 前崩溃会再次发送 E123；消费者用 eventId 幂等，不冒充 exactly-once。若 DB rollback，outbox 不存在，没有要发布的事件。若需要独立审计失败，也要区分「尝试」「本地成功」「远端成功」，不要把一次 REQUIRES_NEW 的审计等同主业务完成。[Transactional Outbox、CDC 与可靠事件发布](../../05-微服务架构/03-分布式数据一致性/03-Transactional-Outbox、CDC与可靠事件发布.md) 专章展开跨服务可靠性，本节只解释本地事务边界与失败窗口。
 
 ## 6. 事务传播：逻辑范围与物理资源
 
 ### 6.1 各传播模式真正约束什么
 
-| 模式 | 无现有事务 | 有现有事务 | 典型用途/风险 |
-|---|---|---|---|
-| REQUIRED | 新建 | 加入 | 同一用例原子执行，内层失败可影响外层 |
-| REQUIRES_NEW | 新建 | 挂起外层，新建独立事务 | 独立审计，额外连接与锁等待风险 |
-| MANDATORY | 报错 | 加入 | 明确要求调用方提供事务 |
-| SUPPORTS | 无事务执行 | 加入 | 允许两种语义的读取，不能假定永远无事务 |
-| NOT_SUPPORTED | 无事务执行 | 挂起后无事务执行 | 明确隔离某段非事务操作，注意一致性 |
-| NEVER | 无事务执行 | 报错 | 强制禁止调用时存在事务 |
-| NESTED | 通常新建 | 保存点式嵌套，依管理器支持 | 局部回滚，不是独立提交 |
+传播（Propagation）不等于隔离（Isolation）。逻辑 scope 是一次受事务拦截的 Java 调用，物理事务是数据库连接上的 begin/commit/rollback；两个逻辑 REQUIRED 可以共享一个物理事务。假定同一 JpaTransactionManager、普通本地事务（有/无现有事务都指该管理器识别出的事务），T0/C0 已存在，内层 I 被另一个 Bean 代理调用：
 
-传播回答的是“已有事务时如何参与”，不是隔离级别。REQUIRED 内层声明更强隔离不一定重建已有物理事务，通常继承外层；可通过验证现有事务属性的配置拒绝不兼容加入。不要在内层贴一个 SERIALIZABLE 就推断整个调用链得到可串行化。
+| 模式 | 无现有物理事务 | 有 T0 时 | I 的失败/成功如何影响 T0 |
+|---|---|---|---|
+| REQUIRED | 创建 T1 | 参与 T0 | 共享提交/rollback-only |
+| REQUIRES_NEW | 创建 T1 | suspend T0 资源，创建 T1（独立 PC/连接） | T1 独立完成，T0 恢复；异常若向外传播仍可导致 T0 回滚 |
+| MANDATORY | IllegalTransactionStateException | 参与 T0 | 同 REQUIRED；要求调用者提供事务 |
+| SUPPORTS | 可无物理事务（仍可能有同步 scope） | 参与 T0 | 无事务时不能承诺多 SQL 原子性；有时同 REQUIRED |
+| NOT_SUPPORTED | 无物理事务 | suspend T0，非事务执行 | 非事务 JDBC 写通常 auto-commit；T0 回滚不撤销；JPA 要求事务的写可能失败 |
+| NEVER | 无物理事务 | IllegalTransactionStateException | 禁止已有事务 |
+| NESTED | 支持时通常新建 | 支持时在 C0 上 SAVEPOINT | 内层可回到保存点；外层 rollback 撤销全部，不独立提交 |
+
+NOT_SUPPORTED 的内部又调用 @Transactional REQUIRED repository 时，可以再开启独立事务，不能从外层 NOT_SUPPORTED 推断整条下游调用永远不启动事务。事务挂起是资源从当前线程绑定中暂移，等结束再恢复，并非调用数据库 commit/释放 C0；JtaTransactionManager 及跨资源会有不同实现，本章不把本地行为套用所有管理器。
+
+**以实际事务对象推演：** T0 begin RC，PC0 loaded stock42=10。Inner REQUIRED 声明 isolation=SERIALIZABLE、timeout=1、readOnly=true，默认参与 T0，PC0仍同一个，RC 不被改成 SERIALIZABLE，timeouts 与只读不重新创建物理边界。AbstractPlatformTransactionManager#setValidateExistingTransaction(true) 在 6.2.7 可对不匹配的明确隔离级别、内层非只读参与外层只读等情况报 IllegalTransactionStateException；并不是把所有内层属性动态重新应用，也不是验证所有 timeout。Outer 的传播/属性声明取决于业务用例；不能为了内层升级隔离误用 REQUIRES_NEW，失去扣减和日志原子性。
 
 ### 6.2 REQUIRES_NEW 为什么可能卡死连接池
 
-挂起不是提交外层事务：外层已经借出的连接、持有的锁仍可能保留。内层独立事务通常还要借另一连接。教学场景有 10 个请求，各持一个外层连接，池最多 10 个；它们同时调用独立审计事务，全部等待新连接，而外层只有等内层返回才释放。最终可能直到借连接超时才打破等待。
+假设 10 个请求线程均已实际获得 C1..C10（maxPoolSize=10），执行 outer(R1..R10) 写过各自不同业务行，进入 barrier 后同时调用 Audit.requiresNew()。内层真经代理；为日志新建独立事务需再借1个连接。初始 active=10 idle=0，所有 outer 挂起但仍持 C1..C10。时间线：
 
-简单增加一个连接可能让某些模式逐个推进，但不等于通用容量公式，更不能解决数据库锁依赖。如果内层更新外层尚未提交锁住的同一行，独立连接可能等待外层释放，而外层又等待内层结束。应优先避免互相依赖的独立事务，减少嵌套并评估容量，而不是无限增池。
+| 时刻 | 外层状态 | 内层状态 | 池 |
+|---|---|---|---|
+| t=0 | 10 个 T0 运行 | 尚无事务 | active10 |
+| t=10ms | 10 个 T0 suspended，等各自内层返回 | 请求新 JDBC 连接 | active10, pending10 |
+| t≈10ms+connectionTimeout（假设1000ms） | 因某内层 begin 超时抛错而恢复/回滚，或捕获后继续 | 一些超时，一旦 outer 释放连接其它可能推进 | 超时打破集体等待；不能保证全部同时失败 |
 
-独立审计还有业务含义：外层回滚后审计仍可能提交，这是需要的“尝试记录”，不能称为“成功记录”。内层看不到外层未提交的新行时，还可能外键失败。设计审计字段应保存稳定请求标识与尝试结果，不能不加区分引用未提交业务状态。
+这是资源等待环：线程依赖内层、内层依赖空闲连接、全部空闲依赖外层返回。不一定是数据库死锁（数据库看不到待借连接的 Java 线程）。若 pool=11，且内层不依赖外层锁、都独立写新行，额外一个 C11 可以让内层依次完成，外层陆续归还资源；这只保证该理想场景存在推进机会，不是任意嵌套/突发的容量公式。若各内层再调用另一个 REQUIRES_NEW，或者 C11 内层等外层锁，仍可能卡住。要确保每个已收入请求能同时占 outer+inner 两连接的最坏并行上界，需2N（此例20）加上其他用例预算，现实数据库可能承受不了，优先删除不必要独立事务或限制外层 admission。下一节连接池容量计算包含整个实例群。
+
+**连接充足也会造成逻辑死锁：** T0/C0 已锁 stock42，T1/C1 独立事务 UPDATE 同一行，需要 T0 释放锁；T0 Java 调用又等待 T1 返回。DB 的 wait-for graph 只有 C1→C0（C0 本身未等另一个 DB 锁），死锁检测未必识别应用层循环；lock_timeout/statement_timeout 能打断，设计应避免让 T1 改 T0 持锁的数据。若 T0 刚 INSERT order42 未提交，T1 普通 SELECT 在 RC 看不到它，引用该 parent 的日志 FK 也可能等待/失败；不要用未提交的父行做独立审计 FK。独立审计只记录 attempt 和稳定 requestId，或改为主事务中 Outbox/日志。
+
+**PC 并非同步视图：** 外层加载 Stock42=10/v0，未修改；内层独立 T1 更新它为9/v1并提交，恢复外层后同一 PC0 的 find 仍可能得到10/v0。若外层随后按旧版本修改并 flush 将发生冲突（或在特定数据库隔离下 serialization failure）；不会因为恢复外层自动 refresh。读取、写入同一聚合尽量保持一个事务，并分清独立事务必须修改哪个对象。
 
 ### 6.3 NESTED 不是 REQUIRES_NEW 的廉价替代品
 
-NESTED 常依赖 JDBC 保存点，在同一物理事务里回滚一段；外层整体回滚，内层结果也会消失。REQUIRES_NEW 独立提交，外层回滚不自动撤销它。两者故障语义不同，不能只比较连接数。
+保存点（Savepoint）记录同一物理事务内可回滚到的边界。以 PostgreSQL 16、纯 JDBC/DataSourceTransactionManager 为例，初始 orders/log 都为空：
 
-JpaTransactionManager 下的保存点支持不等于 JPA 实体状态能正确回退。JPA 上下文可能仍保存保存点回滚前的修改，且具体支持受管理器/驱动限制。若需求主要是 JDBC 局部回滚，应明确选用兼容的事务访问路径并测试；不要凭注解名称承诺实体级嵌套事务。
+~~~sql
+BEGIN;
+INSERT INTO audit_attempt(id) VALUES (10);  -- 外层 A
+SAVEPOINT inner_scope;
+INSERT INTO audit_attempt(id) VALUES (20);  -- 内层 B
+ROLLBACK TO SAVEPOINT inner_scope;         -- B 撤销
+RELEASE SAVEPOINT inner_scope;             -- 删除保存点
+INSERT INTO audit_attempt(id) VALUES (30);  -- 外层 C
+COMMIT; -- 最终 {10,30}
+~~~
+
+若内层成功只 RELEASE，不 commit，外层最终 rollback，则 10/20/30 都不存在。REQUIRES_NEW 是 T1 独立提交，外层 rollback 后 B 可能仍保留（不依赖 T0 数据时）；NESTED 没有第二连接，也没有独立持久化。PostgreSQL 回滚到保存点也可释放其后取得的锁（不对其他数据库作相同承诺）；外层之前取得的锁仍持有。
+
+Spring Framework 6.2.7 DataSourceTransactionManager 默认允许 JDBC nested，在支持 savepoints 的驱动中为嵌套 scope 创建保存点；JpaTransactionManager 的 nestedTransactionAllowed 缺省 false，JPA 规范不支持实体嵌套事务。即使显式置 true，保存点仅作用到 JDBC Connection，不能回退 EntityManager 缓存和对象图：PC0 内 stock=10，SAVEPOINT 后改到7并 flush→DB事务内7、PC内7/v1，rollback 保存点使 DB 回到10/v0，PC 可能仍是7/v1或记录脏状态。后续 find 返回7、flush 甚至可能冲突/错误重写，故不应使用 JPA nested 承诺局部实体级回滚。需要这类机制的 JDBC 短操作明确选同一 manager 与连接，避免混持脏 JPA PC；更常见是拆业务验证阶段和整体事务，失败重走整个用例。
+
+编程式示例：独立 JDBC 应用用 org.springframework.jdbc.datasource.DataSourceTransactionManager、JdbcTemplate、TransactionTemplate（DTO/业务类省略）。外层与内层 template 必须共享同一个 manager/source，内层 setPropagationBehavior(TransactionDefinition.PROPAGATION_NESTED)，异常越过内层 template → 它回滚 savepoint 后由外层 catch。不要在 inner callback catch SQL 错误并返回成功，否则不会按预期回滚到保存点。外层若 catch 后仍抛异常，最终整事务撤销。第12节提供可运行的 SQL 保存点和有界资源实验；Spring/JDBC 真实嵌套需另行用目标 DB 验证。
 
 ## 7. 隔离、乐观锁与悲观锁
 
