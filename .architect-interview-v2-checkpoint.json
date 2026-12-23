@@ -3,11 +3,11 @@
   "path": "04-Java后端架构/01-Java核心与JVM/05-GC算法、内存泄漏、性能分析与JVM调优.md",
   "base_commit_sha": "e43996d3151ba55976166314d958cbfa3da78af4",
   "base_blob_sha": "2199fa005420611ce1e99732c61152d07608488c",
-  "draft_blob_sha": "4456e01bd4a9382c5da2d417ee395b24013b7ffe",
+  "draft_blob_sha": "e5e621b59f5e9efb0fc448b01768458fa71d3a28",
   "run_token": "v2-2026-12-23T00:38:41.178Z-8z4z0acmtzj",
   "lease_epoch": 5,
-  "checkpoint_seq": 2,
-  "previous_checkpoint_commit_sha": "2428a9e8c5896c71434ff6da2d68ae1dda4c1bf1",
+  "checkpoint_seq": 3,
+  "previous_checkpoint_commit_sha": "4a5bf859741a750f429e53396f9f2a800e8de696",
   "knowledge_units": [
     {
       "id": "U1",
@@ -36,14 +36,18 @@
     {
       "id": "U4",
       "title": "收集器选择与版本边界",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "Serial/Parallel CPU并行算例；G1/ZGC/Shenandoah选择与搬迁屏障，ZGC 21/23/24版本分别核对Oracle官方指南；Shenandoah OpenJDK项目文档"
+      ]
     },
     {
       "id": "U5",
       "title": "分配、晋升、G1周期、参数与失败",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "Survivor年龄表与晋升窗口；G1并发周期、CSet算例、IHOP、reserve、evacuation failure、Humongous连续区推演；本地JDK21 PrintFlagsFinal确认实际Flag名称"
+      ]
     },
     {
       "id": "U6",
@@ -77,8 +81,8 @@
     }
   ],
   "pending_issues": [
-    "U4–U10待整改与验证"
+    "U6–U10待整改；来源章节需补齐ZGC版本、Shenandoah及Flag引用；安全实验尚待执行"
   ],
-  "next_action": "收集器版本、G1周期、晋升与容量",
+  "next_action": "泄漏支配图、容器预算、诊断和Java实验",
   "final_review": "PENDING"
 }
