@@ -1,0 +1,60 @@
+{
+  "quality_standard_id": "mechanism-scenario-v2",
+  "path": "04-Java后端架构/03-API设计/04-OpenAPI、Contract-First与消费者驱动契约测试.md",
+  "base_commit_sha": "192b09f6edd8f3fca4169591ea73322fe0680baa",
+  "base_blob_sha": "8fa271cba53895e58adc45150557f97f709e3aff",
+  "draft_blob_sha": "8fa271cba53895e58adc45150557f97f709e3aff",
+  "run_token": "v2-2026-12-23T18:31:16.030Z-9u6839m99ob",
+  "lease_epoch": 14,
+  "checkpoint_seq": 1,
+  "previous_checkpoint_commit_sha": null,
+  "knowledge_units": [
+    {
+      "id": "U1",
+      "title": "契约对象、Contract First/Code First、事实来源与设计制品（1–2）",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U2",
+      "title": "OpenAPI 3.1.1 对象解析、参数、Schema方言、安全和请求响应推演（3–4）",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U3",
+      "title": "Lint、Diff、生成器及运行时符合性、发布制品（5）",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U4",
+      "title": "消费者实际客户端与提供方状态、Pact匹配和验证流程（6）",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U5",
+      "title": "Broker版本矩阵、部署/回滚和未知/失败（7）",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U6",
+      "title": "Mock/Sandbox/测试分层、兼容性及CI端到端故障演练（8–11）",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U7",
+      "title": "面试练习、自测、可运行实验和来源、逐节最终验收（12–16）",
+      "status": "PENDING",
+      "checks": []
+    }
+  ],
+  "pending_issues": [
+    "原文完整阅读；结构基础良好但关键API/输入输出/参数变化、具体CI门禁和真实消费者路径仍需机制化；全部单元待验收"
+  ],
+  "next_action": "先原位整改1–4节：保留可评审订单规范，增加契约流、参数编码、Schema集合与安全失败演练，运行可隔离验证",
+  "final_review": "PENDING"
+}
