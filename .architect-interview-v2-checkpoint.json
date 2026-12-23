@@ -3,11 +3,11 @@
   "path": "04-Java后端架构/02-Spring生态/04-Spring-Data-JPA、事务传播与连接池.md",
   "base_commit_sha": "7e9775c9bcc7a83983525a48790b84adf2dc9a00",
   "base_blob_sha": "3b6583f9e7a92559706c14fae1dbe74f63298b94",
-  "draft_blob_sha": "f2fb713b203f8f1fd05be8b811f66b16c45844bf",
+  "draft_blob_sha": "f772d3afa4d3e03962c4d859a06a15793709ab6d",
   "run_token": "v2-2026-12-23T08:36:17.914Z-ehjkca7wqjk",
   "lease_epoch": 9,
-  "checkpoint_seq": 5,
-  "previous_checkpoint_commit_sha": "123c259b8b2b353546addeda2eda981ef9d2e9aa",
+  "checkpoint_seq": 6,
+  "previous_checkpoint_commit_sha": "22dd8385fb6e86bbdec1e4b376d051b9062fd977",
   "knowledge_units": [
     {
       "id": "U1",
@@ -84,13 +84,15 @@
     {
       "id": "U10",
       "title": "面试、扫雷、实验、官方来源与逐节验收",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "逐节全文U1–U10：原46个标题和14节知识主题均保留并原位深化，60个标题无重复、34组Markdown围栏闭合、4个相对链接存在；9组面试练习及15道自测均有答案、依据机制的追问和结果",
+        "Python SQLite 3.55.0实际执行版本条件更新、非负库存、回滚、请求幂等与savepoint五组断言成功；OpenJDK 21.0.13.1实际执行Semaphore连接许可模型，2许可时0个内层成功、3许可时2个成功，归还许可数量一致；正文嵌入实际源码和输出",
+        "固定版本官方源码、PG16文档/JPA3.1规范核验；未实际运行Spring/Hibernate/Hikari/PostgreSQL集成，提供独立复现工程、预期测试矩阵并注明范围"
+      ]
     }
   ],
-  "pending_issues": [
-    "U10 面试、自测、可运行实验和复现方案、链接与全文验收尚待处理"
-  ],
-  "next_action": "U10 完整面试与运行验证、来源、全章验收",
-  "final_review": "PENDING"
+  "pending_issues": [],
+  "next_action": "默认分支最新HEAD原子发布并读回",
+  "final_review": "PASSED"
 }

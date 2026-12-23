@@ -709,6 +709,8 @@ public void importChunk(List<InputRow> chunk, long nextOffset) {
 
 ## 10. 完整面试回答与追问
 
+以下均为本章设计的面试练习题，不代表任何公司的官方真题。
+
 ### 10.1 “JPA 的性能问题怎样排查？”
 
 可表达的回答：“我按用例采集 SQL 次数、耗时、结果行数和事务持连接时间，先确认是 N+1、单条慢查询还是对象图过大。列表读取可用 DTO Projection，编辑用例按需 Fetch Join 或 Entity Graph；集合抓取与分页分开设计，避免行乘积。关闭隐式 Web 懒加载后在服务边界映射 DTO，并通过真实数据规模验证执行计划和连接等待，而不是把全部关系改为 EAGER。”
@@ -732,6 +734,42 @@ public void importChunk(List<InputRow> chunk, long nextOffset) {
 可表达的回答：“池是数据库工作许可，大小要按数据库安全并发和所有实例总预算分配。我会先测持有时间与等待，排除长事务、锁、泄漏和嵌套新事务，再调整池。扩容实例和滚动发布都要算进去；过大的池可能把应用排队转移到数据库，反而拉高尾延迟。”
 
 追问：“CPU 不高为什么连接满？”答案：连接可以在等锁、网络或事务内慢 API，不一定在计算。应看会话等待与借出堆栈，不能用 CPU 低推断数据库有无限余量。
+
+### 10.5 给定 PC 状态，什么时候真正发 SQL？
+
+**考察：** 同一 T1 中 find(42) 得到10，a.reserve(3)，然后 a2=em.find(42)，a2==a 吗？flush、detach、commit 怎样影响 DB？如果调用 saveAndFlush 后第三方立即收到通知，可能产生什么？
+
+**答：** 同一 PC 按实体身份复用，a2 通常就是 a，读到7，尚未保证 SQL 已更新。flush 将变更同步，可能验证 @Version、约束并取得锁；未提交数据其它 RC 事务普通读仍看不到。若先 detach 且未 flush，未同步修改不再受追踪；若先 flush 再 detach，已执行 SQL 仍留在 T1，之后 rollback 可撤销。commit 正常完成才确认持久结果；第三方通知若在 flush 后而 T1 rollback，外部已发生副作用无法撤销。可靠通知使用同事务 outbox。
+
+**追问：** 再次执行 JPQL 查询必然无 SQL 吗？不，数据库可能需查询匹配的身份，即便返回 managed a；AUTO 下还可能先 flush 相关修改。二级缓存/查询缓存与 PC 是不同机制。merge 的返回值为何关键？detached x 被复制进管理实例 y，修改 x 不自动写入；用 y 或重新加载更新，版本检查可能在 merge 或 commit 失败。
+
+### 10.6 关系拥有方、集合 fetch join 与分页
+
+**考察：** Order.lines mappedBy="order"，只 add 新 Line 到 List 而未设置 line.order，会不会更新正确 FK？订单10有3条明细、20有2条，用 JOIN 后 LIMIT 2 为什么错误？
+
+**答：** owning side 是 Line.order，外键值读该字段。inverse collection 单独 add 可能触发级联 persist，但行 FK 没设、NOT NULL 失败或关系缺失；领域方法维护两边。分页 JOIN 后2条物理行都是订单10，无法同时保证2个订单和完整集合；Hibernate 可能退回全结果内存分页。先 page IDs [10,20]，再查询完整集合并恢复顺序。若连接两个集合 each 10/4，单父最多40行，去重对象不减传输量。
+
+**追问：** 将 LAZY 全设 EAGER 是否修复？EAGER 只保证及时获取，不承诺单 SQL；50不同客户可触发51次查询。DTO 列表避免实体图，编辑用例 fetch graph；真正验证物理行数和 SQL。若两阶段查询之间删除20，RC 第二条可缺20；业务如要求一致快照，PG RR 同事务提供一致视图但需管理时长。
+
+### 10.7 自调用、REQUIRES_NEW、保存点的 API 推演
+
+**题：** Outer @Transactional 含 this.audit() 标 REQUIRES_NEW，然后抛 RuntimeException。审计记录会提交吗？改成调用独立 Bean 的同名代理方法呢？若改 NESTED 呢？
+
+**答：** self-call 绕过事务拦截器，审计的 REQUIRED repository 仍在 T0，回滚无记录；跨 Bean REQUIRES_NEW suspend T0、创建 T1 独立 PC/连接，审计若成功提交不受 T0 后续回滚影响。NESTED 对支持的 JDBC manager 使用同一连接的 SAVEPOINT，内层正常结束不成为独立提交，外层 rollback 会撤销它；JPA 本身没有实体嵌套支持，JpaTransactionManager 默认 nested false，不能通过打开开关让 PC 对象也回退。
+
+**追问：** 独立审计可不可以读外层刚 INSERT 的未提交订单？PG RC 普通 SELECT 看不到；FK 检查可能等/失败；若 T1 要更新 T0 已锁住的行，它会等 T0，应用层 T0 又等 T1，DB 死锁检测未必识别环。应只记独立 attempt，不引用未提交数据，或将成功记录放主事务。连接池 10 线程都持外层再借独立连接会耗尽，与 SQL 死锁不同。
+
+### 10.8 同一数据，两种隔离级别、不同正确结果
+
+**题：** 两医生 A/B 在岗，T1/T2 都查 count=2、分别把本人置 off duty，行各有 @Version。PG16 RR 能保证至少一个在岗吗？SERIALIZABLE 呢？
+
+**答：** RR 的同一事务快照没有幻读，但两个事务写不同的行，均可能提交，版本各自成功，产生 write skew。SERIALIZABLE SSI 发现相互依赖的并发结果不能按任一串行顺序出现，可能中止一方（40001）；失败方完整重试，新快照查 count=1，不执行下班。选择锁共同 duty_group 行并在 RC 重检查也可协调此不变量。若跨多个数据库，单库隔离不适用，这不是本章要解决的范围。
+
+### 10.9 连接池参数与事故定位
+
+**题：** Hikari max=12、active=12、pending=40、PG CPU低、pg_stat_activity 大量 idle in transaction；把 max 改60或 maxLifetime改短是否会治本？如果 connectionTimeout 1s，已借连接的 SQL 会1s取消吗？
+
+**答：** 不能。active 表示已借，idle in transaction 说明连接在开放事务中等待下一命令，检查 Java 是否在外部 API、等待内层、处理结果或忘记归还。maxLifetime 到期通常只对在用 entry 标退休，归还后关闭；connectionTimeout 只限制借连接，不影响已运行 SQL。用 PostgreSQL lock/statement timeout、JDBC 驱动超时、短事务、admission、总连接预算控制。额外48条连接可能放大锁争用和 DB 会话开销。先跟踪阻塞者、事务时长/pool acquire 与 usage，再重放原故障。
 
 ## 11. 扫雷自测与推理答案
 
@@ -771,15 +809,423 @@ merge 返回托管副本，原对象仍 detached。后续修改原对象不必�
 
 不能视作权限控制。它主要表达意图与可能的优化，具体限制取决于实现。需要数据库账号权限、应用授权和测试共同约束；不得通过只读标记绕过安全设计。
 
+### 11.10 没有 @Version 的手工 assigned id，save 会先 persist 还是 merge？
+
+没有非 primitive 类型的 @Version 属性时，默认新实体检测回退到 id；id=42 非空通常走 merge。merge 即使最终 INSERT 也不能保证无 SELECT，它不是 SQL upsert。用正确 @Version/Persistable 或明确 persist，避免错误把已存在对象当 new。
+
+### 11.11 同一事务中先 find 库存10，再执行 @Modifying UPDATE，find 仍显示10，数据库已经7，为什么？
+
+bulk DML 直接更新数据库，不同步 PC 内对象。clearAutomatically=true 会使所有 managed 实例 detached，先 flush 避免丢未同步修改，然后重新加载；若使用版本+1，旧对象写入可能冲突。不能用一级缓存值判断 bulk 是否执行成功。
+
+### 11.12 PostgreSQL RR 同一个 WHERE 条件读两次没有幻读，所以足以保护跨行约束吗？
+
+不够。RR 快照阻止普通读幻读，但两事务写不同的行仍可 write skew；用共同协调行/数据库完整约束或 SERIALIZABLE，并处理事务中止重试。行版本不覆盖读到的其它行。
+
+### 11.13 连接池 maximum=12，实例10，滚动升级最多12实例，每个新增 reporting pool 6，DB预算160，配置是否安全？
+
+不安全：12×(12+6)=216，高于160，即使平时 pool 没全用，也不能作为最大容量保障。分配总额时还要为管理、批任务、迁移或其它服务预留连接，并测数据库可持续运行 SQL 的并发上限。缩短持有时间往往比增加池有效。
+
+### 11.14 每50条 em.flush()/clear()，处理10000行后前9000是否已经提交？
+
+没有必然提交。flush 把 SQL 发出、clear 脱管，但如果仍在同一个物理事务，最后一次失败 rollback 会撤销全部10000条。若每1000行独立事务，前九批可已提交，重启必须按持久 checkpoint、唯一键和一致业务策略恢复。批量 JPQL 也不逐行触发所有实体回调。
+
+### 11.15 Service 返回 DTO 后还能因为 commit 失败向调用者抛异常吗？
+
+能。代理要先 flush/commit，之后才把正常结果返回给外部 caller。字段校验、版本更新行数、数据库 deferred constraint、连接错误都可能在这个阶段暴露。要捕获该阶段异常需在代理外或显式 template 结束处；不要因内部 return 正常就通知第三方成功。
+
 ## 12. 验证方案与执行边界
 
-对库存示例，验证合法扣减、非正数量、余量不足和不存在；再用两个独立事务与同步屏障确保读到相同版本，让竞争真实发生，断言至多一方按旧版本成功、失败方无部分写入，最终库存满足不变量。不能用一个测试事务里的顺序调用声称验证了并发。
+### 12.1 本次实际执行：本地 SQL 不变量与连接许可模型
 
-事务测试覆盖外部代理调用与同类内部调用、受检/非受检异常、REQUIRED 的 rollback-only、独立事务外层回滚后记录仍保留。提交阶段异常要通过显式结束事务观察；测试框架默认回滚可能掩盖提交时约束。数据库约束和锁测试使用与生产相同数据库引擎/主要版本，内存替代库不能证明同样隔离语义。
+当前环境有 Python 内置 SQLite 3.55.0 和 OpenJDK 21.0.13.1，无 Maven/Gradle、Spring/Hibernate/HikariCP 依赖及 PostgreSQL server。下面两份实验均已实际运行成功（退出码0）。它们验证数据库 SQL 谓词/rollback/保存点/重复业务键，以及外层持有许可时内层获取的容量关系；**不证明 PostgreSQL MVCC/行锁、Spring 代理或 Hikari 算法已经集成测试通过**。所有框架代码均为静态检查、预期行为为推演，未运行。
 
-查询测试准备多个不同客户和多条明细，清理一级上下文与相关缓存后统计 SQL；验证序列化不新增查询、分页稳定且大图不会爆炸。连接池实验用小池重现独立新事务等待，并设置足够短但明确的借连接超时，避免测试无限挂起。监控借出、等待、SQL 和事务时长，区分结果与推断。
+将以下保存为 lab.py，用 python lab.py 执行。仅使用内存 SQLite，不连接用户数据库。版本实验模拟两个调用者先持相同旧值，再依次执行条件 SQL；不是两个真实并发事务。与 PostgreSQL 的语法/锁实现区别不能抹去。
 
-本次 Java、SQL、Spring 事务及真实数据库并发实验**未实际运行**。已进行原主题覆盖、逐节自足性、版本边界、代码与失败语义、Markdown 围栏与来源链接的人工核对；这些检查不等同于编译/集成测试通过。落地应补齐建表迁移、错误类型、授权、幂等表与目标数据库实验。
+~~~python
+import sqlite3
+
+# In-memory SQLite only: no concurrent PostgreSQL locking semantics.
+db = sqlite3.connect(":memory:", isolation_level=None)
+db.executescript("""
+CREATE TABLE stock(id INTEGER PRIMARY KEY,
+  available INTEGER NOT NULL CHECK(available>=0),
+  version INTEGER NOT NULL);
+CREATE TABLE reservation(request_id TEXT PRIMARY KEY,
+  quantity INTEGER NOT NULL CHECK(quantity>0), stock_after INTEGER);
+CREATE TABLE audit_attempt(id INTEGER PRIMARY KEY);
+INSERT INTO stock VALUES(42,10,0);
+""")
+
+def state():
+    return db.execute("SELECT available,version FROM stock WHERE id=42").fetchone()
+
+# Simulate two callers holding an old read value, submit their writes sequentially.
+a = b = state()
+assert a == b == (10,0)
+sql = "UPDATE stock SET available=?,version=version+1 WHERE id=42 AND version=?"
+db.execute("BEGIN")
+assert db.execute(sql, (a[0]-7,a[1])).rowcount == 1
+db.execute("COMMIT")
+db.execute("BEGIN")
+assert db.execute(sql, (b[0]-6,b[1])).rowcount == 0
+db.execute("ROLLBACK")
+assert state() == (3,1)
+print("stale-version: second update=0, stock=(3,1)")
+
+db.execute("UPDATE stock SET available=10, version=0 WHERE id=42")
+def reserve(q):
+    assert q > 0
+    return db.execute("""UPDATE stock SET available=available-?,version=version+1
+        WHERE id=42 AND available>=?""", (q,q)).rowcount
+
+assert reserve(7) == 1 and reserve(6) == 0 and state() == (3,1)
+print("conditional: 7 accepted, 6 rejected, stock=(3,1)")
+
+db.execute("UPDATE stock SET available=10, version=0 WHERE id=42")
+db.execute("BEGIN")
+assert reserve(3) == 1
+assert state() == (7,1)
+db.execute("ROLLBACK")
+assert state() == (10,0)
+print("rollback: uncommitted (7,1) -> (10,0)")
+
+def request(key, q, crash_before_commit=False):
+    db.execute("BEGIN")
+    try:
+        inserted = db.execute("""INSERT INTO reservation(request_id,quantity)
+            VALUES (?,?) ON CONFLICT(request_id) DO NOTHING""", (key,q)).rowcount
+        if not inserted:
+            qty, after = db.execute("""SELECT quantity,stock_after
+                FROM reservation WHERE request_id=?""", (key,)).fetchone()
+            if qty != q:
+                raise ValueError("key reused with different quantity")
+        else:
+            if reserve(q) != 1:
+                raise ValueError("not enough")
+            after = state()[0]
+            db.execute("UPDATE reservation SET stock_after=? WHERE request_id=?", (after,key))
+        if crash_before_commit:
+            raise RuntimeError("simulate failure")
+        db.execute("COMMIT")
+        return after
+    except Exception:
+        db.execute("ROLLBACK")
+        raise
+
+try:
+    request("R122",3,True)
+except RuntimeError:
+    pass
+else:
+    raise AssertionError("failure expected")
+assert state() == (10,0)
+assert db.execute("SELECT count(*) FROM reservation").fetchone()[0] == 0
+assert request("R123",3) == request("R123",3) == 7
+assert state() == (7,1)
+try:
+    request("R123",2)
+except ValueError:
+    pass
+else:
+    raise AssertionError("key conflict expected")
+assert state() == (7,1)
+print("idempotency: failed attempt rolled back; R123 duplicate reused 7")
+
+db.execute("BEGIN")
+db.execute("INSERT INTO audit_attempt VALUES(10)")
+db.execute("SAVEPOINT inner_scope")
+db.execute("INSERT INTO audit_attempt VALUES(20)")
+db.execute("ROLLBACK TO SAVEPOINT inner_scope")
+db.execute("RELEASE SAVEPOINT inner_scope")
+db.execute("INSERT INTO audit_attempt VALUES(30)")
+db.execute("COMMIT")
+assert db.execute("SELECT id FROM audit_attempt ORDER BY id").fetchall() == [(10,),(30,)]
+print("savepoint: committed [10,30]")
+print("SQLite",sqlite3.sqlite_version)
+db.close()
+~~~
+
+第二份 PoolPermitLab.java，用 java -Xmx128m PoolPermitLab.java 执行。2个线程用 CountDownLatch 固定都已占外层许可，Semaphore 模拟 2/3 个连接。特意在两个内层尝试都结束前不释放 outer，以便确定性区分容量；生产的连接获取、归还、失败竞争不一定与此模型相同。
+
+~~~java
+import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicInteger;
+
+public class PoolPermitLab {
+    static void check(boolean yes) {
+        if (!yes) throw new AssertionError();
+    }
+    static void run(int size, int expectedSuccess) throws Exception {
+        Semaphore connections = new Semaphore(size);
+        var pool = Executors.newFixedThreadPool(2);
+        var bothOuter = new CountDownLatch(2);
+        var bothInnerDone = new CountDownLatch(2);
+        var success = new AtomicInteger();
+        Callable<Void> outer = () -> {
+            check(connections.tryAcquire(2, TimeUnit.SECONDS));
+            try {
+                bothOuter.countDown();
+                check(bothOuter.await(2, TimeUnit.SECONDS));
+                boolean inner = connections.tryAcquire(300, TimeUnit.MILLISECONDS);
+                if (inner) {
+                    success.incrementAndGet();
+                    try {
+                        // no DB/lock work: inner returns permit immediately
+                    } finally {
+                        connections.release();
+                    }
+                }
+                // For this experiment hold the outer until both observed inner result.
+                bothInnerDone.countDown();
+                check(bothInnerDone.await(2, TimeUnit.SECONDS));
+            } finally {
+                connections.release();
+            }
+            return null;
+        };
+        try {
+            var a = pool.submit(outer);
+            var b = pool.submit(outer);
+            a.get(5, TimeUnit.SECONDS);
+            b.get(5, TimeUnit.SECONDS);
+            check(success.get()==expectedSuccess);
+            check(connections.availablePermits()==size);
+            System.out.printf("size=%d innerSuccess=%d permits=%d%n",
+                size, success.get(),connections.availablePermits());
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+    public static void main(String[] args) throws Exception {
+        run(2,0);
+        run(3,2);
+    }
+}
+~~~
+
+本次实际输出：
+~~~text
+stale-version: second update=0, stock=(3,1)
+conditional: 7 accepted, 6 rejected, stock=(3,1)
+rollback: uncommitted (7,1) -> (10,0)
+idempotency: failed attempt rolled back; R123 duplicate reused 7
+savepoint: committed [10,30]
+SQLite 3.55.0
+size=2 innerSuccess=0 permits=2
+size=3 innerSuccess=2 permits=3
+~~~
+
+推理：第1、2行的 old predicate 和余额条件让第二次写影响0行；rollback 恢复已修改行及请求记录；已提交的 R123 结果可重放而余额只扣一次；SAVEPOINT B 回滚保留 A、C。第7行 poolSize=2 时2个 outer 已全部占用，内层都不能获取；3时有1额外许可可快速顺序归还供另一个 inner，最终全部3个许可恢复。300ms 是有界测试等待，不是延迟基准。
+
+### 12.2 PostgreSQL + Spring Data JPA 可复现工程（未运行）
+
+在独立 Maven 工程用以下 pom.xml 管理锁定版本，Java 21。只使用新建的可丢弃本地数据库实例；不要把配置指向已有或共享 DB。DB 可由安装好的 PostgreSQL 16 或本地容器提供，例如在具备 Docker、允许拉镜像的实验环境：
+
+~~~bash
+docker run --rm --name jpa-study-lab -e POSTGRES_DB=jpa_study \
+  -e POSTGRES_USER=study -e POSTGRES_PASSWORD=study_local_only \
+  -p 127.0.0.1:55432:5432 postgres:16
+~~~
+
+该命令本次未执行；等容器日志 ready 后再测试，结束 Ctrl-C/停止容器即可。示例密码仅用于隔离本地实验，不用于生产。Maven:
+
+~~~xml
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+ xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+ xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+ <modelVersion>4.0.0</modelVersion>
+ <parent>
+  <groupId>org.springframework.boot</groupId>
+  <artifactId>spring-boot-starter-parent</artifactId>
+  <version>3.5.0</version>
+  <relativePath/>
+ </parent>
+ <groupId>example</groupId><artifactId>jpa-lab</artifactId><version>1.0-SNAPSHOT</version>
+ <properties><java.version>21</java.version></properties>
+ <dependencies>
+  <dependency>
+   <groupId>org.springframework.boot</groupId><artifactId>spring-boot-starter-data-jpa</artifactId>
+  </dependency>
+  <dependency>
+   <groupId>org.postgresql</groupId><artifactId>postgresql</artifactId><scope>runtime</scope>
+  </dependency>
+  <dependency>
+   <groupId>org.springframework.boot</groupId><artifactId>spring-boot-starter-test</artifactId><scope>test</scope>
+  </dependency>
+ </dependencies>
+</project>
+~~~
+
+将第4节 Stock、StockRepository、StockService 置于 src/main/java/example/stock 下；另建 StockLabApp.java：
+
+~~~java
+package example.stock;
+import org.springframework.boot.autoconfigure.SpringBootApplication;
+import org.springframework.boot.SpringApplication;
+@SpringBootApplication
+public class StockLabApp {
+    public static void main(String[] args) {
+        SpringApplication.run(StockLabApp.class,args);
+    }
+}
+~~~
+
+src/test/resources/application.properties 明确只连接本地实验，禁止套用已有环境凭据：
+~~~properties
+spring.datasource.url=jdbc:postgresql://127.0.0.1:55432/jpa_study
+spring.datasource.username=study
+spring.datasource.password=study_local_only
+spring.datasource.hikari.maximum-pool-size=4
+spring.datasource.hikari.connection-timeout=2000
+spring.jpa.open-in-view=false
+spring.jpa.hibernate.ddl-auto=validate
+spring.jpa.properties.hibernate.generate_statistics=true
+spring.sql.init.mode=always
+~~~
+src/test/resources/schema.sql 在新建 DB 初始化两个表（独立测试，非生产迁移）：
+~~~sql
+CREATE TABLE IF NOT EXISTS stock (
+ id bigint PRIMARY KEY, available bigint NOT NULL CHECK(available>=0),
+ version bigint NOT NULL
+);
+CREATE TABLE IF NOT EXISTS audit_attempt (id bigint PRIMARY KEY);
+~~~
+
+以下 src/test/java/example/stock/StockTransactionTest.java 用两个真实独立事务，barrier 固定读到同一版本，显式等待事务 template 结束以观察 commit；避免 @DataJpaTest 或 @Transactional test 默认回滚掩盖 commit 语义。另测两种传播在同一 manager 上的共享/独立资源。该代码本轮不能编译/运行，预期结果基于固定版本源码和 PostgreSQL RC 机制。
+
+~~~java
+package example.stock;
+
+import java.util.concurrent.*;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.dao.OptimisticLockingFailureException;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.UnexpectedRollbackException;
+import org.springframework.transaction.support.TransactionTemplate;
+import static org.junit.jupiter.api.Assertions.*;
+
+@SpringBootTest
+class StockTransactionTest {
+    @Autowired StockRepository stocks;
+    @Autowired StockService service;
+    @Autowired PlatformTransactionManager manager;
+    @Autowired JdbcTemplate jdbc;
+
+    @BeforeEach void resetOnlyDisposableLab() {
+        jdbc.update("DELETE FROM audit_attempt");
+        jdbc.update("DELETE FROM stock");
+        jdbc.update("INSERT INTO stock VALUES(42,10,0)");
+    }
+
+    long available() {
+        return jdbc.queryForObject("SELECT available FROM stock WHERE id=42",Long.class);
+    }
+    int audits() {
+        return jdbc.queryForObject("SELECT count(*) FROM audit_attempt",Integer.class);
+    }
+
+    @Test void updateViaProxy() {
+        assertEquals(7, service.reserve(42L,3).available());
+        assertEquals(7, available());
+        assertThrows(IllegalArgumentException.class, () -> service.reserve(42L,8));
+        assertEquals(7, available());
+    }
+
+    @Test void competingOldVersion() throws Exception {
+        var bothRead = new CyclicBarrier(2);
+        var workers = Executors.newFixedThreadPool(2);
+        try {
+            var a=workers.submit(() -> tryReserve(7,bothRead));
+            var b=workers.submit(() -> tryReserve(6,bothRead));
+            boolean wonA=a.get(10,TimeUnit.SECONDS);
+            boolean wonB=b.get(10,TimeUnit.SECONDS);
+            assertNotEquals(wonA,wonB);
+            assertEquals(wonA?3:4,available());
+            assertEquals(1L,jdbc.queryForObject(
+                "SELECT version FROM stock WHERE id=42",Long.class).longValue());
+        } finally {
+            workers.shutdownNow();
+        }
+    }
+
+    boolean tryReserve(long amount,CyclicBarrier bothRead) {
+        TransactionTemplate tx=new TransactionTemplate(manager);
+        tx.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
+        try {
+            tx.executeWithoutResult(status -> {
+                Stock s=stocks.findById(42L).orElseThrow();
+                assertEquals(10L,s.getAvailable());
+                assertEquals(0L,s.getVersion().longValue());
+                try { bothRead.await(5,TimeUnit.SECONDS); }
+                catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    throw new IllegalStateException(e);
+                } catch (BrokenBarrierException|TimeoutException e) {
+                    throw new IllegalStateException(e);
+                }
+                s.reserve(amount); // no extra save, commit flush
+            });
+            return true;
+        } catch (OptimisticLockingFailureException expected) {
+            // Expected Spring-translated conflict at outer transaction boundary;
+            // other errors must fail this test, not be treated as expected.
+            return false;
+        }
+    }
+
+    @Test void requiredCannotCommitAfterInnerFailure() {
+        var outer = new TransactionTemplate(manager);
+        var inner = new TransactionTemplate(manager); // REQUIRED
+        assertThrows(UnexpectedRollbackException.class, () ->
+            outer.executeWithoutResult(status -> {
+                jdbc.update("UPDATE stock SET available=7 WHERE id=42");
+                try {
+                    inner.executeWithoutResult(s -> {
+                        jdbc.update("INSERT INTO audit_attempt VALUES(1)");
+                        throw new IllegalStateException("fail inner");
+                    });
+                } catch (IllegalStateException expected) {
+                    // no exception leaves outer body, but T0 is rollback-only
+                }
+            }));
+        assertEquals(10, available());
+        assertEquals(0, audits());
+    }
+
+    @Test void requiresNewIndependent() {
+        var outer = new TransactionTemplate(manager);
+        var inner = new TransactionTemplate(manager);
+        inner.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        outer.executeWithoutResult(status -> {
+            jdbc.update("UPDATE stock SET available=7 WHERE id=42");
+            inner.executeWithoutResult(s -> jdbc.update("INSERT INTO audit_attempt VALUES(1)"));
+            status.setRollbackOnly();
+        });
+        assertEquals(10, available());
+        assertEquals(1, audits());
+    }
+}
+~~~
+
+说明：模板测试用同一个 JpaTransactionManager 和兼容的 JdbcTemplate 资源绑定，不在 JPA PC 内加载 Stock 后用原生 update 造成陈旧对象。两个线程写 stock42，均确认读到 version0，最后最多一方按该 version 成功。若不同版本/配置导致异常包装不同，应先检查 cause 和数据库 SQLSTATE，不能把任意异常都当成预期冲突。模板验证传播但不能代替 @Transactional 自调用代理实验；第5节两个 Bean 的审计测试可用相同两表与 ORM 映射实现，记录调用是否经过代理。只运行上述 Maven test，不访问生产。若要在实际 PG 两个 psql session 执行第7节死锁/隔离场景，先设置合理 lock_timeout/statement_timeout，失败后 ROLLBACK，再恢复初始数据；不可在生产用人为死锁实验。
+
+### 12.3 逐用例验证矩阵（预期，不是实测成绩）
+
+| 要验证 | 初始数据/操作 | 通过条件 |
+|---|---|---|
+| Entity 状态/state diff | 第2节 find/merge/flush/clear，两个独立 PC | same identity、detach/rollback 不误报落库、版本/异常实际阶段 |
+| Fetch & N+1 | 构造50不同 Customer，再换5共享；关闭二级缓存，em.clear，Hibernate statistics.clear()，记录 getPrepareStatementCount 增量与结果行数 | 无额外懒加载路径；查询数符合设计或解释缓存/批次差异；分页两父实体完整 |
+| 代理/checked 异常 | 跨 Bean vs this、IOException/rollbackFor、外层 catch 参与者异常 | 对最终持久行和代理出口异常断言，非只 assert 方法体结果 |
+| 保存点/隔离/锁 | 两物理 PG session，RR/RC 对照，固定 barrier；纯 JDBC nested savepoint 与外层 rollback | 对比读值、受影响行数、SQLSTATE、最终提交；JPA PC 不当作可回滚保存点 |
+| 池压力 | 测试池2，两个外层先确认持连接再调用 REQUIRES_NEW；获取超时≥250ms，等待和 overall test timeout 有上限 | 观察 active2、pending、获取失败/恢复、归还后可继续；再改3对照，不把许可模型视作实际 Hikari |
+| 大批/OSIV | 10000行 chunk、故意第3批失败，恢复；序列化 entity/DTO，记录事务后 SQL | 断言已提交批次不重复、PC/应用引用有界、DTO 序列化无额外 SQL |
+
+实际生产选型需补齐授权、JPA schema mapping/迁移、幂等业务键与事务失败分类；实验不承诺性能提升和跨数据库行为。
 
 ## 13. 面试前速记
 
@@ -795,11 +1241,12 @@ merge 返回托管副本，原对象仍 detached。后续修改原对象不必�
 
 ## 14. 一手来源与适用版本
 
-以下来源用于核验与可选追溯，正文已解释对应机制。滚动文档可能更新，落地按依赖锁定版本再次检查。
+来源供版本事实核验，不替代正文。本文固定 Boot 3.5.0、Spring Framework 6.2.7、Spring Data JPA 3.5.0、Hibernate 6.6.15.Final、HikariCP 6.3.0、Jakarta Persistence 3.1；DB 示例 PostgreSQL 16。不同实现需要重新核对 SQL/锁/属性。
 
-- [Spring Data JPA 3.5：Transactionality](https://docs.spring.io/spring-data/jpa/reference/3.5/jpa/transactions.html)：Repository 与应用用例事务边界。
-- [Spring Framework 6.2：Transaction Propagation](https://docs.spring.io/spring-framework/reference/6.2/data-access/transaction/declarative/tx-propagation.html)：逻辑/物理事务、独立事务与保存点。
-- [Spring Framework 6.2：Using @Transactional](https://docs.spring.io/spring-framework/reference/6.2/data-access/transaction/declarative/annotations.html)：代理调用及方法可见性。
-- [Spring Framework 6.2：Rollback Rules](https://docs.spring.io/spring-framework/reference/6.2/data-access/transaction/declarative/rolling-back.html)：默认与自定义回滚规则。
-- [Hibernate ORM 6.6 User Guide](https://docs.hibernate.org/orm/6.6/userguide/html_single/)：实体状态、刷新、抓取、版本与锁；实现优化不作为跨厂商保证。
-- [HikariCP 官方项目与配置说明](https://github.com/brettwooldridge/HikariCP)：连接池参数与超时意义；本文不依赖滚动版本的默认池大小。
+- [Jakarta Persistence 3.1 规范](https://jakarta.ee/specifications/persistence/3.1/jakarta-persistence-spec-3.1)：Entity 状态、映射、持久化上下文、flush 和锁。
+- [Boot v3.5.0 依赖管理](https://github.com/spring-projects/spring-boot/blob/v3.5.0/spring-boot-project/spring-boot-dependencies/build.gradle)；[Boot JPA 自动配置/OSIV](https://github.com/spring-projects/spring-boot/blob/v3.5.0/spring-boot-project/spring-boot-autoconfigure/src/main/java/org/springframework/boot/autoconfigure/orm/jpa/JpaBaseConfiguration.java)。
+- Spring Data JPA 3.5.0 [SimpleJpaRepository 的默认事务与 save](https://github.com/spring-projects/spring-data-jpa/blob/3.5.0/spring-data-jpa/src/main/java/org/springframework/data/jpa/repository/support/SimpleJpaRepository.java)、[JpaMetamodelEntityInformation 新实体检测](https://github.com/spring-projects/spring-data-jpa/blob/3.5.0/spring-data-jpa/src/main/java/org/springframework/data/jpa/repository/support/JpaMetamodelEntityInformation.java)、[JpaQueryExecution.ModifyingExecution](https://github.com/spring-projects/spring-data-jpa/blob/3.5.0/spring-data-jpa/src/main/java/org/springframework/data/jpa/repository/query/JpaQueryExecution.java)。
+- Hibernate 6.6.15：[ActionQueue SQL动作排序](https://github.com/hibernate/hibernate-orm/blob/6.6.15/hibernate-core/src/main/java/org/hibernate/engine/spi/ActionQueue.java)、[dirty checking](https://github.com/hibernate/hibernate-orm/blob/6.6.15/hibernate-core/src/main/java/org/hibernate/event/internal/DefaultFlushEntityEventListener.java)、[官方 User Guide flushing](https://github.com/hibernate/hibernate-orm/blob/6.6.15/documentation/src/main/asciidoc/userguide/chapters/flushing/Flushing.adoc)、[官方 fetching](https://github.com/hibernate/hibernate-orm/blob/6.6.15/documentation/src/main/asciidoc/userguide/chapters/fetching/Fetching.adoc)、[官方 batching](https://github.com/hibernate/hibernate-orm/blob/6.6.15/documentation/src/main/asciidoc/userguide/chapters/batch/Batching.adoc)。
+- Spring Framework v6.2.7：[TransactionAspectSupport 拦截与完成事务](https://github.com/spring-projects/spring-framework/blob/v6.2.7/spring-tx/src/main/java/org/springframework/transaction/interceptor/TransactionAspectSupport.java)、[传播、rollback-only 和属性验证](https://github.com/spring-projects/spring-framework/blob/v6.2.7/spring-tx/src/main/java/org/springframework/transaction/support/AbstractPlatformTransactionManager.java)、[JpaTransactionManager 资源绑定与嵌套限制](https://github.com/spring-projects/spring-framework/blob/v6.2.7/spring-orm/src/main/java/org/springframework/orm/jpa/JpaTransactionManager.java)、[EntityManager 代理](https://github.com/spring-projects/spring-framework/blob/v6.2.7/spring-orm/src/main/java/org/springframework/orm/jpa/SharedEntityManagerCreator.java)、[HibernateJpaDialect readOnly/flush mode](https://github.com/spring-projects/spring-framework/blob/v6.2.7/spring-orm/src/main/java/org/springframework/orm/jpa/vendor/HibernateJpaDialect.java)、[EnableTransactionManagement](https://github.com/spring-projects/spring-framework/blob/v6.2.7/spring-tx/src/main/java/org/springframework/transaction/annotation/EnableTransactionManagement.java)、[RollbackOn 默认策略](https://github.com/spring-projects/spring-framework/blob/v6.2.7/spring-tx/src/main/java/org/springframework/transaction/annotation/RollbackOn.java)、[JDBC 保存点](https://github.com/spring-projects/spring-framework/blob/v6.2.7/spring-jdbc/src/main/java/org/springframework/jdbc/datasource/DataSourceTransactionManager.java)、[TransactionTemplate](https://github.com/spring-projects/spring-framework/blob/v6.2.7/spring-tx/src/main/java/org/springframework/transaction/support/TransactionTemplate.java)。
+- PostgreSQL 16：[Transaction Isolation](https://www.postgresql.org/docs/16/transaction-iso.html)、[SET TRANSACTION](https://www.postgresql.org/docs/16/sql-set-transaction.html)、[Serialization Failure Handling](https://www.postgresql.org/docs/16/mvcc-serialization-failure-handling.html)、[REL_16_STABLE 事务隔离、显式锁与死锁官方文档源](https://github.com/postgres/postgres/blob/REL_16_STABLE/doc/src/sgml/mvcc.sgml)。
+- HikariCP 6.3.0：[配置说明](https://github.com/brettwooldridge/HikariCP/blob/HikariCP-6.3.0/README.md)、[HikariConfig 参数/默认值](https://github.com/brettwooldridge/HikariCP/blob/HikariCP-6.3.0/src/main/java/com/zaxxer/hikari/HikariConfig.java)、[HikariPool 借用/驱逐](https://github.com/brettwooldridge/HikariCP/blob/HikariCP-6.3.0/src/main/java/com/zaxxer/hikari/pool/HikariPool.java)、[ProxyConnection.close 归还与重置](https://github.com/brettwooldridge/HikariCP/blob/HikariCP-6.3.0/src/main/java/com/zaxxer/hikari/pool/ProxyConnection.java)。
