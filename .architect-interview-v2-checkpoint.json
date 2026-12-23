@@ -3,23 +3,27 @@
   "path": "04-Java后端架构/02-Spring生态/05-Spring-Security、OAuth2、OIDC与方法级鉴权.md",
   "base_commit_sha": "bb5c696e1e49696950c630b6c592ea24bf3363e5",
   "base_blob_sha": "ae72d8eb08cbf61fce2ec35c12929c16d33f66c2",
-  "draft_blob_sha": "ae72d8eb08cbf61fce2ec35c12929c16d33f66c2",
+  "draft_blob_sha": "43ff77c95e9e1c718a2a690ed5f2738fb812d50b",
   "run_token": "v2-2026-12-23T10:36:04.363Z-j184tfgfjl",
   "lease_epoch": 10,
-  "checkpoint_seq": 1,
-  "previous_checkpoint_commit_sha": null,
+  "checkpoint_seq": 2,
+  "previous_checkpoint_commit_sha": "e6e2b67ef8c91c0939864477370c194913829be7",
   "knowledge_units": [
     {
       "id": "U1",
       "title": "身份、信任边界与对象政策（§1）",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "固定多租户三行订单，认证/动作/对象/角色政策矩阵、网关与内部入口边界"
+      ]
     },
     {
       "id": "U2",
       "title": "OAuth/OIDC角色、授权码+PKCE、机器身份（§2）",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "RFC9700/7636/OIDC Core、固定 Security6.5.0 ClientRegistration/Resolver/PKCE customizer；具体授权请求、回调、兑换和验证/失败表；实际 Python S256 测试向量及变更验证，机器身份与用户委托分离"
+      ]
     },
     {
       "id": "U3",
@@ -59,8 +63,8 @@
     }
   ],
   "pending_issues": [
-    "U1–U8 full review and rewrite"
+    "U3–U8"
   ],
-  "next_action": "U1–U2 identity model and OAuth/OIDC flows",
+  "next_action": "JWT验证、scope映射、introspection和Servlet过滤链",
   "final_review": "PENDING"
 }

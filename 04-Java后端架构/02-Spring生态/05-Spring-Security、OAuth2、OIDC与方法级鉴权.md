@@ -1,48 +1,186 @@
 # 05. Spring Security、OAuth 2.0、OIDC 与方法级鉴权
 
-> 适用基线：Java 17+、Spring Boot 3.5.x、Spring Security 6.5.x，Servlet 应用。WebFlux 使用响应式安全 API，不能直接复制本章 SecurityFilterChain 配置。协议部分依据 OAuth 2.0、PKCE、OIDC Core 与 RFC 9700 安全最佳实践。所有组织、域名、权限和场景均为教学示例，不代表读者真实项目。
+> 适用基线：Java 17+、Spring Boot 3.5.0、Spring Security 6.5.0（6.5.x 后续补丁需重新核验），Servlet 应用。WebFlux 使用响应式安全 API，不能直接复制本章 SecurityFilterChain 配置。协议部分依据 OAuth 2.0、PKCE、OIDC Core 与 RFC 9700 安全最佳实践。所有组织、域名、权限和场景均为教学示例，不代表读者真实项目。
 
 ## 1. 从业务目标出发：身份、委托与资源政策分别回答什么
 
-认证（Authentication）回答“你是谁、用什么证据证明”；授权（Authorization）回答“这个主体能否对这个资源执行这个动作”。用户成功登录只证明身份成立，不证明能读任意订单。React 隐藏按钮只能改善界面，攻击者仍可直接发送 HTTP 请求，后端必须强制执行规则。
+认证（Authentication）是验证主体的证据（密码、passkey、客户端证书、可信签发的令牌等）并建立可信身份；授权（Authorization）是在可信身份成立后，根据主体、动作、资源及环境属性作 Allow/Deny 决策。登录只证明身份，不表示所有动作获准。OAuth 2.0 是委托授权框架，不保证客户端能由 Access Token 确认最终用户身份；OIDC（OpenID Connect）为此增加可验证的认证结果。Spring Security 是应用内实施机制，不会推导企业真正的业务政策。
 
-贯穿例子是多租户订单服务：租户 A 的普通用户只能读自己的订单，租户管理员可读本租户订单，财务角色只能执行允许的财务动作。这里至少需要可信主体、租户归属、动作权限、订单所有者和当前业务状态。用一个 ADMIN 角色替代全部判断，会让跨租户和越业务边界的权限混在一起。
+### 1.1 一个可逐行推演的多租户访问模型
 
-OAuth 2.0 是委托授权框架，不是统一“登录协议”，也不要求 Access Token 必须是 JWT。OIDC（OpenID Connect）在 OAuth 上增加身份层，使客户端按标准验证最终用户认证结果。Spring Security 实现其中的认证和授权机制，业务仍需定义“谁拥有订单”“离职后多久失效”等政策。
+本章固定教学数据。可信 issuer 为 https://id.example.invalid；用户实际身份键为 (iss, sub)，不是 email，也不是显示名。Token 里的 tenant_id 只是发行方按本系统约定声明的租户上下文；还须根据系统可信注册/成员关系校验。订单表如下：
 
-架构设计先确定信任边界：浏览器属于不可信客户端，身份提供方负责认证与发令牌，API 负责验证面向自己的令牌，业务服务负责对象政策。网关检查可以提前挡住无效请求，但内部 API 若可被绕过、消息消费者或定时任务直接调用服务，就不能依赖唯一入口永远安全。
+| order_id | tenant_id | owner_subject | state | version |
+|---|---|---|---|---|
+| O101 | A | alice | OPEN | 3 |
+| O102 | A | bob | OPEN | 1 |
+| O201 | B | alice | PAID | 5 |
+
+Alice 在 A 有普通成员身份；在 B 的同名标识即使相同也不自动赋予租户 B 权限。Bob 是 A 普通用户；Mary 是 A 租户管理员，不是全局管理员；Fin 是 A 财务成员。为本例定义：
+- order:read 是读取 API 的委托 scope；普通成员只能读自己名下订单，管理员可读本租户订单（需另有本地有效管理角色）。
+- order:cancel 是取消 scope；普通所有者仅能取消自己的 OPEN 订单，财务 role 不自动包含取消能力。
+- order:refund 是退款 scope；还要财务角色、本租户、订单 PAID 和业务金额等条件。不是本章要实现的支付流程。
+
+一次 GET /api/orders/O102（Alice）依次作判断：
+
+~~~text
+HTTP request        -> 未可信：orderId=O102, Authorization header
+验证 Access Token   -> 可信身份 (issuer,alice), tenant=A, scope=order:read
+验证本地成员关系     -> Alice 属于 A、普通成员
+URL action policy   -> GET /api/orders/O102，已认证
+service action      -> hasAuthority("SCOPE_order:read") = true
+object policy       -> O102.tenant=A 但 owner=bob -> Deny
+HTTP response       -> 按本 API 选择统一 403，不返回目标对象
+~~~
+
+| 只改变一个条件 | 结果 | 为什么 |
+|---|---|---|
+| O102 变为 O101 | Allow | scope、成员、所有权均满足 |
+| Alice 以租户 A Token 读 O201 | Deny | tenant 不匹配，即使 owner 字符串相同 |
+| Mary 读 O102，合法 A 管理权限 + order:read | Allow | 对象政策有明确管理员分支 |
+| Mary 读 O201 | Deny | A 管理权限没有 B 的作用域 |
+| Fin 拿 order:read 请求取消 O101 | Deny | scope 不包含取消，财务角色不补足 |
+| Alice 将请求 Header X-Tenant 改 B | Deny | 客户端输入不是可信成员关系 |
+| 任意人没有 Token | 401（受保护 API） | 不存在可信认证 |
+
+这里 RBAC（Role Based Access Control）描述角色与动作，例如财务；ABAC（Attribute Based）描述 tenant、state 等属性约束；ReBAC（Relationship Based）描述用户与订单所有关系。业务表达可以组合，而不是给每个订单复制一个角色。默认拒绝，对资源改变的条件在写操作中以数据库约束再次验证（§5）。
+
+### 1.2 谁可以信任谁？
+
+~~~text
+浏览器（不可信输入） --授权请求--> IdP/Authorization Server（认证、发令牌）
+       |                              |  issuer / JWKS / TLS 信任
+       | Access Token                  v
+       +--------> Gateway ------> Orders API（资源服务器）
+                                   | 验证 audience、scope/issuer
+                                   v
+                                  Service --> Repository（租户/所有者约束）
+~~~
+
+浏览器不能靠隐藏按钮或修改 Header 获得权限；网关可提前拒绝，但不应成为唯一认证点，除非下游有独立的强隔离与身份传播协议（例如仅允许已认证网关，服务仍校验可信主体及对象政策）。如果允许内部 HTTP 直连、后台消息或定时任务进入服务，单靠前端 URL 规则会遗漏授权。不能信任任意传入的 X-User/X-Role；若网关代签身份信封，服务只接收认证网关、丢弃外部同名 Header，并验证信封用途和有效时间。
+
+**追问：认证和授权都能在网关做，为什么还要数据库 WHERE？** 网关不知道 O102 所有者何时变更，授权可能过时。动作资格可前置，对象约束应尽量靠近读写数据。对数据库变更，鉴权和不变量在事务中协调；网络层合法不能替代数据库一致性。
 
 ## 2. OAuth 角色、令牌与完整授权码流程
 
 ### 2.1 四个角色与三类令牌
 
-资源所有者（Resource Owner）通常是最终用户；客户端（Client）代表用户请求访问；授权服务器（Authorization Server）认证用户/客户端并发放令牌；资源服务器（Resource Server）是验证令牌并提供 API 的服务。同一个产品可以承担多个角色，但它们的逻辑责任仍需分开。
+| 角色 | 本章实例 | 拥有什么状态 |
+|---|---|---|
+| Resource Owner | Alice | 账户、认证因子、同意/授权记录 |
+| Client | orders-web（BFF confidential client） | client_id、注册 redirect URI、登录事务、服务端可保护的客户端认证凭证 |
+| Authorization Server (AS) / OIDC Provider (OP) | id.example.invalid | 认证会话、已注册客户端、授权码/刷新令牌状态、签名密钥 |
+| Resource Server (RS) | orders-api | 信任 issuer、密钥/验证算法、受众、权限及对象政策 |
 
-Access Token 用于向资源服务器出示访问授权；Refresh Token 用于在授权服务器换新 Access Token，不应发给业务 API；ID Token 用于 OIDC 客户端理解认证结果，面向该客户端而不是通用 API。Bearer Token 表示持有者可使用，泄露后攻击者可能无需再次证明身份即可重放，因此 TLS、存储和日志控制很重要。
+逻辑角色不等于一个物理应用；OIDC Client 也叫 Relying Party。AS 和 RS 可以同进程部署，但各自负责发放与接受，不应把 OAuth client 当最终用户。
 
-Scope 是授权范围，例如 order:read。它通常表达“这类能力获准使用”，不必包含每个订单的归属规则。主体标识 sub 也不能脱离发行方解释：多身份提供方场景中应考虑 issuer 与 subject 的组合，不能把不同 issuer 的相同 sub 当作同一人。
+| 令牌/对象 | 正确接收者 | 示例内容或用途 | 被盗影响 |
+|---|---|---|---|
+| Authorization Code | AS token endpoint | C101：短期、单次、绑定 client/redirect/PKCE 的授权凭据 | 若缺绑定可能被兑换；不是 API token |
+| Access Token | orders-api | aud=orders-api，scope=order:read，exp=t+300；可为 JWT 或不透明值 | 普通 Bearer 持有者在有效期内可能重放 |
+| Refresh Token | AS token endpoint | R101：代表可继续请求访问令牌的授权；通常长于 AT | 可能换取新 AT，轮换和重用检测很重要 |
+| ID Token | orders-web | aud=orders-web， sub=alice，nonce=N1，iss、exp、iat | 认证声明，不能作为 API 授权凭据 |
+| Session ID | orders-web BFF | S200：本地登录会话查找键 | 若可重放则可能冒充浏览器会话 |
+
+Bearer 是 possession 语义，不是“密码加密”。TLS 防传输泄露，不能保护错误的日志和存储。Scope 是客户端可代表主体获得的能力范围，不等于应用本地 role；最终发放范围可能少于请求范围，客户端应以实际 grant/token 响应为准。
 
 ### 2.2 Authorization Code + PKCE 的实际步骤
 
-教学场景：浏览器访问订单网站，网站需要让用户通过企业身份平台登录。推荐使用成熟客户端库实现流程，不手写状态校验。
+具体初始状态：client_id=orders-web，注册 redirect_uri=https://orders.example.invalid/login/oauth2/code/corp，授权服务器固定 issuer=https://id.example.invalid，用户 Alice 尚未在 BFF 登录；AS 允许该客户端申请 openid、order:read，分配 orders-api audience 的规则由平台配置。PKCE（Proof Key for Code Exchange）验证的是发起授权与兑换者之间拥有同一个一次性秘密。示例用 RFC 7636 附录 B 的公开测试向量展示计算，生产必须每次用 CSPRNG 生成全新值，不使用公开值：
+- verifier = dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk （43 个 URL 安全字符）
+- challenge = BASE64URL_NOPAD(SHA256(ASCII(verifier))) = E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM
+- S1 为缩写 state；N1 为缩写 nonce，实际随机、高熵、各事务独立。BFF 将 verifier、state、nonce、预期 issuer 与 redirect URI 保存为浏览器会话对应的待完成事务；设置过期时间，回调后原子消耗。
 
-1. 客户端为这次登录创建高熵一次性 code_verifier，并计算 S256 code_challenge；同时建立与浏览器登录事务关联的 state，OIDC 场景可创建 nonce。
-2. 浏览器跳转授权端点，携带 client_id、准确注册的 redirect_uri、response_type=code、scope、challenge 及相应状态参数。用户在身份平台完成认证，可能还需同意委托。
-3. 身份平台把一次性授权码返回预先允许的回调。客户端验证这是否属于自己发起的登录事务，而不是接受任意浏览器提交的 code。
-4. 客户端向令牌端点提交 code、原始 verifier 与正确回调信息；保密客户端还按约定证明自身身份。授权服务器验证 verifier 与原 challenge 的关系，发放令牌。
-5. OIDC 客户端验证 ID Token 及与登录事务关联的数据，建立自己的登录状态。调用 API 时使用面向该 API 的 Access Token，API 独立验证并执行业务授权。
+~~~text
+t0  Browser -> BFF    GET /login
+    BFF -> Browser    302 Location: AS /authorize?... （建立待完成事务）
+t1  Browser -> AS     GET /authorize + challenge + state + nonce
+    AS   -> Browser   用户认证（可已有 SSO session）、同意/政策
+t2  AS   -> Browser   302 到已注册回调 ?code=C101&state=S1
+    Browser -> BFF    GET /login/oauth2/code/corp?code=C101&state=S1
+t3  BFF  -> AS        POST /token + code + 原 verifier + client authentication
+    AS   -> BFF       access_token, token_type, expires_in, id_token, (可选 refresh_token)
+t4  BFF  验证 ID Token，消费登录事务，建立新的本地已认证会话
+    BFF -> Orders API Authorization: Bearer <AT101>
+t5  API  验证 Access Token 并应用 §1 的权限规则
+~~~
 
-PKCE 防护的重点是授权码被截获后，仅拿到 code 的一方缺少 verifier，不能成功兑换。它不加密 Access Token，也不能防止浏览器已被 XSS 完全控制后的所有操作。state 用于关联请求/响应、防止请求伪造等风险，nonce 将 OIDC 认证结果绑定到预期事务；成熟库可能组合使用标准保护，不能把它们混成“随便有一个随机数就行”。
+具体 HTTP 形状（仅示意，不访问这些虚构域名；换行是阅读格式，实际参数 URL encode）：
 
-redirect_uri 必须按注册策略严格匹配，不接受任意回跳地址；否则 code 或结果可能被送往攻击者控制处。SPA 和原生应用属于难以保密的 public client，打包进 JavaScript 的 client_secret 不是秘密。BFF 等服务器端客户端可保护凭证，但仍需按最佳实践使用 PKCE 等保护，而不是认为有 secret 就没有重定向风险。
+~~~http
+GET /authorize?response_type=code&client_id=orders-web
+    &redirect_uri=https%3A%2F%2Forders.example.invalid%2Flogin%2Foauth2%2Fcode%2Fcorp
+    &scope=openid%20order%3Aread&state=S1&nonce=N1
+    &code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM
+    &code_challenge_method=S256
+Host: id.example.invalid
+~~~
+
+AS 校验 client 注册和回调严格匹配（原生 loopback 回调端口有规范特例），认证用户后将 code 与 client_id、redirect_uri、challenge、grant、expiry 等绑定。BFF 回调时确认浏览器的原登录事务仍存在、state 对应、issuer/授权服务器未被替换（多 AS 配置尤其重要）。成功后向 AS 提交：
+
+~~~http
+POST /token HTTP/1.1
+Host: id.example.invalid
+Content-Type: application/x-www-form-urlencoded
+Authorization: Basic <registered-client-authentication>
+
+grant_type=authorization_code&code=C101
+&redirect_uri=https%3A%2F%2Forders.example.invalid%2Flogin%2Foauth2%2Fcode%2Fcorp
+&code_verifier=dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk
+~~~
+
+此处 Basic 是 BFF 与 AS 之间的示意客户端认证，不是 Orders API 接收的浏览器 Basic 凭证；实际也可使用 private_key_jwt 或 mTLS 等注册的方式。AS 验证授权码未使用/未过期、client/redirect 对应、verifier 哈希与 challenge 相等；一次成功后不得再次兑换。成功响应例如：
+
+~~~json
+{"access_token":"AT101-demo-placeholder","token_type":"Bearer","expires_in":300,
+ "scope":"order:read","id_token":"ID101-demo-placeholder","refresh_token":"R101-demo-placeholder"}
+~~~
+
+Token 是占位符而非真实可用凭据。登录客户端对 ID Token 验证可信 OP 签名（严格算法策略）、iss、aud 包含自己的 client_id、多受众场景的 azp 规则、exp、合理 iat、预期 nonce（本次已发送）和要求的 auth_time/max_age 等；不要从未经验证的 payload 创建会话。使用 UserInfo 时，其 sub 应与 ID Token 的 sub 相同。API 不是 BFF，另行验证 Access Token 与自身授权。Authorization 请求中申请 audience/resource 的参数依平台与 RFC 8707 等协议配置，不是 OAuth 基础协议的统一必填字段；不能凭客户端任意请求就授予访问所有 API。
+
+| 改变条件 | 谁拒绝、为什么 |
+|---|---|
+| 回调 state=S2 与浏览器 S1 待处理事务不符 | BFF 拒绝，不消费另一个事务；不发送 token 请求 |
+| redirect URI 比注册值多一个外部域名 | AS 拒绝，不向任意地址返回 code |
+| C101 匹配但提交不同 verifier | AS token endpoint 拒绝（invalid_grant），S256 不匹配 |
+| C101 已成功兑换后再次提交 | AS 拒绝；授权码单次使用 |
+| ID Token nonce=N2 而待处理 N1 | BFF 拒绝认证，不建立会话 |
+| Access Token 正确但 aud=reports-api | orders-api 拒绝，独立于登录成功 |
+| 用户取消 consent | 授权错误回调，BFF 校验状态后以登录未完成处理 |
+| token endpoint 已兑换 C101 但 HTTP 响应丢失 | BFF 不把网络超时当成功；再次兑换可能 invalid_grant，安全重新启动登录事务 |
+
+state 关联请求和回调并防御 CSRF 等，PKCE 绑定兑换者，nonce 绑定 ID Token 到认证事务；保护目标交叉但不同。RFC 9700 要求 public client 使用 PKCE，confidential client 也推荐使用 PKCE；若服务器正确支持特定保护方案，标准允许组合，并非“一个随机字段万能”。PKCE 不加密 token、不防客户端本身被完全控制，不替代 TLS、严格 redirect、发行方检查。
+
+Spring Boot 3.5.0 客户端若使用 spring-boot-starter-oauth2-client，常见配置：
+
+~~~properties
+spring.security.oauth2.client.registration.corp.provider=corp
+spring.security.oauth2.client.registration.corp.client-id=orders-web
+spring.security.oauth2.client.registration.corp.client-secret=${ORDERS_OAUTH_SECRET}
+spring.security.oauth2.client.registration.corp.authorization-grant-type=authorization_code
+spring.security.oauth2.client.registration.corp.scope=openid,order:read
+spring.security.oauth2.client.provider.corp.issuer-uri=https://id.example.invalid
+~~~
+
+上面是 BFF 的配置，与 §4 的 Resource Server 配置不是同一角色；需要 http.oauth2Login(...) 并保留 Session/CSRF。默认登录起始 /oauth2/authorization/corp，回调 /login/oauth2/code/corp（需在 AS 精确注册外部 URL，反向代理需正确处理可信 forwarded 信息）。6.5 中 public client 的 authorization_code + client-authentication-method=none 可自动启用 PKCE；confidential client 要根据 ClientRegistration 设置 requireProofKey 或显式配置 OAuth2AuthorizationRequestCustomizers.withPkce()，不能假设 oauth2Login 默认对任意 confidential client 都发 challenge。后者应通过 DefaultOAuth2AuthorizationRequestResolver.setAuthorizationRequestCustomizer(...) 配置并挂入 authorizationEndpoint；实际查看发出的 challenge、token 请求中的 verifier 和平台是否强制 S256。教学协议流程假定显式启用了它。
+
+本轮在 Python 3.12.16 本地实际运行 hashlib SHA256 + base64 URL-safe 编码，对照上述公开向量，正确 challenge 匹配，改变 verifier 末字符为 A 后不匹配。该实验只验证变换，不代表真实 AS 登录已执行；完整实验见 §11。
 
 ### 2.3 哪些流程不应继续用，机器身份怎样选
 
-新设计避免 Implicit Flow 在前通道直接交付令牌带来的暴露风险；不要采用让应用收集用户密码再换令牌的 Resource Owner Password Credentials 模式。RFC 9700 已明确收紧这些旧方式。迁移应盘点现有客户端、回调与令牌受众，不能只改授权类型而漏掉存储和验证。
+| 模式 | 谁的授权 | 与授权码流程不同的关键机制 |
+|---|---|---|
+| Authorization Code + PKCE | 用户授权/用户身份（OIDC） | 前通道只给 code，后通道换 token，绑定 verifier |
+| Implicit | 用户 | token 直接经浏览器前通道返回；RFC 9700 建议避免，改用 code |
+| ROPC/password | 用户密码交给 Client | RFC 9700 禁止使用；绕开 IdP 登录和现代认证流程 |
+| Client Credentials | 客户端自身 | 客户端认证后直接向 token endpoint 取 token，没有浏览器、code、ID Token |
+| Workload Identity | 工作负载实例 | 平台身份凭据换短期 token，需明确信任链和受众 |
 
-Client Credentials 适合服务以自身身份访问服务，不代表某个用户。若后台作业调用订单管理 API，审计应记录机器主体，不能虚构一个用户身份。不同服务不应共享一个万能 client secret，否则一个服务泄露可冒充全部调用者。
+后台 reconciliation-job 只需读 A 财务汇总，不代表 Alice。注册独立 client_id=reconcile-a，对 AS 用自己的受保护凭据请求 grant_type=client_credentials&scope=order:summary，AS 验证客户端及 scope，只发 aud=orders-api、机器主体与实际授权范围；通常不发 refresh token，过期后重新证明客户端。Orders API 不将这类 token 的 sub 当作自然人创建订单，也不自动赋予 Alice 所有权。机器 policy 应识别 client identity/明确的主体类型契约；不能仅靠 sub 是否存在判断 user vs client。
 
-Workload Identity（工作负载身份）通过平台证明运行实例身份，换取短期凭证或令牌，减少静态 secret 分发。它仍需信任平台证明链、限制 audience/权限并管理过期；不是“部署到集群就自动授权”。需要代表用户跨服务调用时，应采用明确的委托/令牌交换等受支持协议，不能把任何收到的 Token 转发到所有下游。
+若 4 个 job 共用同一 secret，泄露一处无法定位原始机器，也无法单独吊销其他 Job 的授权；独立注册并缩小 scope 后影响边界仅该工作负载。Kubernetes service account 或云 workload identity 使用平台可信证明获得短期凭据（平台必须限制哪类 workload 可向哪 AS 兑换何种 audience/权限），不是任意 Pod 自带管理员能力。不把 SPA 的 JS bundle 里所谓 client_secret 当秘密；native client 同理。
+
+服务 A 收到 aud=A 的 Access Token，要访问 B：如果 B 要求 aud=B，不能直接把 A token 透传给 B；可以使用服务 A 自身的 client credentials 执行其自身动作，或在平台支持时按授权委托协议（如 RFC 8693 Token Exchange）获取面向 B 的受限 token 并记录 actor/subject。两者审计和授权含义不同。确需跨服务代表用户时明确定义受众、delegation scope、最小化传播，不允许每个服务成为任意 Token 转发器。
 
 ## 3. Token 验证：解码、验签与授权是三层
 
@@ -373,3 +511,7 @@ Spring 的 mock JWT 测试可验证 authority 与方法政策，但常会绕过�
 - [RFC 7636：PKCE](https://www.rfc-editor.org/rfc/rfc7636.html)
 - [RFC 7662：Token Introspection](https://www.rfc-editor.org/rfc/rfc7662.html)
 - [OpenID Connect Core 1.0，Errata Set 2](https://openid.net/specs/openid-connect-core-1_0.html)
+
+- [RFC 6749：OAuth 2.0](https://www.rfc-editor.org/rfc/rfc6749.html)
+- [Spring Security 6.5.0：授权请求解析器](https://github.com/spring-projects/spring-security/blob/6.5.0/oauth2/oauth2-client/src/main/java/org/springframework/security/oauth2/client/web/DefaultOAuth2AuthorizationRequestResolver.java)
+- [Spring Security 6.5.0：PKCE customizer](https://github.com/spring-projects/spring-security/blob/6.5.0/oauth2/oauth2-client/src/main/java/org/springframework/security/oauth2/client/web/OAuth2AuthorizationRequestCustomizers.java)
