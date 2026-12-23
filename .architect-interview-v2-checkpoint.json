@@ -1,0 +1,78 @@
+{
+  "quality_standard_id": "mechanism-scenario-v2",
+  "path": "04-Java后端架构/02-Spring生态/04-Spring-Data-JPA、事务传播与连接池.md",
+  "base_commit_sha": "7e9775c9bcc7a83983525a48790b84adf2dc9a00",
+  "base_blob_sha": "3b6583f9e7a92559706c14fae1dbe74f63298b94",
+  "draft_blob_sha": "3b6583f9e7a92559706c14fae1dbe74f63298b94",
+  "run_token": "v2-2026-12-23T08:36:17.914Z-ehjkca7wqjk",
+  "lease_epoch": 9,
+  "checkpoint_seq": 1,
+  "previous_checkpoint_commit_sha": null,
+  "knowledge_units": [
+    {
+      "id": "U1",
+      "title": "Repository/JPA/Hibernate/事务/连接所有权及实体状态",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U2",
+      "title": "persist/merge/save、脏检查、flush/commit 与批量更新时序",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U3",
+      "title": "关系拥有方、级联、equals/hashCode 及抓取计划、N+1/分页",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U4",
+      "title": "库存版本锁示例、原子条件更新及幂等业务协议",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U5",
+      "title": "事务代理、自调用、rollbackOnly/readOnly/timeout 及远端边界",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U6",
+      "title": "七种传播、物理事务与资源、REQUIRES_NEW、NESTED",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U7",
+      "title": "隔离级别、并发异常、悲观锁/死锁、失败策略",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U8",
+      "title": "连接生命周期、HikariCP 参数、容量与诊断",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U9",
+      "title": "OSIV/DTO、实体批处理与缓存一致性",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U10",
+      "title": "面试、扫雷、实验、官方来源与逐节验收",
+      "status": "PENDING",
+      "checks": []
+    }
+  ],
+  "pending_issues": [
+    "U1–U10 待逐单元整改、验证"
+  ],
+  "next_action": "U1/U2 实体状态与 SQL 同步机制",
+  "final_review": "PENDING"
+}
