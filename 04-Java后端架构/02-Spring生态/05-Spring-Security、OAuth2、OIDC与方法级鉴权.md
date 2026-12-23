@@ -48,13 +48,15 @@ HTTP response       -> 按本 API 选择统一 403，不返回目标对象
 ### 1.2 谁可以信任谁？
 
 ~~~text
-浏览器（不可信输入） --授权请求--> IdP/Authorization Server（认证、发令牌）
-       |                              |  issuer / JWKS / TLS 信任
-       | Access Token                  v
-       +--------> Gateway ------> Orders API（资源服务器）
-                                   | 验证 audience、scope/issuer
-                                   v
-                                  Service --> Repository（租户/所有者约束）
+浏览器（不可信输入） --授权跳转--> IdP/Authorization Server（认证、发令牌）
+        |                              | issuer / JWKS / TLS 信任
+        v                              v
+Client（BFF 持AT；SPA可作为public client直接持AT）
+        | Authorization: Bearer AT
+        +-------> Gateway ------> Orders API（资源服务器）
+                                    | 验证 audience、scope/issuer
+                                    v
+                                    Service --> Repository（租户/所有者约束）
 ~~~
 
 浏览器不能靠隐藏按钮或修改 Header 获得权限；网关可提前拒绝，但不应成为唯一认证点，除非下游有独立的强隔离与身份传播协议（例如仅允许已认证网关，服务仍校验可信主体及对象政策）。如果允许内部 HTTP 直连、后台消息或定时任务进入服务，单靠前端 URL 规则会遗漏授权。不能信任任意传入的 X-User/X-Role；若网关代签身份信封，服务只接收认证网关、丢弃外部同名 Header，并验证信封用途和有效时间。
@@ -92,7 +94,7 @@ Bearer 是 possession 语义，不是“密码加密”。TLS 防传输泄露，
 - S1 为缩写 state；N1 为缩写 nonce，实际随机、高熵、各事务独立。BFF 将 verifier、state、nonce、预期 issuer 与 redirect URI 保存为浏览器会话对应的待完成事务；设置过期时间，回调后原子消耗。
 
 ~~~text
-t0  Browser -> BFF    GET /login
+t0  Browser -> BFF    GET /oauth2/authorization/corp
     BFF -> Browser    302 Location: AS /authorize?... （建立待完成事务）
 t1  Browser -> AS     GET /authorize + challenge + state + nonce
     AS   -> Browser   用户认证（可已有 SSO session）、同意/政策
@@ -133,7 +135,7 @@ grant_type=authorization_code&code=C101
 
 ~~~json
 {"access_token":"AT101-demo-placeholder","token_type":"Bearer","expires_in":300,
- "scope":"order:read","id_token":"ID101-demo-placeholder","refresh_token":"R101-demo-placeholder"}
+ "scope":"openid order:read","id_token":"ID101-demo-placeholder","refresh_token":"R101-demo-placeholder"}
 ~~~
 
 Token 是占位符而非真实可用凭据。登录客户端对 ID Token 验证可信 OP 签名（严格算法策略）、iss、aud 包含自己的 client_id、多受众场景的 azp 规则、exp、合理 iat、预期 nonce（本次已发送）和要求的 auth_time/max_age 等；不要从未经验证的 payload 创建会话。使用 UserInfo 时，其 sub 应与 ID Token 的 sub 相同。API 不是 BFF，另行验证 Access Token 与自身授权。Authorization 请求中申请 audience/resource 的参数依平台与 RFC 8707 等协议配置，不是 OAuth 基础协议的统一必填字段；不能凭客户端任意请求就授予访问所有 API。
@@ -164,6 +166,18 @@ spring.security.oauth2.client.provider.corp.issuer-uri=https://id.example.invali
 
 上面是 BFF 的配置，与 §4 的 Resource Server 配置不是同一角色；需要 http.oauth2Login(...) 并保留 Session/CSRF。默认登录起始 /oauth2/authorization/corp，回调 /login/oauth2/code/corp（需在 AS 精确注册外部 URL，反向代理需正确处理可信 forwarded 信息）。6.5 中 public client 的 authorization_code + client-authentication-method=none 可自动启用 PKCE；confidential client 要根据 ClientRegistration 设置 requireProofKey 或显式配置 OAuth2AuthorizationRequestCustomizers.withPkce()，不能假设 oauth2Login 默认对任意 confidential client 都发 challenge。后者应通过 DefaultOAuth2AuthorizationRequestResolver.setAuthorizationRequestCustomizer(...) 配置并挂入 authorizationEndpoint；实际查看发出的 challenge、token 请求中的 verifier 和平台是否强制 S256。教学协议流程假定显式启用了它。
 
+~~~java
+// BFF http config fragment, ClientRegistrationRepository clients is injected
+var resolver = new DefaultOAuth2AuthorizationRequestResolver(
+    clients, "/oauth2/authorization");
+resolver.setAuthorizationRequestCustomizer(
+    OAuth2AuthorizationRequestCustomizers.withPkce());
+http.oauth2Login(login -> login.authorizationEndpoint(
+    endpoint -> endpoint.authorizationRequestResolver(resolver)));
+~~~
+
+两种 API 分别所属 org.springframework.security.oauth2.client.web；ClientRegistrationRepository 在 org.springframework.security.oauth2.client.registration。此片段只用于 authorization-code BFF，不加到 §4 的 bearer-only RS。实际 provider 需按注册的客户端支持 PKCE；代码未运行。
+
 本轮在 Python 3.12.16 本地实际运行 hashlib SHA256 + base64 URL-safe 编码，对照上述公开向量，正确 challenge 匹配，改变 verifier 末字符为 A 后不匹配。该实验只验证变换，不代表真实 AS 登录已执行；完整实验见 §11。
 
 ### 2.3 哪些流程不应继续用，机器身份怎样选
@@ -178,7 +192,7 @@ spring.security.oauth2.client.provider.corp.issuer-uri=https://id.example.invali
 
 后台 reconciliation-job 只需读 A 财务汇总，不代表 Alice。注册独立 client_id=reconcile-a，对 AS 用自己的受保护凭据请求 grant_type=client_credentials&scope=order:summary，AS 验证客户端及 scope，只发 aud=orders-api、机器主体与实际授权范围；通常不发 refresh token，过期后重新证明客户端。Orders API 不将这类 token 的 sub 当作自然人创建订单，也不自动赋予 Alice 所有权。机器 policy 应识别 client identity/明确的主体类型契约；不能仅靠 sub 是否存在判断 user vs client。
 
-若 4 个 job 共用同一 secret，泄露一处无法定位原始机器，也无法单独吊销其他 Job 的授权；独立注册并缩小 scope 后影响边界仅该工作负载。Kubernetes service account 或云 workload identity 使用平台可信证明获得短期凭据（平台必须限制哪类 workload 可向哪 AS 兑换何种 audience/权限），不是任意 Pod 自带管理员能力。不把 SPA 的 JS bundle 里所谓 client_secret 当秘密；native client 同理。
+若 4 个 job 共用同一 secret，泄露一处无法定位原始机器，也无法单独吊销其他 Job 的授权；独立注册并缩小 scope 后影响边界仅该工作负载。Kubernetes service account 或云 workload identity 使用平台可信证明获得短期凭据（平台必须限制哪类 workload 可向哪个 AS 兑换何种 audience/权限），不是任意 Pod 自带管理员能力。不把 SPA 的 JS bundle 里所谓 client_secret 当秘密；native client 同理。
 
 服务 A 收到 aud=A 的 Access Token，要访问 B：如果 B 要求 aud=B，不能直接把 A token 透传给 B；可以使用服务 A 自身的 client credentials 执行其自身动作，或在平台支持时按授权委托协议（如 RFC 8693 Token Exchange）获取面向 B 的受限 token 并记录 actor/subject。两者审计和授权含义不同。确需跨服务代表用户时明确定义受众、delegation scope、最小化传播，不允许每个服务成为任意 Token 转发器。
 
@@ -194,10 +208,10 @@ spring.security.oauth2.client.provider.corp.issuer-uri=https://id.example.invali
 ~~~json
 {"iss":"https://id.example.invalid","sub":"alice","aud":["orders-api"],
  "iat":1000,"nbf":1000,"exp":1300,"jti":"T101","client_id":"orders-web",
- "token_use":"access","tenant_id":"A","scope":"order:read"}
+ "token_use":"access","principal_type":"user","tenant_id":"A","scope":"order:read"}
 ~~~
 
-时间值是教学用 Unix 秒刻度，实际应使用当前 epoch 秒（JWT NumericDate，不是 Java millis）。本例额外要求供应商契约 token_use=access；它不是 OAuth/OIDC 的标准字段。不能在未确认契约时把该自定义字段套到其他 IdP。对象结构：
+时间值是教学用 Unix 秒刻度，实际应使用当前 epoch 秒（JWT NumericDate，不是 Java millis）。本例额外要求供应商契约 token_use=access，用户订单服务使用 principal_type=user（机器约定为 workload）；两者均不是 OAuth/OIDC 的标准字段。不能在未确认契约时把该自定义字段套到其他 IdP。对象结构：
 
 ~~~text
 UTF-8(JSON header)  -> Base64URL 无填充 -> H
@@ -248,7 +262,7 @@ Spring Security 6.5.0 中 JwtAuthenticationProvider 使用 JwtDecoder 得到 Jwt
 | role="ADMIN"，没有 scope/scp | 不自动获得 ROLE_ADMIN |
 | scope 缺失 | 空权限（可已认证，但无此动作资格） |
 
-hasAuthority("SCOPE_order:read") 精确匹配；hasRole("ADMIN") 默认匹配 ROLE_ADMIN；不要写 hasRole("ROLE_ADMIN") 再重复前缀。自定义角色映射应定义可信 claim 的类型、前缀及允许值；不将所有 claim 字符串变成管理员。不同 issuer 的 claim 语义未必相同，先归一化，再执行本地 RBAC/数据政策。
+hasAuthority("SCOPE_order:read") 精确匹配；hasRole("ADMIN") 默认匹配 ROLE_ADMIN。统一使用裸角色名：方法 SpEL 的 SecurityExpressionRoot 会避免重复已有 ROLE_ 前缀，但请求 DSL 的 AuthorityAuthorizationManager.hasRole("ROLE_ADMIN") 会拒绝参数，不能把两个 API 的细节混用。自定义角色映射应定义可信 claim 的类型、前缀及允许值；不将所有 claim 字符串变成管理员。不同 issuer 的 claim 语义未必相同，先归一化，再执行本地 RBAC/数据政策。
 
 实际 API（片段，展示改变前缀/claim 名的效果，不是要求应用改默认）：
 
@@ -534,10 +548,11 @@ public class OrderQueryService {
                 || !(auth.getPrincipal() instanceof Jwt jwt)) {
             throw new AccessDeniedException("unsupported principal");
         }
-        String tenant = jwt.getClaimAsString("tenant_id");
+        Object tenantClaim = jwt.getClaims().get("tenant_id");
         String subject = jwt.getSubject();
-        if (tenant == null || tenant.isBlank() || subject == null
-                || subject.isBlank() || jwt.getIssuer() == null) {
+        if (!"user".equals(jwt.getClaims().get("principal_type"))
+                || !(tenantClaim instanceof String tenant) || tenant.isBlank()
+                || subject == null || subject.isBlank() || jwt.getIssuer() == null) {
             throw new AccessDeniedException("identity context missing");
         }
         Objects.requireNonNull(orderId, "orderId");
@@ -547,7 +562,7 @@ public class OrderQueryService {
 }
 ~~~
 
-只接受经过本章 JWT resource server 建立的 Authentication，不让任意调用者直接传某个 Jwt 对象冒充主体。这个服务适用于人类 user token 的明确发行契约；AS 若会给 client_credentials 签发同样 sub，需要额外明确的用户/机器策略（例如受信任 principal_type claim + 成员表绑定），而不是把 client_id 当业务用户。机器 subject 不应被注册成人类 membership。Opaque token 模式应由可信 OAuth2AuthenticatedPrincipal 转换成规范业务身份，而非强制 cast Jwt。
+只接受经过本章 JWT resource server 建立的 Authentication，不让任意调用者直接传某个 Jwt 对象冒充主体。这个服务适用于人类 user token 的明确发行契约：只接受 AS 已验证的 principal_type=user 与 String tenant_id，客户端不能自行请求任意 principal_type。若实际 AS 不提供这种 claim，应先建立兼容的可信用户/机器分类契约，不可无条件默认为 user；不能把 client_id 当业务用户。机器 subject 不应被注册成人类 membership。Opaque token 模式应由可信 OAuth2AuthenticatedPrincipal 转换成规范业务身份，而非强制 cast Jwt。
 
 实际持久层最小表（PostgreSQL 16 或本章 SQLite 逻辑实验相同基础谓词；生产应有 FK、适合的状态约束、同名主体隔离与索引）：
 
@@ -615,7 +630,7 @@ public class JdbcOrderReader implements OrderReader {
 
 PRIMARY KEY 保证同一 identity-tenant 仅一 membership 行，order_id 也唯一，optional() 才能可靠表示0/1行。缺身份不降级成“默认公共租户”。业务可统一返回403或404 以减少资源存在性泄露，本例选403，无权与不存在都不返回对象；异常、日志与缓存同样不应显露另一租户数据。接口映射见 §11。
 
-### 5.3 检查与使用之间的竞态（TOCTOU）、批量和代理
+### 5.3 代理绕过、批量操作与默认拒绝：检查与使用之间的竞态（TOCTOU）
 
 原来的布尔 @access.canRead(#orderId) 如果只用于 read 方法，可用于提示或拒绝，但如果用于修改，必须解决 time-of-check-to-time-of-use。初始 O101=(A,alice,OPEN,v3)，T1 读到可取消并返回 true；T2 把订单转让给 Bob 并提交 v4；T1 再执行裸 UPDATE orders SET state='CANCELLED' WHERE order_id='O101'，可能错误取消他人的订单。即使 T1 的 Java 线程拥有正确 token，权限检查仍陈旧。
 
@@ -676,7 +691,7 @@ render <form ...> hidden _csrf=<request token> 或受控前端读取 token
 POST /orders/O101/cancel + Cookie S200 + _csrf=<valid request token>
 CsrfFilter -> load expected via repository -> resolve actual via handler
  -> constant-time compare with expected -> pass
- -> Authentication + business policy -> action
+ -> request authorization using loaded Authentication + business policy -> action
 ~~~
 
 同一个 POST 不带 _csrf/header，或带另一 session 生成的 token -> CsrfFilter 默认403，目标 Controller 不执行，即使 Alice 的 Session 和 order:cancel 都正确。token 与 cookie 不是同一个东西；若 CSRF token 也只被浏览器自动发送且没有独立请求值，就没证明请求意图。Session 变更/认证/退出可能清旧 CSRF token，SPA 应按受支持方式重新取得；不能缓存永久 token。
@@ -826,93 +841,520 @@ Break-glass 示例：主 IdP 管理面不可用，预先注册独立受审计紧
 
 ## 9. 面试完整回答与追问
 
+以下是围绕本章设计的面试练习题，不代表任何公司的官方真题。先说清对象及状态，再回答操作结果。
+
 ### 9.1 “OAuth2 与 OIDC 有什么区别？”
 
-可表达回答：“OAuth2 让客户端获得访问资源的委托授权，Access Token 面向资源服务器。OIDC 在其上增加最终用户身份层和 ID Token，客户端按协议验证认证结果。我会按角色区分客户端、授权服务器和 API，Web 登录采用授权码与 PKCE，API 验证自己的 audience 和 scope，再做对象授权。不能把登录 ID Token 当作 API 通行证。”
+**答：** OAuth2 让 client 获得访问 RS 的委托能力，Access Token 面向资源；OIDC 在 OAuth 之上增加终端用户认证的 ID Token，面向 client。BFF 通过授权码+PKCE 得到两类 token，校验 ID Token 的 issuer/audience/nonce、时效及认证事件信息后建立 Session；Orders API 只验证面向自己的 Access Token，再检查 scope 和对象。没有用户时 Client Credentials 代表机器自己，不建立虚构用户的 SSO。
 
-追问：“有 PKCE 还需要 secret 吗？”答案：public client 不能有效保密 secret；保密客户端仍按约定认证自己。PKCE 绑定这次授权码与 verifier，客户端认证证明客户端身份，防护目标不同，不能简单互相替代。
+**追问链：** “Code、state、nonce、verifier 有何区别？”Code=C101 是 AS 发的单次凭据，state=S1 关联本地回调，nonce=N1 绑定 ID Token，verifier 是客户端自己生成的秘密。错误 state 由 BFF 拒绝，错误 verifier 由 AS 拒绝，错误 nonce 导致 BFF 不建会话。“有 secret 还需要 PKCE 吗？”secret 证明 confidential client 身份，PKCE 绑定同一授权事务，保护面不同；public client 无法保密 secret，规范要求用 PKCE。即使拿到 code 也不能直接调用 API。
 
 ### 9.2 “JWT 验签成功还要检查什么？”
 
-可表达回答：“验签只证明令牌未被未授权篡改且来自对应密钥。还要限制发行方、受众、算法、有效期和使用类型，映射 scope/authority，并执行资源归属与租户政策。公钥必须来自受信任配置，不能跟着 Token 中任意地址取。撤销与权限变化另有窗口，需要在安全目标中明确。”
+**答：** 验签验证原始 H.P bytes 与对应密钥，必须预先选择可信发行方的密钥来源、限定算法、检查 audience、时间、用途及所需 claims，再映射权限。假定 exp=1300、now=1340、skew60，6.5.0 timestamp validator 仍可能允许；到1361拒绝。默认时间验证不意味着 exp 一定存在；按 profile 额外 require exp。正确签名的 reports-api Token 仍应401。
 
-追问：“为什么不全部 introspection？”答案：它提供集中状态检查，但增加延迟、身份服务容量和故障依赖，缓存又带来滞后。可按操作风险选择，不是绝对优于本地验证。
+**追问链：** “改 Base64 payload 不改 signature？”验证失败，编码不是加密。 “ID Token 同一 key 同一 aud 呢？”需区分互斥使用类型与消息 profile；例如 RFC9068 typ=at+jwt 且配完整校验，不只看字符串。“为什么不全部 introspection？”每秒1000请求、40ms线上查询约40并发且耦合AS；若要5秒撤权，30秒 cache 或5min JWT不能满足目标，选择按业务风险使用在线状态与短 TTL，而不是任一方式永远更优。
 
 ### 9.3 “怎样避免 IDOR？”
 
-可表达回答：“我把动作授权和对象范围结合，身份与租户从可信认证上下文获取，查询/更新按资源 ID、租户和主体范围约束；角色管理员也只在明确范围内生效。方法安全保护服务入口，数据访问保护批量、导出和绕路场景。写操作还要协调授权检查与更新之间的竞态，测试同租户他人和跨租户访问。”
+**答：** 读请求 Alice 有 SCOPE_order:read、tenant=A，但 O102 owner=bob，SQL JOIN membership 后要求 m.active、tenant 及 owner 或明确本地管理员分支，不返回 O102。Mary 在 A 有 ADMIN 可读 O102，但不能读 B。资源 ID 难猜不是授权。写用具体动作 scope + tenant/owner/state/version 条件；O101 v3 被转给 Bob v4，Alice 旧取消命令更新0行。若需严格同步撤权和写入，还须共同锁或可序列化协议覆盖 membership。
 
-追问：“把 ID 换成 UUID 就安全吗？”答案：只能降低猜测效率，泄露链接、日志或正常分享后 ID 仍可获得。授权不应依赖资源引用不可知。
+**追问：** “先 findById 然后 @PostFilter？” 会先取未授权数据，分页总数可能泄露且消耗资源。“UUID 替代 ID？”共享链接/日志可得 UUID，知道引用不等于读权。“缓存呢？”不能只 key=O101 直接缓存已授权响应，需当前主体范围+授权版本，优先缓存后再鉴权。
 
 ### 9.4 “BFF 是否解决所有前端安全问题？”
 
-可表达回答：“BFF 减少 OAuth Token 暴露给脚本，但浏览器仍持会话 Cookie，需要 CSRF、Session 生命周期和严格代理目标。XSS 仍可能以用户身份发动作，所以还需输出处理、CSP 与依赖治理。它是在客户端暴露面与服务器状态成本间做取舍，不是安全免责层。”
+**答：** BFF 将 AT/RT 放服务器，浏览器只有 S200 会话 cookie，减少 JS 直接获取 token。它依旧面临浏览器自动附带凭据的 CSRF，同源 XSS 可发正常请求。应有 CSRF token/安全 Cookie、固定代理目的地、XSS 防护、Session 存储与退出策略，资源服务器仍验证 Bearer。
 
-追问：“REST API 为什么会有 CSRF？”答案：是否 REST 与是否自动携带凭证不同。Cookie/Session/某些浏览器认证即使不保存应用业务状态，也可能被跨站请求利用；要分析真实凭证传输方式。
+**追问：** “REST API + STATELESS 就能关 CSRF？”只有明确不接受自动附带 cookie/basic 等凭据才可使用 §4 配置。若改为从 Cookie 读取 bearer，经典 CSRF 风险回来。“SameSite=Lax 能代替 CSRF？”跨站顶层 GET 可能发送；same-site 子域不是同 origin，不能用 Lax 覆盖全部威胁。
+
+### 9.5 给定两个 FilterChain，判断具体 HTTP 结果
+
+**题：** 链1 @Order(1) 匹配 /api/**，Bearer 与 stateless；链2 @Order(2) catch-all oauth2Login/session。请求 GET /api/orders/O101 只有已登录 JSESSIONID，会进入哪条？若链1 permitAll /api/public，带坏 token 会怎样？若把 catch-all 设 Order1？
+
+**答：** 仅链1，Cookie 不是该 Bearer-only 链的凭据，所以401。permitAll 是 AuthorizationFilter 决策，不跳过 BearerTokenAuthenticationFilter；坏 token 通常提前401。catch-all 排首则 API 链永不执行，应按最具体先匹配。若任何链都未覆盖一个 endpoint，就不能假设 Spring 自动拒绝。认证失败通常401，而已认证缺 action/object 权限403；CORS 合法 preflight 要在认证前处理，不能要求不存在的 Authorization header。
+
+### 9.6 线程、代理与拦截器如何影响方法权限？
+
+**题：** OrderService.read() 有 @PreAuthorize，另一个 wrapper() 用 this.read()，业务线程池 execute 时没有显式传 SecurityContext，会发生什么？
+
+**答：** 外部直接调用代理的 read 先做授权；wrapper 的 self-call 绕过方法安全 advisor，不能用“是同一 Bean”推导一定拦截。如果 read 还检查可信 subject 并调用受限 SQL，可挡掉部分错误，但 action guard 仍被绕开，应保护实际入口。普通 ThreadLocal 不自动传播到复用 worker；T2 可能无 authentication，不应默认 allow。受控短期委托使用 DelegatingSecurityContextExecutorService 等并清理；长期任务在运行时重新授权。PostAuthorize 不能保护已经执行的副作用。
+
+**追问：** “把 worker 的 ThreadLocal 换 InheritableThreadLocal？” 继承发生在线程创建，不是每次提交，新任务可能读到旧主体，线程池不安全。应明确捕获上下文的生命周期及清理。
+
+### 9.7 并发刷新与退出是否等于即时撤销？
+
+**题：** 2个 BFF 节点同时读取 RT1，A 刷新成功成 RT2，B 用旧 RT1 失败；若平台检测 reuse 就撤整个 family，应如何处理？退出本地 session 后旧 AT 还能用吗？
+
+**答：** 用每 authorized-client/session 的 single-flight（跨实例需要持久协调），存储 generation 1→2 原子更新；失败者不能覆盖 RT2，重读新状态。若 AS 已撤 family，按 invalid_grant 处理并重新认证，不能无界重试。删除浏览器 cookie、清 BFF Session、撤 RT、结束 OP SSO 是不同状态变更。已签发 AT 若本地仍验证通过，可能继续到期；需实际在线撤权或可接受 TTL。401 有限刷新重试；403 不靠刷新无限恢复；写重试需幂等。
+
+### 9.8 公钥轮换场景与可用性
+
+**题：** t=220 停签 K1、K2 开始签，K1 最后 token exp=519，validator skew60。何时移除 K1？如果 t=220 确认私钥泄露呢？
+
+**答：** 正常轮换要先发布 K2、验证传播、从最后 K1 token 的 exp+skew 后撤 K1（假设≥580且实际无更晚旧 token）。密钥泄露是紧急撤信任，不能按正常 TTL 保留；必须处理实际 RS 缓存，阻断 compromised key，不等到签发 token 自报 exp。AS/JWKS 暂不可用时缓存可信 K1 可能还能验已知 token，新 key/cache miss 则缺证据拒绝；introspection 依赖在线状态，做容量/timeout/可靠性预算，不 fail open。
 
 ## 10. 扫雷自测与完整推理答案
 
 ### 10.1 Token 能 Base64 解出用户名，是否证明有效？
 
-不能。解码不验证签名、受众、发行方和时效，更不验证访问哪张订单。未经验证 claims 只能当不可信输入，不能用于选择任意密钥源或建立主体。
+不能。解码未验证签名、issuer、aud、token用途和时效。修改 tenant A→B 后原签名无法匹配 H.P；只有可信密钥和完整 claims 校验才能建立 Authentication。
 
 ### 10.2 ID Token 与 Access Token 都有企业签名，能互换吗？
 
-不能。它们的接收方、语义和验证规则不同。API 必须要求面向自身的 Access Token，登录客户端验证 ID Token；同样的签名只解决部分来源问题。
+不能。ID Token 的目的在 OIDC client 认证，AT 面向 RS；即使 aud 恰相同仍需验证 type/profile。真实签名不等于授权目的相同。
 
 ### 10.3 hasAuthority('order:read') 为什么拿着正确 scope 仍拒绝？
 
-Spring 默认转换常生成 SCOPE_order:read，应核对 authority 映射，避免混淆 ROLE_ 与 SCOPE_。修正表达式或明确配置转换器，不能用放开全部路径掩盖映射错误。
+默认 converter 把 scope=order:read 转成 SCOPE_order:read，精确匹配失败。hasRole("ADMIN") 则默认 ROLE_ADMIN，不是 scope。修改自定义 converter 的 prefix 后所有相关规则和测试必须一致。
 
 ### 10.4 关闭 Session 是否足以关闭 CSRF？
 
-不是。必须确认端点不会接受浏览器自动携带的凭证，且没有 Cookie Bearer/Basic 等其他认证路径。本章关闭示例仅适用于限定的 Bearer Header-only API；BFF 与 Session 路径保持相应防护。
+不是。SessionCreationPolicy.STATELESS 管 Spring 使用 HttpSession 认证状态，不证明系统无 ambient credentials。若接受 Cookie Bearer/Basic，仍应分析 CSRF；只有显式 Authorization Bearer-only 的特定链才按本章条件关闭。
 
 ### 10.5 租户 ID 从 Header 取，与 Token 中相同就安全吗？
 
-还要验证 Token 来源与该 claim 的可信契约，并验证主体确实属于该租户、资源也在该租户。Header 可作为用户选择，但不能单独授予身份；签名方也可能不具备任意本系统租户的授权权力。
+不够。JWT claim 是可信 issuer 的断言但需要本地命名空间与成员关系的契约；SQL 仍须确认 m.active、tenant 与 owner。A 用户的客户端不能将 Header 改 B 获得权限；即使 B 的 owner_subject 也写 alice。
 
 ### 10.6 在服务方法上写 PreAuthorize 为什么仍可能被绕过？
 
-可能没启用方法安全、对象未由 Spring 管理或同类内部调用绕过代理。测试必须从实际 Bean 入口调用；关键查询和更新也要带可信数据范围，减少遗漏的破坏面。
+未启用方法安全、Bean 非 Spring 管理、self-call、不可代理的方法等都会影响 advisor。必须从实际代理入口进行测试；持久层绑定对象政策作为另一层保护，不能只在 Controller 验权。
 
 ### 10.7 删除 Refresh Token 后为何旧 Access Token 还能用？
 
-已签发令牌若本地验证，只要签名、时效等仍有效便可能继续被接受。撤销 Refresh Token 主要阻止以后刷新；立即撤权需要额外状态机制或更短有效期，并处理缓存窗口。
+RT 主要供新 token 兑换；AS 是否连带撤 AT 依实现。离线 RS 验签仍可能接受已签 AT 到 exp+skew，除非本地 deny-list/在线状态/业务成员关系等同步阻断。清本地 session 也不会神奇回收外部持有的 AT。
 
 ### 10.8 身份平台宕机时可以临时忽略签名吗？
 
-不能。这样把无法验证变成任意人可冒充。可以按事先政策使用仍可信的缓存公钥验证既有 JWT，但缺少必要证据时拒绝，并通过隔离、容量和受控错误提升可用性。
+不能。已知、仍可信公钥缓存命中可能继续验证；未知密钥或必须 introspection 且失败时，受保护动作拒绝。不能把无法证明有效当有效。
 
 ### 10.9 允许用户读订单后，后台转移了所有者，写操作还能直接继续吗？
 
-不能依赖旧判断。授权与操作之间可能存在竞态；写入条件需与可信租户、所有权/版本及状态协调，必要时在事务内重新验证。一次布尔检查不能保证后续数据库状态未变化。
+不能。原授权只证明过去读取状态，TOCTOU 竞态需要 SQL 同时绑定当前 owner/tenant/state/version；T2 已转让 v4 后 T1 expected v3 update=0。跨表即时撤权还涉及事务快照和协调锁，不能仅凭原布尔检查。
+
+### 10.10 oauth2Login 默认就表示所有 confidential client 启用 PKCE 吗？
+
+否。6.5.0 resolver 在 client authentication none 或 requireProofKey 时加入 PKCE；其他 confidential client 应显式配置并核查请求 S256 challenge 与兑换 verifier。存在 client_secret 不代表有 PKCE。
+
+### 10.11 Bearer-only API 对 public 路径 permitAll，坏 token 与没有 token 是否等价？
+
+不等价。没有 token 时 bearer filter 可继续，permitAll 允许；坏 token 尝试认证时会失败，提前进入 entry point。permitAll 只约束授权，不等于忽略认证凭证。
+
+### 10.12 scope 和 scp 同时存在时默认取哪一个？
+
+6.5.0 JwtGrantedAuthoritiesConverter 默认搜索顺序 scope、scp，取存在的第一个，而非自动合并；scope=order:read 时 scp 里的 admin 不增加 authority。自定义合并必须按可信契约。
+
+### 10.13 Cookie SameSite=Lax，GET /orders/O101/cancel 可以不加 CSRF 吗？
+
+不能设计这种有副作用 GET。Lax 下跨站顶层导航 GET 仍可能发送 Session Cookie，且 CSRF filter 默认不保护 GET；动作改为不安全方法如 POST 并按 Session 验 CSRF token，再检查授权。
+
+### 10.14 token exp=1300，now=1360 与1361 的区别？
+
+Security 6.5.0 默认60s skew，过期判断用 now-skew > exp，因此边界1360不因 exp 被拒绝、1361拒绝（其他验证条件不变）。业务不应依赖精确等号；选择撤权窗口需计入 skew，时钟同步。
+
+### 10.15 某 API 用 5min JWT、缓存在线 active 结果30s，能承诺停权5秒吗？
+
+不能。新旧状态传播与 cache TTL 都影响窗口，即使 AS 已即时 inactive，缓存可能继续允许约30秒；且还有在途操作。要降低 TTL、主动 invalidation 或同步在线检查，定义 SLA 与故障拒绝语义。
+
+### 10.16 验签测试用 MockMvc 的 jwt() 就证明真实 JWT 安全了吗？
+
+不能。MockMvc 的 jwt() 后处理器创建测试 Authentication，适合验证 scope/业务数据政策，但通常绕过真实签名和 decoder 验证；另用测试 RSA key 签实际 compact token，经过 Bearer filter/decoder/validator，检查错误 key、aud、用途、exp。
 
 ## 11. 验证矩阵与本次执行范围
 
-验证分层进行。令牌层测试缺凭证、坏签名、未知/错误发行方、错误 audience、过期、尚未生效、缺 scope 和有效凭证；权限层测试同租户自己、同租户他人、跨租户、缺 tenant claim、管理员有限范围和机器主体。对拒绝场景同时断言响应体不包含目标数据及敏感信息，而不只检查状态码。
+### 11.1 实际执行：独立密码学与数据授权实验
 
-Spring 的 mock JWT 测试可验证 authority 与方法政策，但常会绕过真实密码学解码，不能证明签名验证器正确。需另用受控测试密钥和真实解码器测试签名、算法、时间与 audience，并验证应用自定义 Decoder 没覆盖默认校验。不要用真实生产 Token 做测试夹具。
+本次在隔离临时目录使用 OpenJDK 21.0.13.1、Python 3.12.16/SQLite 3.55.0 实际执行以下两个实验；无外部请求、生产 token、生产 secret 或数据库连接。RSA key 临时生成不持久保存。不要将最小密码学测试当通用 JWT parser/validator 直接上线。
 
-浏览器路径测试 OAuth 回调状态、错误 verifier/nonce、严格 redirect_uri、CSRF 缺失/正确、Session 退出与并发刷新；API 路径测试不意外接受 Cookie 认证。覆盖所有安全链与 catch-all，测试 public 端点带无效 Token 的预期，检查导出/搜索/缓存/内部入口。
+将以下保存为 SignatureLab.java，执行 java -Xmx128m SignatureLab.java：
 
-运营演练正常轮换、公钥服务不可用、未知 kid 洪峰、权限撤销和紧急提升到期；验证故障时不误放行、审计无 Token、诊断指标能定位阶段。本章 Java 配置和服务代码**未实际编译或运行**，未执行真实身份平台与浏览器测试；已人工核对原主题覆盖、代码和权限约定、失败语义、Markdown 结构与官方版本资料。OrderReader 还需按项目实现与集成验证，示例不是可直接部署的完整身份系统。
+~~~java
+import java.nio.charset.StandardCharsets;
+import java.security.*;
+import java.util.Base64;
+
+public class SignatureLab {
+    static final Base64.Encoder B64 = Base64.getUrlEncoder().withoutPadding();
+    static byte[] bytes(String s) { return s.getBytes(StandardCharsets.UTF_8); }
+    static String enc(String s) { return B64.encodeToString(bytes(s)); }
+    static String sign(String input, PrivateKey key) throws Exception {
+        var s = Signature.getInstance("SHA256withRSA");
+        s.initSign(key);
+        s.update(bytes(input));
+        return B64.encodeToString(s.sign());
+    }
+    static boolean verify(String input, String signature, PublicKey key) throws Exception {
+        var s = Signature.getInstance("SHA256withRSA");
+        s.initVerify(key);
+        s.update(bytes(input));
+        return s.verify(Base64.getUrlDecoder().decode(signature));
+    }
+    static void check(boolean b) {
+        if (!b) throw new AssertionError();
+    }
+    public static void main(String[] args) throws Exception {
+        String verifier = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
+        var sha = MessageDigest.getInstance("SHA-256");
+        String challenge = B64.encodeToString(sha.digest(bytes(verifier)));
+        check(challenge.equals("E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"));
+        check(!challenge.equals(B64.encodeToString(
+          sha.digest(bytes(verifier.substring(0,42) + "A")))));
+        System.out.println("PKCE S256 matches; changed verifier differs");
+
+        var gen = KeyPairGenerator.getInstance("RSA");
+        gen.initialize(2048);
+        var k1 = gen.generateKeyPair();
+        var k2 = gen.generateKeyPair();
+        String header = enc("{\"alg\":\"RS256\",\"kid\":\"K1\",\"typ\":\"JWT\"}");
+        String payload = "{\"aud\":\"orders-api\",\"tenant_id\":\"A\"}";
+        String input = header + "." + enc(payload);
+        String sig = sign(input,k1.getPrivate());
+        check(verify(input,sig,k1.getPublic()));
+        check(!verify(input,sig,k2.getPublic()));
+        check(!verify(header+"."+enc(payload.replace("\"A\"","\"B\"")),
+                      sig,k1.getPublic()));
+        String other = header + "." + enc("{\"aud\":\"reports-api\",\"tenant_id\":\"A\"}");
+        check(verify(other,sign(other,k1.getPrivate()),k1.getPublic()));
+        // This other input must still fail the RS audience policy; this lab
+        // does NOT implement a JWT parser or resource-server validator.
+        System.out.println("original ok; wrong key rejected; modified payload rejected");
+        System.out.println("reports-api payload correctly signed; audience rule still needed");
+    }
+}
+~~~
+
+实际输出第一部分：
+
+~~~text
+PKCE S256 matches; changed verifier differs
+original ok; wrong key rejected; modified payload rejected
+reports-api payload correctly signed; audience rule still needed
+~~~
+
+第三个断言证明相同签名不能用于修改过的 payload；最后不同 audience 的 payload 使用同一可信私钥重新签名，密码学通过，说明必须额外验证 audience。这不是“伪造真实令牌”或完整认证框架，实验数据只包含两个教学 claims。
+
+以下保存 policy_lab.py，执行 python policy_lab.py：
+
+~~~python
+import sqlite3
+
+db = sqlite3.connect(":memory:")
+db.executescript("""
+CREATE TABLE membership (
+ issuer TEXT, tenant_id TEXT, subject TEXT, role TEXT, active INTEGER,
+ PRIMARY KEY (issuer,tenant_id,subject)
+);
+CREATE TABLE orders (
+ order_id TEXT PRIMARY KEY, tenant_id TEXT, owner_issuer TEXT,
+ owner_subject TEXT, state TEXT, version INTEGER
+);
+INSERT INTO membership VALUES
+ ('I','A','alice','MEMBER',1),('I','A','bob','MEMBER',1),
+ ('I','A','mary','ADMIN',1),('I','A','fin','FINANCE',1);
+INSERT INTO orders VALUES
+ ('O101','A','I','alice','OPEN',3),('O102','A','I','bob','OPEN',1),
+ ('O201','B','I','alice','PAID',5);
+""")
+select = """
+SELECT o.order_id,o.state FROM orders o
+JOIN membership m ON m.tenant_id=o.tenant_id
+WHERE o.order_id=:orderId AND o.tenant_id=:tenant
+ AND m.issuer=:issuer AND m.subject=:subject AND m.active=true
+ AND (m.role='ADMIN'
+      OR (o.owner_issuer=m.issuer AND o.owner_subject=m.subject))
+"""
+def read(subject, tenant, orderId, issuer="I"):
+    return db.execute(select, dict(subject=subject, tenant=tenant,
+                       orderId=orderId, issuer=issuer)).fetchone()
+
+assert read("alice","A","O101") == ("O101","OPEN")
+assert read("alice","A","O102") is None
+assert read("alice","A","O201") is None
+assert read("alice","B","O201") is None
+assert read("mary","A","O102") == ("O102","OPEN")
+assert read("mary","A","O201") is None
+assert read("alice","A","O101","OTHER") is None
+print("read: owner/admin allowed; other owner/tenant/issuer denied")
+# Sequential simulation of stale decision after ownership transfer,
+# no claim of PostgreSQL concurrent lock semantics.
+db.execute("UPDATE orders SET owner_subject='bob',version=4 WHERE order_id='O101'")
+db.commit()
+cancel = """
+UPDATE orders AS o
+SET state='CANCELLED',version=version+1
+WHERE o.order_id=:id AND o.tenant_id=:tenant
+ AND o.owner_issuer=:issuer AND o.owner_subject=:subject
+ AND o.state='OPEN' AND o.version=:expectedVersion
+ AND EXISTS (SELECT 1 FROM membership m
+             WHERE m.issuer=:issuer AND m.tenant_id=:tenant
+               AND m.subject=:subject AND m.active=true)
+"""
+def update(subject, version):
+    return db.execute(cancel, dict(id="O101",tenant="A",issuer="I",
+                      subject=subject,expectedVersion=version)).rowcount
+
+assert update("alice",3)==0
+assert update("bob",4)==1
+db.commit()
+assert db.execute("SELECT state,version FROM orders WHERE order_id='O101'").fetchone()==("CANCELLED",5)
+print("stale ownership/version: 0 rows; current owner: 1 row, CANCELLED v5")
+db.execute("UPDATE membership SET active=0 WHERE subject='mary'")
+db.commit()
+assert read("mary","A","O102") is None
+print("revoked admin membership: denied")
+print("SQLite",sqlite3.sqlite_version)
+~~~
+
+实际输出第二部分：
+
+~~~text
+read: owner/admin allowed; other owner/tenant/issuer denied
+stale ownership/version: 0 rows; current owner: 1 row, CANCELLED v5
+revoked admin membership: denied
+SQLite 3.55.0
+~~~
+
+程序退出码0，所有断言通过。SQL 实验使用内存数据库与简化 issuer I，验证参数化条件、角色/归属、更新行数和 membership 撤权；顺序模拟过时授权，不代表 PostgreSQL 并发锁/隔离或 JDBC/Spring 方法代理已经实测。Python hashlib 另独立验证了 §2 的 PKCE S256 测试向量及 verifier 改变后不再匹配。
+
+### 11.2 Boot 3.5.0 + Security 6.5.0 的最小复现工程（未运行）
+
+当前环境没有 Maven/Gradle 和框架构建依赖；以下工程配置经静态核对，实际 Spring/浏览器/IdP 集成未运行。为避免连接真实系统，测试只用本地测试 RSA keys、嵌入式 H2（SQL 范围仍用同一政策谓词），不需要 AWS 或 IdP。签名实验不等同 Spring decoder 集成。读者可以独立建实验目录，把 §4.2 ApiSecurity.java 和 §5.2 OrderReader、OrderView、OrderQueryService、JdbcOrderReader 放到各自 package 文件；不要复制 §4.2 的虚构远程 issuer/JWKS properties 到测试工程。
+
+pom.xml：
+
+~~~xml
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+ <modelVersion>4.0.0</modelVersion>
+ <parent>
+   <groupId>org.springframework.boot</groupId>
+   <artifactId>spring-boot-starter-parent</artifactId>
+   <version>3.5.0</version><relativePath/>
+ </parent>
+ <groupId>example</groupId><artifactId>security-lab</artifactId><version>1.0-SNAPSHOT</version>
+ <properties><java.version>21</java.version></properties>
+ <dependencies>
+   <dependency><groupId>org.springframework.boot</groupId><artifactId>spring-boot-starter-web</artifactId></dependency>
+   <dependency><groupId>org.springframework.boot</groupId><artifactId>spring-boot-starter-oauth2-resource-server</artifactId></dependency>
+   <dependency><groupId>org.springframework.boot</groupId><artifactId>spring-boot-starter-jdbc</artifactId></dependency>
+   <dependency><groupId>com.h2database</groupId><artifactId>h2</artifactId><scope>test</scope></dependency>
+   <dependency><groupId>org.springframework.boot</groupId><artifactId>spring-boot-starter-test</artifactId><scope>test</scope></dependency>
+   <dependency><groupId>org.springframework.security</groupId><artifactId>spring-security-test</artifactId><scope>test</scope></dependency>
+ </dependencies>
+</project>
+~~~
+
+src/main/java/example/LabApp.java：
+
+~~~java
+package example;
+import org.springframework.boot.SpringApplication;
+import org.springframework.boot.autoconfigure.SpringBootApplication;
+@SpringBootApplication
+public class LabApp {
+    public static void main(String[] args) {
+        SpringApplication.run(LabApp.class,args);
+    }
+}
+~~~
+
+src/main/java/example/order/OrderController.java：
+
+~~~java
+package example.order;
+import org.springframework.web.bind.annotation.*;
+
+@RestController
+public class OrderController {
+    private final OrderQueryService service;
+    public OrderController(OrderQueryService service) { this.service=service; }
+
+    @GetMapping("/public/status")
+    public String status() { return "ok"; }
+
+    @GetMapping("/api/orders/{orderId}")
+    public OrderView read(@PathVariable("orderId") String orderId) {
+        return service.read(orderId);
+    }
+}
+~~~
+
+src/test/resources/application.properties：只允许内存数据库。
+
+~~~properties
+spring.datasource.url=jdbc:h2:mem:orders-security-lab;DB_CLOSE_DELAY=-1
+spring.datasource.username=sa
+spring.datasource.password=
+spring.sql.init.mode=always
+~~~
+
+src/test/resources/schema.sql 放 §5.2 中两张表 DDL；src/test/resources/data.sql 初始化数据（issuer 用完整 URL）：
+
+~~~sql
+INSERT INTO membership VALUES
+ ('https://id.example.invalid','A','alice','MEMBER',true),
+ ('https://id.example.invalid','A','bob','MEMBER',true),
+ ('https://id.example.invalid','A','mary','ADMIN',true),
+ ('https://id.example.invalid','A','fin','FINANCE',true);
+INSERT INTO orders VALUES
+ ('O101','A','https://id.example.invalid','alice','OPEN',3),
+ ('O102','A','https://id.example.invalid','bob','OPEN',1),
+ ('O201','B','https://id.example.invalid','alice','PAID',5);
+~~~
+
+src/test/java/example/OrderSecurityTest.java；测试使用自己生成的 RSA，配置自定义 local JwtDecoder，不去 discovery/JWKS，显式组合 issuer、时间、aud、§4.2 的 contract validator；用真实 compact JWT 经过 HTTP filter，再对照 mock JWT 测对象层。H2 测试不替代 PostgreSQL 并发实验。
+
+~~~java
+package example;
+
+import java.nio.charset.StandardCharsets;
+import java.security.*;
+import java.security.interfaces.RSAPublicKey;
+import java.time.Instant;
+import java.util.Base64;
+import java.util.Map;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Import;
+import org.springframework.security.oauth2.core.*;
+import org.springframework.security.oauth2.jwt.*;
+import org.springframework.test.web.servlet.MockMvc;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
+import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.not;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
+
+@SpringBootTest
+@AutoConfigureMockMvc
+@Import(OrderSecurityTest.LocalKeys.class)
+class OrderSecurityTest {
+    static final String ISS="https://id.example.invalid";
+    static final KeyPair K=keys(), OTHER=keys();
+    static final Base64.Encoder B64=Base64.getUrlEncoder().withoutPadding();
+    static KeyPair keys() {
+        try {
+            var g=KeyPairGenerator.getInstance("RSA");
+            g.initialize(2048);
+            return g.generateKeyPair();
+        } catch (GeneralSecurityException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    @TestConfiguration(proxyBeanMethods=false)
+    static class LocalKeys {
+        @Bean
+        JwtDecoder jwtDecoder(OAuth2TokenValidator<Jwt> accessTokenContract) {
+            var decoder=NimbusJwtDecoder.withPublicKey((RSAPublicKey)K.getPublic()).build();
+            var aud=new JwtClaimValidator<java.util.List<String>>("aud",
+                    a -> a != null && a.contains("orders-api"));
+            decoder.setJwtValidator(new DelegatingOAuth2TokenValidator<>(
+                    JwtValidators.createDefaultWithIssuer(ISS),aud,accessTokenContract));
+            return decoder;
+        }
+    }
+
+    @Autowired MockMvc mvc;
+    @Autowired ObjectMapper json;
+
+    String token(KeyPair k,String aud,String use,String subject,String scope,
+                 String tenant,long exp) throws Exception {
+        String h=B64.encodeToString(json.writeValueAsBytes(Map.of("alg","RS256","typ","JWT")));
+        String p=B64.encodeToString(json.writeValueAsBytes(Map.of(
+             "iss",ISS,"sub",subject,"aud",java.util.List.of(aud),"scope",scope,
+             "tenant_id",tenant,"token_use",use,"principal_type","user","exp",exp,"iat",exp-300)));
+        String input=h+"."+p;
+        Signature s=Signature.getInstance("SHA256withRSA");
+        s.initSign(k.getPrivate());
+        s.update(input.getBytes(StandardCharsets.US_ASCII));
+        return "Bearer "+input+"."+B64.encodeToString(s.sign());
+    }
+
+    @Test void actualBearerFiltersAndPolicy() throws Exception {
+        long now=Instant.now().getEpochSecond();
+        String valid=token(K,"orders-api","access","alice","order:read","A",now+300);
+        mvc.perform(get("/api/orders/O101"))
+           .andExpect(status().isUnauthorized());
+        mvc.perform(get("/public/status")).andExpect(status().isOk());
+        mvc.perform(get("/public/status").header("Authorization","Bearer invalid"))
+           .andExpect(status().isUnauthorized());
+        mvc.perform(get("/api/orders/O101").header("Authorization",valid))
+           .andExpect(status().isOk()).andExpect(jsonPath("$.id").value("O101"));
+        mvc.perform(get("/api/orders/O102").header("Authorization",valid))
+           .andExpect(status().isForbidden()).andExpect(content().string(not(containsString("O102"))));
+        mvc.perform(get("/api/orders/O201").header("Authorization",valid))
+           .andExpect(status().isForbidden());
+        String mary=token(K,"orders-api","access","mary","order:read","A",now+300);
+        mvc.perform(get("/api/orders/O102").header("Authorization",mary))
+           .andExpect(status().isOk());
+        mvc.perform(get("/api/orders/O201").header("Authorization",mary))
+           .andExpect(status().isForbidden());
+
+        for (String invalid : java.util.List.of(
+             token(OTHER,"orders-api","access","alice","order:read","A",now+300),
+             token(K,"reports-api","access","alice","order:read","A",now+300),
+             token(K,"orders-api","id","alice","order:read","A",now+300),
+             token(K,"orders-api","access","alice","order:read","A",now-120))) {
+            mvc.perform(get("/api/orders/O101").header("Authorization",invalid))
+               .andExpect(status().isUnauthorized());
+        }
+        String noScope=token(K,"orders-api","access","alice","profile","A",now+300);
+        mvc.perform(get("/api/orders/O101").header("Authorization",noScope))
+           .andExpect(status().isForbidden());
+    }
+
+    @Test void mockJwtOnlyForAuthorizationNotCryptography() throws Exception {
+        mvc.perform(get("/api/orders/O102").with(jwt().jwt(j -> j
+            .issuer(ISS).subject("alice").claim("tenant_id","A").claim("principal_type","user")
+            .claim("scope","order:read"))))
+           .andExpect(status().isForbidden());
+        mvc.perform(get("/api/orders/O101").with(jwt().jwt(j -> j
+            .issuer(ISS).subject("alice").claim("tenant_id","A").claim("principal_type","user")
+            .claim("scope","order:read"))))
+           .andExpect(status().isOk());
+    }
+}
+~~~
+
+运行 mvn test（依赖需正常获取）。测试没有在真实 IdP 注册客户端、调用 API 或创建长期密钥。预期各断言通过；拒绝时同时断言不泄露 O102；生产还应按稳定的错误 JSON 契约验证敏感数据和错误字段。mockJwt 测试依赖 Security test 的默认 scope converter，若自定义 authority，测试须显式匹配 production converter 的结果或定制 auth converter。切勿把 mock JWT 的 “iss” 设置当真正 issuer 认证。生产配置中验证 Decoder 自动装配的独立测试应使用本地假 JWKS HTTP 服务与固定 issuer 配置，而不是这个覆盖 Bean；本测试显式复现 validators，不验证 property binder/discovery 网络行为。
+
+### 11.3 真正的回归矩阵：不能只测试成功请求
+
+| 范围 | 输入/操作 | 通过条件 |
+|---|---|---|
+| 签名/claims | 实际 test key 签发，错 key、正确签名错 aud/iss/type、过期、未来 nbf、缺 exp | 通过 decoder 而非 mock JWT；拒绝未可信身份，响应无 token |
+| 业务读及代理 | §1 Alice/Bob/Mary、A/B、缺 tenant、缺 scope；从 Spring Bean 调用并用 wrapper 反例 | 查询/代理/数据范围共同正确；403不含目标数据 |
+| 写入竞态 | 两独立 PG session，T1读取 v3，T2转让提交 v4，再让T1取消 | T1更新0行，事务结果一致；另测 membership 撤权同步契约 |
+| 多链与 CORS | api 请求只带 session、public路径坏 bearer、预检来源允许/禁止 | first matcher 及 HTTP 结果与定义一致；不意外接受 Cookie |
+| BFF/CSRF | 本地测试 IdP或 mock provider、默认 Session csrf、错误 state/verifier/nonce、回调错误 | 不建立非法登录；无 token POST403，正确token才进入动作授权；不要在真实用户账户试验 |
+| 刷新/退出 | 并发两请求重复读 RT1，A成功B失败；注入网络错误 | 单飞/generation保护，logout不误称所有旧 AT 已撤销 |
+| JWKS/撤权 | 本地可控测试 JWKS，K1预发布K2，切换，cache miss模拟网络失败，撤 compromised key | 已知可信钥可在定义条件下验证；未知/撤销钥不放行 |
+| 导出/缓存/审计 | 数量/分页/缓存命中，账号变更，无效请求 | 不跨租户；日志不输出秘密；指标能判定失败阶段 |
+
+以上矩阵的网络、浏览器、Spring Framework 和 PostgreSQL 并发部分均为待执行集成验证方案，不冒充本次实测。测试成功也不证明完整企业身份系统适用所有 provider profile；上线仍需核查使用的实际版本、claim namespace/issuer/role 映射、浏览器策略及故障 SLA。
 
 ## 12. 面试前速记
 
-- 认证证明主体，OAuth 委托能力，OIDC 表达认证结果，对象政策决定这一条数据能否访问。
-- Access Token 给 API，ID Token 给客户端，Refresh Token 给授权服务器；不能因都是 JWT 而互换。
-- PKCE 绑定授权码与 verifier，不代替全部回调、客户端和浏览器保护。
-- JWT 解码不等于验签，验签不等于受众正确，scope 不等于对象归属。
-- 默认 authority 前缀要一致；方法安全需启用且经过代理，查询/更新要限制可信租户与主体。
-- Cookie Session 与 BFF 需要 CSRF 设计，HttpOnly 不修复 XSS，CORS 不等于授权。
-- JWT 本地验证与在线检查的取舍是延迟、可用性、撤销窗口和治理成本。
-- 正常轮换保留兼容窗口，泄露密钥要应急撤信任；不得以可用性为由跳过验证。
-- 所有拒绝路径、批量出口与内部调用都要测，审计永不输出 Token。
+- 认证建立可信 Authentication；授权分别校验动作 scope 与数据范围。issuer/sub 联合身份；tenant claim 不自动等于有效本地 membership。
+- Authorization Code 是一次兑换；PKCE verifier 与 challenge 配对，state 关联请求回调，nonce 绑定 OIDC 认证结果。AT 给 API，ID Token 给 client，RT 给 AS。Client Credentials 不是用户委托。
+- JWS H.P.S 中验原始 H.P；Base64URL 非加密。算法与 key 来源受限；签名正确仍可能 aud/type/exp 错误。
+- Boot 3.5.0 默认 timestamp skew60，缺 exp 要额外校验；§4 中固定 RS256、issuer、aud 和契约 validator。自定义 Decoder，要重新组合。
+- FilterChainProxy first match、authentication before authorization、context per thread/request，permitAll 不跳过坏凭据。401无人/无效，403已认证缺权；malformed request 可400。
+- 方法 advisor 经代理触发；scope默认 SCOPE_，ROLE_ 与 scope 不等价。SQL 用当前 tenant/owner/active/state/version；并发跨行协议另定义。
+- CORS 是浏览器跨源约束；CSRF 利用自动凭据；HttpOnly 不修复 XSS；SameSite 不等于 same-origin。
+- BFF 存 Token，浏览器存会话标识，需 CSRF、固定代理与刷新协调；退出 Session、撤RT、清SSO、撤AT分别定义。
+- 正常 K1/K2 先发布再切换，给旧 token 留窗口；私钥泄露需要撤信任包括缓存。不 fail open。
+- 验签测试、代理测试、SQL 逻辑、真实并发、浏览器/IdP 分开验证；mock JWT 不是密码学测试。
 
 ## 13. 一手来源与版本范围
 
-来源用于核验与可选追溯，正文已解释必要概念与推理。Spring 示例固定在 Security 6.5 / Boot 3.5 系列，升级时重新验证默认行为与属性。
+来源用于核验与可选追溯，正文已解释必要概念与推理。Spring 源码与实验工程固定在 Security 6.5.0 / Boot 3.5.0，6.5 系列参考文档可能随补丁更新；升级时重新验证默认行为与属性。
 
 - [Spring Security 6.5：Servlet Architecture](https://docs.spring.io/spring-security/reference/6.5/servlet/architecture.html)
 - [Spring Security 6.5：JWT Resource Server](https://docs.spring.io/spring-security/reference/6.5/servlet/oauth2/resource-server/jwt.html)
@@ -953,3 +1395,19 @@ Spring 的 mock JWT 测试可验证 authority 与方法政策，但常会绕过�
 - [Spring 6.5 Session management](https://docs.spring.io/spring-security/reference/6.5/servlet/authentication/session-management.html)
 
 - [RFC 8693：Token Exchange](https://www.rfc-editor.org/rfc/rfc8693.html)
+
+- [Jwt.java（固定版本源码）](https://github.com/spring-projects/spring-security/blob/6.5.0/oauth2/oauth2-jose/src/main/java/org/springframework/security/oauth2/jwt/Jwt.java)
+- [JwtClaimAccessor.java（固定版本源码）](https://github.com/spring-projects/spring-security/blob/6.5.0/oauth2/oauth2-jose/src/main/java/org/springframework/security/oauth2/jwt/JwtClaimAccessor.java)
+- [SecurityMockMvcRequestPostProcessors.java（固定版本源码）](https://github.com/spring-projects/spring-security/blob/6.5.0/test/src/main/java/org/springframework/security/test/web/servlet/request/SecurityMockMvcRequestPostProcessors.java)
+- [EnableMethodSecurity.java（固定版本源码）](https://github.com/spring-projects/spring-security/blob/6.5.0/config/src/main/java/org/springframework/security/config/annotation/method/configuration/EnableMethodSecurity.java)
+- [SpringOpaqueTokenIntrospector.java（固定版本源码）](https://github.com/spring-projects/spring-security/blob/6.5.0/oauth2/oauth2-resource-server/src/main/java/org/springframework/security/oauth2/server/resource/introspection/SpringOpaqueTokenIntrospector.java)
+
+- [RFC 7515：JWS](https://www.rfc-editor.org/rfc/rfc7515.html)
+- [RFC 7517：JWK](https://www.rfc-editor.org/rfc/rfc7517.html)
+- [RFC 8707：Resource Indicators](https://www.rfc-editor.org/rfc/rfc8707.html)
+- [OIDC RP-Initiated Logout 1.0](https://openid.net/specs/openid-connect-rpinitiated-1_0.html)
+- [Spring Security 6.5：MockMvc OAuth2 测试](https://docs.spring.io/spring-security/reference/6.5/servlet/test/mockmvc/oauth2.html)
+
+- [JdbcClient.java（固定版本源码）](https://github.com/spring-projects/spring-framework/blob/v6.2.7/spring-jdbc/src/main/java/org/springframework/jdbc/core/simple/JdbcClient.java)
+- [SecurityExpressionRoot.java（固定版本源码）](https://github.com/spring-projects/spring-security/blob/6.5.0/core/src/main/java/org/springframework/security/access/expression/SecurityExpressionRoot.java)
+- [AuthorityAuthorizationManager.java（固定版本源码）](https://github.com/spring-projects/spring-security/blob/6.5.0/core/src/main/java/org/springframework/security/authorization/AuthorityAuthorizationManager.java)

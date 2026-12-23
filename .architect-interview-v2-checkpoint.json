@@ -3,11 +3,11 @@
   "path": "04-Java后端架构/02-Spring生态/05-Spring-Security、OAuth2、OIDC与方法级鉴权.md",
   "base_commit_sha": "bb5c696e1e49696950c630b6c592ea24bf3363e5",
   "base_blob_sha": "ae72d8eb08cbf61fce2ec35c12929c16d33f66c2",
-  "draft_blob_sha": "850932ed09512214b559f0618c129c4ed30c2bd7",
+  "draft_blob_sha": "6b7dd3a0b60a8cac614ae723c1d594d33311787a",
   "run_token": "v2-2026-12-23T10:36:04.363Z-j184tfgfjl",
   "lease_epoch": 10,
-  "checkpoint_seq": 5,
-  "previous_checkpoint_commit_sha": "c81b3e772bfa581e8add16dd6438dcc2ee983749",
+  "checkpoint_seq": 6,
+  "previous_checkpoint_commit_sha": "3f4f90dbca4ba49f9f461f14f0c570471e34cf7e",
   "knowledge_units": [
     {
       "id": "U1",
@@ -68,13 +68,16 @@
     {
       "id": "U8",
       "title": "面试与自测、可运行实验、来源与逐节验收（§9–13）",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "全文U1–U8逐节验收：原13节和43个标题对应的主题全部保留，原5.2重组为实际SQL/代理与TOCTOU 5.2/5.3；61标题无重复、45组代码围栏闭合、6个相对链接存在，原主题覆盖、机制/参数/失败与业务决策自洽；8组练习与16道带推理答案自测",
+        "官方OAuth/RFC/OIDC及固定Spring Security6.5.0、Boot3.5.0、Framework6.2.7源码核验；核对scope/scp、timestamp、decoder自动装配、method/role、CSRF、JdbcClient、MockMvc API实际行为，补principal_type的明确供应商契约及PKCE resolver",
+        "实际运行OpenJDK21.0.13.1 SignatureLab: PKCE向量、变更verifier、正确RSA签名、错误key、改payload、另一aud正确签名；Python 3.12.16/SQLite3.55.0 policy_lab: owner/admin、other tenant/issuer denied、过时写0行、当前owner写1行、撤管理员拒绝；退出码0，正文内嵌原实验与输出",
+        "未实际运行Spring/IdP/浏览器/Hikari/PG等集成（无框架构建依赖）；提供本地H2/RSA Boot独立复现工程、真实Bearer与mock JWT对照的预期测试，明确区分未运行范围"
+      ]
     }
   ],
-  "pending_issues": [
-    "U8：面试和自测、运行实验记录、框架复现、全部原主题/链接检查"
-  ],
-  "next_action": "U8：整章验收并发布",
-  "final_review": "PENDING"
+  "pending_issues": [],
+  "next_action": "默认分支最新HEAD原子发布并读回",
+  "final_review": "PASSED"
 }
