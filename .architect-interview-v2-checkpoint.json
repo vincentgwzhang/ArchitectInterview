@@ -3,11 +3,11 @@
   "path": "04-Java后端架构/03-API设计/03-API版本、向后兼容、幂等性与错误模型.md",
   "base_commit_sha": "41b4c742284933db312d26e95be4049633b299fd",
   "base_blob_sha": "fe7a901614d752428738131e52cef93e6d9bd097",
-  "draft_blob_sha": "25ef376bc640422083fba3b40fead7c07c960962",
+  "draft_blob_sha": "805470603339d265036e43de4e39f733e09bb73c",
   "run_token": "v2-2026-12-23T16:27:22.975Z-7q4kfit38ca",
   "lease_epoch": 13,
-  "checkpoint_seq": 3,
-  "previous_checkpoint_commit_sha": "58ec53e8c8e7257bcb153d2752ae7529fd366160",
+  "checkpoint_seq": 4,
+  "previous_checkpoint_commit_sha": "d5cf4cacb04534cb4e50fe402567180e6f934523",
   "knowledge_units": [
     {
       "id": "U1",
@@ -44,8 +44,10 @@
     {
       "id": "U5",
       "title": "错误与恢复、弃用、综合事故（§9–11）",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "RFC9457 字段及扩展、Spring 6.2 ProblemDetail 错误映射、HTTP 与应用错误恢复策略、deadline/27次重试放大、RFC9745/8594 日期实算、客户迁移矩阵与事故重放；未运行 Spring/外部服务"
+      ]
     },
     {
       "id": "U6",
@@ -55,9 +57,8 @@
     }
   ],
   "pending_issues": [
-    "U5 错误与退役",
-    "U6 实验和整章审核"
+    "U6 面试、自测、可重复实验及逐节最终验收"
   ],
-  "next_action": "重写 §§9–16，执行本地安全实验",
+  "next_action": "完成 §§12–16 与最终核验",
   "final_review": "PENDING"
 }

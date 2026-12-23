@@ -383,64 +383,124 @@ v2 POST k-42 {money:{currency:"EUR",minorUnits:1234},...} -> 同指令
 
 t=23h59m 重试 k-42：记录仍在，O42 重放。t=25h record 已清：API 不能承诺此前历史结果仍可重放；若 business_ref=cart-checkout-42 长期唯一仍存在，拒绝或恢复既有 O42，不增加订单。若没有长期引用/墓碑，单靠过期 key 可能再次执行；尤其资金业务要按实际离线、队列重投、合作方补发和灾难恢复窗口设计额外保护。有效期检查要以可信服务时间与明确契约为准，不信客户端 clock；不能删除状态 RUNNING/UNKNOWN 的记录只因为到期，新请求可能接管时旧 worker 仍支付。清理需状态与认领互斥、先完成核对并保留必要的引用/墓碑、对仍未终态的操作告警或人工处理。权限撤销也必须先检查，不能为了兑现重放继续泄露旧信息。
 
-## 9. 错误模型：让客户端知道改输入、重试还是查状态
+## 9. 错误模型：从 HTTP 状态到稳定恢复策略
 
-RFC 9457 的 Problem Details 提供 type、title、status、detail、instance；code、traceId、retryable、fieldErrors 等是应用扩展。机器依赖稳定 type/code，人类读可本地化 detail。内部 SQLException、连接串、堆栈、凭证和个人数据不得直接出现在公众错误。
+### 9.1 Problem Details 的对象和解析行为
+
+RFC 9457（取代 RFC 7807）定义 problem detail JSON 的标准成员（并非全部必填）：type（URI reference，问题类型标识；缺省 about:blank）、title（简短类型描述）、status（源服务实际 HTTP 状态的便于传递的副本）、detail（本次问题说明）、instance（特定事件标识 URI reference）。应用可扩展 code、traceId、retryable、fieldErrors 等。消费者用稳定 type/code 决定行为，不解析可能翻译/改词的 title/detail。实际 HTTP 状态和 Problem status 发出时必须一致；代理可能改变状态，因此客户端按实际 HTTP 语义处理而非让 body 覆盖传输状态。标准要求消费者忽略不识别的扩展成员，不代表所有业务错误都必须被静默忽略。
+
+本例 A 将 k-42 用于 1334 分，而已完成指纹对应 1234 分：
 
 ~~~http
 HTTP/1.1 409 Conflict
 Content-Type: application/problem+json
 Cache-Control: no-store
+
+{"type":"https://api.example.invalid/problems/idempotency-key-reused",
+ "title":"请求键已用于不同输入",
+ "status":409,
+ "detail":"请核对原请求；新业务意图需要新的请求键。",
+ "instance":"/problem-occurrences/err-87",
+ "code":"IDEMPOTENCY_KEY_REUSED",
+ "traceId":"trace-attempt-2",
+ "retryable":false}
 ~~~
 
-~~~json
-{
-  "type":"https://api.example.invalid/problems/idempotency-key-reused",
-  "title":"请求键已用于不同输入",
-  "status":409,
-  "code":"IDEMPOTENCY_KEY_REUSED",
-  "detail":"请核对原请求；新的业务意图需要新的请求键。",
-  "traceId":"trace-attempt-2",
-  "retryable":false
+type 标识错误类别（不应将 traceId 拼到 type），instance 标识具体一次发生的事件（不要求一定能 GET；如果提供查询必须授权）。traceId 与 key 和资源 ID 的关系见 §6；可以在受控日志关联这些 ID，但不把高基数 ID 当 metrics label。此处不给出原金额或另一客户的响应，不暴露原始 SQL exception、堆栈、连接串或凭证。若校验失败，可使用 400（本 API 选择）+ fieldErrors:[{"pointer":"/money/minorUnits","code":"INTEGER_REQUIRED"}]；pointer 供前端定位字段，格式参照 JSON Pointer（斜线、波浪号转义）。别回显非法的卡号/凭证。可另约定 422 语法可读但领域不能处理；选择后保持含义稳定。
+
+Spring Framework 6.2 ProblemDetail 提供标准字段与扩展属性，Spring MVC 配合 Jackson 的 ProblemDetail mixin 将扩展属性渲染为 JSON 的顶层成员。示意 Java 代码（业务异常已由应用层转换为本领域类型，省略 imports；未在真实 Spring 服务运行）：
+
+~~~java
+@RestControllerAdvice
+class ApiErrors {
+    @ExceptionHandler(IdempotencyKeyReused.class)
+    ResponseEntity<ProblemDetail> reused(IdempotencyKeyReused ex) {
+        ProblemDetail p = ProblemDetail.forStatusAndDetail(
+            HttpStatus.CONFLICT, "请核对原请求");
+        p.setType(URI.create("https://api.example.invalid/problems/idempotency-key-reused"));
+        p.setTitle("请求键已用于不同输入");
+        p.setProperty("code", "IDEMPOTENCY_KEY_REUSED");
+        p.setProperty("retryable", false);
+        return ResponseEntity.status(HttpStatus.CONFLICT)
+            .contentType(MediaType.APPLICATION_PROBLEM_JSON)
+            .cacheControl(CacheControl.noStore())
+            .body(p);
+    }
 }
 ~~~
 
-retryable 不是全能开关。客户端还需检查操作类型、幂等保护、总 deadline、限流与尝试次数。服务端不知道调用方剩余预算，无法通过 true 授权无限重试。错误码本身也属于兼容契约，不能随文案重构改变其含义。
+从数据层将可确定的唯一键冲突转换为领域异常时应保留 cause 供内部日志；不能把所有 DataIntegrityViolationException 都当成 key 冲突（可能是非空/其他唯一约束故障），且应先按 §7 事务规则回滚/查询明确约束与状态。全局 handler 处理未预期异常时向外发通用 500 与可追踪 ID、内部保留受控诊断信息。Spring 具体异常映射、响应协商和 traceId 注入要按本应用配置验证，不因框架类存在就自动实现全部协议。
 
-| 情况 | 推荐恢复方向 | 不应做的事 |
+### 9.2 选择错误后，客户端下一步动作才是核心
+
+| 情况/示例 | HTTP（本契约或标准语义） | 合理恢复 |
 |---|---|---|
-| 字段校验失败 | 修正对应输入，保留可定位字段错误 | 原样不断重试 |
-| 认证凭证过期 | 按协议刷新/重新认证，有限恢复 | 将权限不足一律当过期 |
-| 版本前提失败 | 重新读取并合并/确认 | 去掉条件覆盖 |
-| 瞬时过载 | 尊重恢复提示、抖动和总预算 | 每层各重试多次放大请求 |
-| 网络超时/结果未知 | 同键查状态或恢复 | 换新键假定未执行 |
-| 业务永久拒绝 | 改变业务动作或人工处理 | 用技术重试制造第二笔意图 |
+| 语法错误、无 Idempotency-Key、未知请求字段 | 400 | 改输入，不原样重发 |
+| 凭据无效或过期 | 401（按 RFC 9110 带 WWW-Authenticate challenge） | 有界刷新/重新身份认证 |
+| 已认证但 A 无对象权限 | 403 或按隐藏存在性的策略 404 | 停止，重新授权；不要无限刷新 |
+| 请求内容格式不支持 / 输出无法协商 | 415 / 406 | 修改 Content-Type / Accept |
+| 同 key 不同指纹、订单状态不允许 | 409 + 具体 type/code | 不自动生成新键；核对意图或状态 |
+| If-Match 不成立（参见前章） | 412 | 重新读取版本并由业务合并/确认，不去掉条件 |
+| 未满足语法可读的业务输入约束 | 422（或已书面定义的 400） | 修改业务输入 |
+| 配额/速率超限 | 429（RFC 6585） + 可选 Retry-After | 限速、延后且保留同键 |
+| 短期不可用/数据库锁等待超限 | 503 + 可选 Retry-After | 有预算且可安全重试时同键再试 |
+| 未预期内部故障 / 网关超时 | 500 / 504 等 | 不确定是否执行，先同键协议或查状态 |
+| 远程支付状态 UNKNOWN，有已持久 operation | 202 与操作状态链接（不是错误终态） | 查操作，禁止盲目另起扣款 |
 
-Trace ID 标识某次诊断链路，幂等键标识跨尝试业务意图，资源 ID 标识业务对象，三者不应混为一个字段。日志可关联它们，但应按敏感性脱敏，且不把高基数字段作为无限指标标签。
+不应把所有错误包装为 HTTP 200（批量部分成功的显式 envelope 另有语义），否则通用 HTTP 软件、告警、缓存、SDK 错误路径都失效。客户端要接受网关返回非 JSON 的 502/503，例如 HTML；解析失败不代表业务成功，也不能抛二次 JSON 解析异常吞掉原 HTTP 状态。对未知错误类型，依据外层状态、操作安全性和公开恢复协议保守处理，不按陌生 code 做危险动作。
 
-客户端必须容忍未知错误类型和非 JSON 的代理错误，提供安全回退；不能对无法解析的 503 响应崩溃，也不能解析失败后默认成功。HTTP 状态与 Problem status 保持一致，别让 Body 说失败而外层 200 干扰告警和缓存。
+### 9.3 Retry-After、重试乘法、结果未知的可推演例子
 
-## 10. 弃用与 Sunset：停止支持要有证据
+Retry-After 可为 HTTP-date 或非负整数秒。429 或 503 返回 Retry-After: 2，当前尝试消耗 0.3s，总 deadline=1s，仅剩 0.7s：等待 2s 后本次预算已耗尽，直接结束当前调用并告知可恢复，或持久化任务由独立预算稍后恢复，而不是立即发送。deadline=5s 时可在约 2s 后（按策略只加非负抖动）使用同 key 再尝试，仍要留出本次请求预算。若错误设 retryable=true，也不覆盖这个计算。
 
-Deprecation 表示资源/能力被弃用，未必立即改变行为；Sunset 表达预计何时停止响应。RFC 9745 定义 Deprecation Header，RFC 8594 描述 Sunset Header，两者不是同一个日期语义。弃用不应在未通知情况下偷偷改变旧接口行为。
+如果客户端、网关、支付 SDK 三层都最多 3 次尝试（含首次），最坏一次用户意图触发 3×3×3=27 次下游尝试；不是 9 次。仅在责任层设置重试，或传播总预算、限制下游重试叠加，使用指数退避和抖动避免所有客户同时恢复。详细稳定性策略在后续超时/重试章节；此处重点：状态码/业务错误类别决定是否有恢复动作，幂等键保证同意图，时间与次数预算控制成本。
 
-可通过 Header 与 Link 指向迁移文档。Deprecation 使用其规范定义的结构化日期表达，Sunset 使用 HTTP 日期格式，不能都随手写 true 或任意 ISO 时间。具体样例应由日期格式库生成并测试，避免过期与时区错误。
+## 10. 弃用（Deprecation）与退役（Sunset）：信号、迁移事实、真正关闭
 
-弃用流程先登记消费者和负责人，记录真实调用版本与最后使用；再提供破坏点清单、前后报文、字段映射、SDK/Adapter、测试环境与截止时间。对长期离线移动端、月结客户和外部合作方，应选择覆盖真实使用周期的观察窗口，不把“最近 24 小时零流量”当作完成迁移。
+RFC 9745（2025-03）规定 Deprecation HTTP Header 使用 Structured Field Date（@ 后的 Unix 整数秒）；它告诉消费者预定或已经弃用的时点，不自动改变资源行为。RFC 8594（Informational）规定 Sunset Header 使用 HTTP-date，表示预计不再提供资源的时点提示；不是 TTL/缓存失效日期，也不保证严格直到该时点一直可用。两者同时存在时 Sunset 不得早于 Deprecation。示例为教学日期，由标准日期库生成：
 
-Usage Dashboard 至少区分已迁移、已确认停用、仍使用和无法联系的消费者；流量为零也需业务负责人确认或按公开生命周期政策处理。公布日期还要有应急支持和回退条件，不能只发一封邮件便关闭资金关键接口。
+~~~http
+HTTP/1.1 200 OK
+Content-Type: application/json
+Deprecation: @1798761600
+Sunset: Wed, 30 Jun 2027 23:59:59 GMT
+Link: <https://developer.example.invalid/migrate/orders>; rel="deprecation"; type="text/html"
+~~~
 
-移除时可以保留受控的明确错误与迁移链接，例如按政策对已永久退役路径返回 410，而不是误路由到不兼容的最新版本。保留适配器也有安全与维护成本，需明确支持期限。对外 API 的寿命可能远长于某个内部实现，版本退役应作为产品运营任务。
+Deprecation 对应 2027-01-01 00:00:00 UTC，Sunset 2027-06-30 23:59:59 UTC。@1798761600 是秒而不是毫秒，不是随意 true、字符串 ISO 时间；Sunset 按 HTTP-date（含 GMT 和正确星期）发出。Header 通常适用于返回它的资源，若用于整个 API 需文档明确扩大范围；Link 的 deprecation 提供迁移信息，也可通过 rel="sunset" 指向退役政策。弃用时允许旧调用按原语义成功，不能在日期发出时突然改变金额单位。缓存 max-age 有独立语义，不能由 Sunset 替代。
 
-## 11. 综合案例：金额升级与重复扣款事故
+假设已登记 3 个消费者，v1 1 月 1 日弃用、6 月 30 日计划退役：
 
-教学场景：v1 金额单位是分，新版本保持 number 类型却改为元；SDK 发生超时后又生成新幂等键。结果旧消费者计算金额错误，网络故障又触发重复支付。
+| 客户 | 真实使用规律 | 3 月首周观察 | 迁移决策 |
+|---|---|---|---|
+| App C1 | 日用，注册 client_id app-old | 还有 100 台旧客户端 | 发布/推广升级，观测版本比例；高风险动作安全降级 |
+| 财务 M | 每月首日导出 | 3 月 2–7 日无流量 | 必须至少覆盖真实月结周期并让负责人验证新报表 |
+| 合作方 X | 季度同步且可能离线 | 近期为零、负责人未确认 | 按合同支持窗口联系/演练；不能把未知当已迁移 |
 
-第一处是语义破坏，Schema number 没变不能证明兼容。应恢复旧字段单位或隔离新版本，提供显式 money 类型并做旧消费者回归。第二处是业务意图丢失，应在客户端持久化同一键，服务端按稳定操作身份与作用域去重。仅将接口返回 500 改成 200 不会修复任一问题。
+Dashboard 按注册 client identity/契约版本展示最后使用、已迁移、确认停用、仍依赖、无法联系，不只看过去 24h 总流量为零。提供具体前后报文、字段单位转换、状态/错误与重试变更、SDK/适配器、测试环境、时间表及风险窗口。钱款/定期任务需回归成功与负责人确认/按已公示生命周期处理。Header 是通信补充，不代替客户沟通及上线决策；日期变化要同步通知，不能承诺自动关闭却忽视在途订单、重试键与可查询历史结果。
 
-如果扣款已经发生，回滚服务只阻止后续影响，还需按商户引用和支付流水对账、对重复支付执行受控退款。数据库已恢复备份的情况下，还要核对外部真实效果，不能让丢失的幂等表记录触发再扣款。
+达到退役条件后，可按策略让 /v1/orders 返回 410 Gone + 稳定 API_VERSION_RETIRED 类型和迁移说明（已确定永久退役时合适；未知资源/不披露可 404），不得静默重定向 POST 到语义不同的 v2。可留有限时间的授权状态/退款查询入口防止旧在途意图无法恢复。若仍有合约未迁移，应延后退役或限制受支持范围并公示；版本适配维护安全修复成本也需纳入退出计划。
 
-后续发布采用扩展、客户端迁移、收缩，契约覆盖单位与错误恢复；故障测试包含提交后断连和跨版本重试。指标区分 API 失败、业务结果未知和重复效果，不只观察 HTTP 成功率。这样才能证明消费者与提供方可独立发布，而不是依赖同一夜同时升级。
+## 11. 综合事故练习：金额语义破坏与重复扣款是两个独立 Bug
+
+虚构场景，不是实际经历。一次发布将 v1 totalCents=1234 改成 12.34，却保留 number schema；同次 SDK 将每次超时自动生成新 key，支付商本来按键去重。一次结算按以下时序：
+
+1. C1 GET O42 显示 EUR 0.12 而非 12.34；需检查消费者持久化、导出与决策是否用错金额（不假定显示错误等于真实扣款错误）。
+2. 用户发起扣款 p-A-42、EUR 1234 分，支付商实际成功 P9；响应丢失。SDK retry 换 p-A-43，支付商当成不同意图，第二次 P10 扣 1234，总计 2468 分。
+3. 后端显示业务未知，运营把 500 改 200 会让客户更早误判成功，并不能修复支付效果或显示金额。
+
+处置要先恢复 v1 字段原语义、禁用相关破坏性新能力、停掉危险自动换键重试，保全请求记录、交易引用和授权审计（不记敏感卡数据）。查询已证实支付流水 P9/P10，若确实多扣，按明确退款意图幂等处理并核对最终账单；本地恢复备份之后必须重建/核对外部已发生效果，不能将本地记录缺失当未扣款。恢复镜像不能自动撤销远端交易。
+
+预防回归条件：
+
+| 失败类别 | 测试输入 | 通过条件 |
+|---|---|---|
+| 语义破坏 | 旧客户端读 1234 分，双字段/币种场景 | 显示与实际账务仍为 EUR 12.34；不表达 JPY 的旧契约不伪造 EUR |
+| 重放 | t2 已扣、回执丢失、客户端升级 v2，原业务身份 | 仅一笔 P9，稳定查询结果 |
+| 数据回滚 | 新币种已写，试回到 S1 | 阻止不安全回滚，只回可读新数据版本 |
+| 状态恢复 | 同键不同金额、权限撤销、UNKNOWN、代理非 JSON | 不重复执行，不泄露，错误动作正确 |
+
+监控应区分 HTTP 传输失败率、业务拒绝、结果 UNKNOWN 的数量/年龄、重复效果（对账发现）、幂等重放/冲突率、按契约版本的调用方；不是 2xx 就证明订单结算正确。对确定仍在 UNKNOWN 的资金动作以业务 SLA 规定核对路径，不用技术自动重试掩盖未知状态。
 
 ## 12. 面试完整回答与追问
 
