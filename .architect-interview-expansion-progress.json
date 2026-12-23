@@ -2562,17 +2562,7 @@
       "10-面试冲刺与检查清单/04-面试前最终检查/04-准备简洁、量化且诚实的项目答案.md",
       "10-面试冲刺与检查清单/04-面试前最终检查/05-保留时间反问架构挑战、团队职责与成功标准.md"
     ],
-    "active": {
-      "path": "04-Java后端架构/03-API设计/05-REST、GraphQL、gRPC与异步API的选择.md",
-      "base_commit_sha": "1f569932a36c4fdff75d443d92ae0de6685f7e87",
-      "base_blob_sha": "68ca896b7896d06ac6dd24eaa4220e46b9c5a581",
-      "wip_branch": "architect-interview/v2-wip/97e84e62124b9591",
-      "run_token": "v2-2026-12-23T20:33:44.860Z-1fmuxterubcj",
-      "lease_epoch": 15,
-      "lease_until": "2026-12-23T21:04:43.806Z",
-      "last_checkpoint_commit_sha": "eb5e1212d03acf3bccf19ea5b30deca8b03714b6",
-      "last_checkpoint_seq": 6
-    },
+    "active": null,
     "lease_epoch": 15,
     "lease_duration_seconds": 900,
     "lease_renew_interval_seconds": 300,
@@ -2998,6 +2988,51 @@
         ],
         "commit_sha": null,
         "checkpoint_commit_sha": "ecd94096dd63f06c1b5face8af5b188e6ac20785"
+      },
+      "04-Java后端架构/03-API设计/05-REST、GraphQL、gRPC与异步API的选择.md": {
+        "path": "04-Java后端架构/03-API设计/05-REST、GraphQL、gRPC与异步API的选择.md",
+        "status": "REWRITTEN",
+        "quality_standard_id": "mechanism-scenario-v2",
+        "reviewed_at": "2026-12-23T20:50:17.337Z",
+        "base_blob_sha": "68ca896b7896d06ac6dd24eaa4220e46b9c5a581",
+        "content_blob_sha": "378b428356e22c7396b394c9c7bc27058cb0ba71",
+        "coverage": [
+          "交互层次与成功时刻（第一节）",
+          "REST 报文、缓存与聚合选择（第二节）",
+          "GraphQL 类型、执行、加载、成本、非空、订阅（第三节）",
+          "gRPC IDL 线格式、生成Stub、流、期限与重试、浏览器和代理（第四节）",
+          "异步 API: 状态/事件、Outbox、交付、积压、契约（第五节）",
+          "选型矩阵、组合迁移、故障定位（六–七节）",
+          "面试与自测、官方来源与整章最终验证（八–十一节）"
+        ],
+        "checks": [
+          "全文第一节：交互层次、三个成功时刻、命令与事件、相同超时不同提交状态、原子幂等与非阻塞边界；推演检查",
+          "RFC 9110/9111 核验 HTTP 方法、If-Match/If-None-Match、304、Vary、freshness",
+          "Python 3.12.16 loopback 实验实际 200/304/200/200、304空主体、语言及价格变化；非 CDN 实验",
+          "五请求依赖图与串并行预算、BFF/fields/批量对比、身份隔离及真实目录交叉引用",
+          "October 2021规范、GraphQL HTTP工作草案、DataLoader与java-dataloader官方说明核验",
+          "完整请求/变量/响应、请求错误vs字段错误、选择集与SQL边界、真实调度API及N+1",
+          "Python 3.12.16 验证批结果对齐、拆批3/2/1及成本算术；Java/GraphQL运行时未执行",
+          "不同Non-null列表组合、mutation局部提交、别名预算与订阅断线补读推演",
+          "官方 Protobuf encoding/presence/ProtoJSON 与 gRPC HTTP2/Java API/deadlines/retry/web 核验",
+          "12字节线格式及optional空字符串、5字节gRPC帧头 Python 3.12.16 实际计算断言通过；未运行protoc或RPC服务",
+          "Java Stub/channel/服务Observer API、stream恢复/流控、调用与业务状态区分",
+          "Deadline与maxAttempts预算、状态分类、gRPC-Web适用模式及代理边界",
+          "202实际报文、任务状态/重领/取消/幂等/权限，Outbox与消费崩溃窗口",
+          "SQLite 3.55.0 / Python 3.12.16 实际rollback、重复接收和原子去重断言；未真实连broker或支付",
+          "Kafka 4.1 offset next位置/组与SQS visibility/receiptHandle官方文档核验；版本快照和增量失败恢复推演",
+          "AsyncAPI 3.0.0 YAML PyYAML 6.0.3实际语法/引用/必需字段检查；未运行规范validator",
+          "6–7节以构造的250ms目标、5请求依赖图、4ms编码差额、开票积压和SLO推导协议选择与条件变化；保留原成本/版本/治理实质",
+          "具体权限/单位/失败/重试/消费者兼容迁移测试，影子流量1100/s与分层诊断表",
+          "本章范围与6条跨章节交叉引用对照当前tree，避免重复平台部署",
+          "整章11个主节及全部原有知识主题、原有10道自测答案保留；6组明确面试练习及连续追问",
+          "逐节检查机制、输入输出、参数变更、失败语义、选型和来源；原先仅结论处就地深化，引用可选",
+          "23个围栏全部配对、5个JSON代码块均解析、9条相对链接均存在、标题无重复；24条来源链接；表格列检查通过",
+          "Python 3.12.16 loopback HTTP、批对齐/拆批、Varint与帧、SQLite3.55.0 rollback与去重、PyYAML6.0.3引用解析实际通过；区分未运行GraphQL/gRPC/Java/broker/真实CDN与规范推演",
+          "修订验证汇总，不宣称完整集成或负载测试；题目非官方真题"
+        ],
+        "commit_sha": null,
+        "checkpoint_commit_sha": "eb5e1212d03acf3bccf19ea5b30deca8b03714b6"
       }
     },
     "checkpoint_protocol": {
