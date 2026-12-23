@@ -3,11 +3,11 @@
   "path": "04-Java后端架构/02-Spring生态/05-Spring-Security、OAuth2、OIDC与方法级鉴权.md",
   "base_commit_sha": "bb5c696e1e49696950c630b6c592ea24bf3363e5",
   "base_blob_sha": "ae72d8eb08cbf61fce2ec35c12929c16d33f66c2",
-  "draft_blob_sha": "0786f8a83c286b77260a3a5fbb78b190c95ea008",
+  "draft_blob_sha": "2910c25c55da046fc112107891d3e17782d888e2",
   "run_token": "v2-2026-12-23T10:36:04.363Z-j184tfgfjl",
   "lease_epoch": 10,
-  "checkpoint_seq": 3,
-  "previous_checkpoint_commit_sha": "253872d949eba290ee3e9683964a2f27514b6718",
+  "checkpoint_seq": 4,
+  "previous_checkpoint_commit_sha": "e8ddcf731a638690254a863bf7a03a5f3ca4bd81",
   "knowledge_units": [
     {
       "id": "U1",
@@ -44,14 +44,18 @@
     {
       "id": "U5",
       "title": "方法鉴权、代理、数据范围、并发与批量（§5）",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "Security6.5 method interceptor及官方方法鉴权文档；Pre/Post/Filter执行时间、代理调用、原OrderReader/Service深化为membership/owner/tenant实际SQL+JdbcClient；条件更新竞态、跨行撤权边界、分页批量与缓存；框架代码未运行，后续实验"
+      ]
     },
     {
       "id": "U6",
       "title": "Cookie/CSRF/XSS/BFF、刷新与退出（§6）",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "CsrfFilter/CookieCsrfTokenRepository/ChangeSessionId固定源码；Cookie条件、同源/同站、CSRF repo/handler与6.x SPA注意、BFF路径及CORS边界、多实例刷新竞争和退出4个状态；RFC9700/7009；未运行浏览器/真实IdP"
+      ]
     },
     {
       "id": "U7",
@@ -67,8 +71,8 @@
     }
   ],
   "pending_issues": [
-    "U5–U8"
+    "U7–U8"
   ],
-  "next_action": "方法级鉴权和浏览器会话/CSRF/刷新机制",
+  "next_action": "撤权与轮换事故推演，面试与实际实验/全章验收",
   "final_review": "PENDING"
 }

@@ -461,25 +461,51 @@ CorsConfigurationSource corsConfigurationSource() {
 
 ### 5.1 原注解的完整语义
 
-原有规则“hasAuthority('order:read') and @access.canRead(#orderId)”只有在 authority 映射、access Bean、参数名发现和方法安全均正确时才成立。@EnableMethodSecurity 需要显式启用；仅引入 Security Starter 不保证它已经启用。
+IDOR（Insecure Direct Object Reference）或 BOLA（Broken Object Level Authorization）是访问接口只校验身份/动作，却未验证指定对象是否属于允许范围。§1 中 Alice 访问 /api/orders/O102 没有任何签名错误，仍应被拒绝。举例：将 O102 换成随机 UUID 只能降低猜测概率，别人从分享链接或日志得到 UUID 后一样可以请求，不能把不可猜测当授权。
 
-IDOR（不安全的直接对象引用）是攻击者替换订单 ID 等引用，访问无权访问的对象。UUID 难猜可降低枚举效率，但知道别人的 UUID 后仍不能访问，真正保护是授权查询。
+Spring Method Security 将注解转为 Advisor/MethodInterceptor。@EnableMethodSecurity（默认启用 pre/post annotations）注册对应方法安全组件；没有该注解/等价配置时，单纯依赖 starter 不会自动实施这些策略。
 
-下面以 JWT 已通过请求链验证为前提，展示“动作权限 + 数据范围”实现。代码按类拆到 example.order 包；权限注解使用 SCOPE_ 约定。为避免编译器参数名影响 SpEL，不依赖 #orderId 表达式，直接在查询时绑定可信身份。
+~~~text
+Caller -> Spring proxy -> AuthorizationManagerBeforeMethodInterceptor
+                           -> PreAuthorizeAuthorizationManager
+                           -> SpEL evaluation context:
+                              Authentication supplier + method invocation
+                              (authentication, principal, args, bean resolver)
+                         Allow -> proceed target method
+                         Deny  -> AccessDeniedException（默认不执行 target）
+                      <- target result
+           AuthorizationManagerAfterMethodInterceptor (if @PostAuthorize)
+                         Allow -> return result
+                         Deny  -> do not return result
+~~~
+
+原规则 @PreAuthorize("hasAuthority('order:read') and @access.canRead(#orderId)") 需要四个条件：真实 authority 名、@Component("access") 的 policy Bean、参数名可解析、调用经过代理。默认 JWT 名为 SCOPE_order:read。#orderId 可通过 Java 编译 -parameters、@P("orderId") 等参数发现机制（项目需验证）取得，不应该假定任意编译产物都保留源代码参数名。and 短路：scope 不匹配时不会调用 policy Bean。
+
+| 注解 | 时点 | 适合 | 陷阱 |
+|---|---|---|---|
+| @PreAuthorize | 方法执行前 | 动作/输入参数/政策判断 | self-invocation 绕过；方法内 DB 状态仍可能变化 |
+| @PostAuthorize | 方法返回后 | 基于返回对象的判断 | 方法已经执行，不能防止写/远端副作用；事务拦截器顺序影响何时 commit |
+| @PreFilter | 执行前过滤输入集合/数组等 | 明确允许部分处理时 | 静默删掉元素可能违反原子批量契约，集合可能不可修改 |
+| @PostFilter | 执行后过滤返回集合等 | 小规模、明确结果语义 | 已取出全部数据，分页/计数/日志泄露和性能开销 |
+| @Secured / @RolesAllowed | 角色规则 | 简单角色限制 | 需按 EnableMethodSecurity 配置 securedEnabled/jsr250Enabled；不自动支持任意 SpEL |
+
+若将 @PostAuthorize("returnObject.owner == authentication.name") 加到退款写方法，外部系统可能已完成支付才拒绝返回值；即使数据库事务能回滚，也撤不回远程扣款。不要用 post check 保护有副作用动作。多个不同注解以及类/方法规则的组合按框架匹配语义执行；用实际代理 Bean 做集成测试而非只看注解。关键写条件必须在数据访问边界再次保证。
+
+### 5.2 一个 JWT 用户读取服务及实际数据权限 SQL
+
+以下保留并深化原有 OrderReader/OrderView/OrderQueryService。示例用单 issuer 下的业务数据，扩展到多个 issuer 时每个外部身份都须先映射到经验证的内部主体。为避免 SpEL 依赖参数名，注解只检查 scope，数据查询统一检查有效成员关系和所有者/管理员。此处角色来自数据库 membership，而非 token 自报 role；业务读管理员分支不是给所有管理员通配。
 
 ~~~java
 package example.order;
-
 import java.util.Optional;
 public interface OrderReader {
-    Optional<OrderView> findVisible(
-        String issuer, String tenant, String subject, String orderId);
+    Optional<OrderView> findVisible(String issuer, String tenant,
+                                   String subject, String orderId);
 }
 ~~~
 
 ~~~java
 package example.order;
-
 public record OrderView(String id, String state) {}
 ~~~
 
@@ -489,7 +515,6 @@ package example.order;
 import java.util.Objects;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.access.prepost.PreAuthorize;
-import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.stereotype.Service;
@@ -504,65 +529,216 @@ public class OrderQueryService {
 
     @PreAuthorize("hasAuthority('SCOPE_order:read')")
     public OrderView read(String orderId) {
-        Authentication auth = SecurityContextHolder.getContext()
-            .getAuthentication();
-        if (auth == null || !(auth.getPrincipal() instanceof Jwt jwt)) {
+        var auth = SecurityContextHolder.getContext().getAuthentication();
+        if (auth == null || !auth.isAuthenticated()
+                || !(auth.getPrincipal() instanceof Jwt jwt)) {
             throw new AccessDeniedException("unsupported principal");
         }
         String tenant = jwt.getClaimAsString("tenant_id");
         String subject = jwt.getSubject();
-        if (tenant == null || tenant.isBlank()
-                || subject == null || subject.isBlank()
-                || jwt.getIssuer() == null) {
+        if (tenant == null || tenant.isBlank() || subject == null
+                || subject.isBlank() || jwt.getIssuer() == null) {
             throw new AccessDeniedException("identity context missing");
         }
         Objects.requireNonNull(orderId, "orderId");
-        return orders.findVisible(jwt.getIssuer().toString(),
-                tenant, subject, orderId)
+        return orders.findVisible(jwt.getIssuer().toString(), tenant, subject, orderId)
             .orElseThrow(() -> new AccessDeniedException("order not accessible"));
     }
 }
 ~~~
 
-OrderReader 是必须实现的持久化契约，不是假装已有数据库实现。其查询必须同时约束订单 ID、可信发行方/租户和所有者映射，例如把 tenant_id 与 owner_subject 条件放入 WHERE，不能先按 ID 取任意订单再忽略这些参数。数据库 tenant/owner 数据与令牌标识的映射须有可信创建/同步流程；签名通过也不表示任意 issuer 自定义的 tenant_id 都是本系统授权命名空间。
+只接受经过本章 JWT resource server 建立的 Authentication，不让任意调用者直接传某个 Jwt 对象冒充主体。这个服务适用于人类 user token 的明确发行契约；AS 若会给 client_credentials 签发同样 sub，需要额外明确的用户/机器策略（例如受信任 principal_type claim + 成员表绑定），而不是把 client_id 当业务用户。机器 subject 不应被注册成人类 membership。Opaque token 模式应由可信 OAuth2AuthenticatedPrincipal 转换成规范业务身份，而非强制 cast Jwt。
 
-代码从已认证 SecurityContext 获取主体，不让调用方通过方法参数任意冒充 Jwt。缺失租户/主体拒绝，不默认给一个“公共租户”。读不到与无权读使用统一外部行为可以减少存在性泄露；生产可选择经设计的 403 或隐藏存在性的 404，需统一映射，不把此处异常消息原样当公众诊断。
+实际持久层最小表（PostgreSQL 16 或本章 SQLite 逻辑实验相同基础谓词；生产应有 FK、适合的状态约束、同名主体隔离与索引）：
 
-若使用 @access.canRead，必须让它真正查询归属、租户、授权记录；写操作还需处理检查与修改之间的竞态。例如检查后订单已被转移给别人，后续更新不能仍按过时判断写入。可在同事务通过条件更新、合适锁/版本和不变量约束把授权条件与动作协调，必要时重新检查。单独一个布尔权限函数不提供数据库原子性。
+~~~sql
+CREATE TABLE membership (
+ issuer varchar(200) NOT NULL,
+ tenant_id varchar(40) NOT NULL,
+ subject varchar(80) NOT NULL,
+ role varchar(20) NOT NULL,
+ active boolean NOT NULL,
+ PRIMARY KEY (issuer,tenant_id,subject)
+);
+CREATE TABLE orders (
+ order_id varchar(40) PRIMARY KEY,
+ tenant_id varchar(40) NOT NULL,
+ owner_issuer varchar(200) NOT NULL,
+ owner_subject varchar(80) NOT NULL,
+ state varchar(20) NOT NULL,
+ version bigint NOT NULL
+);
+~~~
 
-### 5.2 代理绕过、批量操作与默认拒绝
+membership 中有 (I,A,alice,MEMBER,true)、(I,A,bob,MEMBER,true)、(I,A,mary,ADMIN,true)、(I,A,fin,FINANCE,true)，其中 I=本章 issuer。另设 B 真实成员以业务流程维护；O201 的 owner 不能因 Alice 的 A membership 得到 B 权限。读 SQL 将角色检查与订单行绑定，使用参数化 SQL 防止把 orderId 当 SQL 语法：
 
-方法安全通常通过 Spring AOP 代理执行。同类内部 this.read、直接 new 对象、未受管理入口可能绕开拦截。调用方应经受保护服务 Bean，关键数据条件也在持久化契约中约束；不能仅靠 Controller 没暴露那个方法就认定没有绕路。
+~~~sql
+SELECT o.order_id, o.state
+FROM orders o
+JOIN membership m ON m.tenant_id=o.tenant_id
+WHERE o.order_id=:orderId AND o.tenant_id=:tenant
+  AND m.issuer=:issuer AND m.subject=:subject AND m.active=true
+  AND (m.role='ADMIN'
+       OR (o.owner_issuer=m.issuer AND o.owner_subject=m.subject))
+~~~
 
-批量查询、导出、搜索、关联加载与计数接口都要按租户/权限范围执行。只保护 GET /orders/{id} 却让导出接口输出全部订单，等于侧门仍开着。先读所有数据再 @PostFilter 过滤，可能泄露计数、消耗大量资源并破坏分页；优先数据库限定范围。
+这个 OR 对的是有效本地管理员，不能把角色字符串从请求拼进去。即使 Mary 是 A 管理员，JOIN 与 WHERE 的 tenant 条件仍把 B 排除。如果要给 FINANCE 更严格的读取范围，应明确独立 policy，本示例 finance 非 ADMIN 仍只能读本人订单。实现 OrderReader 的一个实际 Spring JDBC 版本（需要 spring-boot-starter-jdbc 和 DataSource；用 JdbcClient 参数绑定）：
 
-跨租户管理员不应因 role 名称含 admin 就绕过所有租户。必须显式定义其可管理范围、是否需要提升认证强度、哪些动作记录审计。服务账号、最终用户和紧急账号应分开策略，权限政策应能解释每次允许的原因。
+~~~java
+package example.order;
+import java.util.Optional;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.stereotype.Repository;
 
+@Repository
+public class JdbcOrderReader implements OrderReader {
+    private final JdbcClient jdbc;
+    public JdbcOrderReader(JdbcClient jdbc) { this.jdbc = jdbc; }
+
+    @Override
+    public Optional<OrderView> findVisible(String issuer, String tenant,
+                                          String subject, String orderId) {
+        return jdbc.sql("""
+            SELECT o.order_id,o.state FROM orders o
+            JOIN membership m ON m.tenant_id=o.tenant_id
+            WHERE o.order_id=:orderId AND o.tenant_id=:tenant
+              AND m.issuer=:issuer AND m.subject=:subject AND m.active=true
+              AND (m.role='ADMIN'
+                   OR (o.owner_issuer=m.issuer AND o.owner_subject=m.subject))
+            """).param("orderId",orderId).param("tenant",tenant)
+            .param("issuer",issuer).param("subject",subject)
+            .query((rs,n) -> new OrderView(rs.getString(1),rs.getString(2)))
+            .optional();
+    }
+}
+~~~
+
+PRIMARY KEY 保证同一 identity-tenant 仅一 membership 行，order_id 也唯一，optional() 才能可靠表示0/1行。缺身份不降级成“默认公共租户”。业务可统一返回403或404 以减少资源存在性泄露，本例选403，无权与不存在都不返回对象；异常、日志与缓存同样不应显露另一租户数据。接口映射见 §11。
+
+### 5.3 检查与使用之间的竞态（TOCTOU）、批量和代理
+
+原来的布尔 @access.canRead(#orderId) 如果只用于 read 方法，可用于提示或拒绝，但如果用于修改，必须解决 time-of-check-to-time-of-use。初始 O101=(A,alice,OPEN,v3)，T1 读到可取消并返回 true；T2 把订单转让给 Bob 并提交 v4；T1 再执行裸 UPDATE orders SET state='CANCELLED' WHERE order_id='O101'，可能错误取消他人的订单。即使 T1 的 Java 线程拥有正确 token，权限检查仍陈旧。
+
+本地取消规则：普通所有者、有效 membership、order:cancel、同租户、OPEN、期望版本。让业务 Service 的动作权限与一条条件写组成最终决策：
+
+~~~sql
+UPDATE orders o
+SET state='CANCELLED',version=version+1
+WHERE o.order_id=:id AND o.tenant_id=:tenant
+  AND o.owner_issuer=:issuer AND o.owner_subject=:subject
+  AND o.state='OPEN' AND o.version=:expectedVersion
+  AND EXISTS (
+      SELECT 1 FROM membership m
+      WHERE m.issuer=:issuer AND m.tenant_id=:tenant
+        AND m.subject=:subject AND m.active=true
+  );
+~~~
+
+Spring JDBC update() 返回行数；=1 表示本语句变更1行，必须实际 commit 后才通知成功；=0 可能不存在、无权、状态/版本变化等，不向未授权调用方泄露额外原因。T2 若先提交转让，T1 版本或 owner 不匹配返回0。T1 若先完成取消，再按业务规则规定转让是否可处理 CANCELLED；不能把 T2 后来的转让 retroactively 当 T1 越权。PostgreSQL READ COMMITTED 对目标行并发更新等待后重新评估 WHERE（具体见[事务与锁](04-Spring-Data-JPA、事务传播与连接池.md)）。但 EXISTS 读取另一个 membership 行有独立的快照语义：若必须保证撤权与任何在途写入严格顺序化，所有参与者还需共同锁 membership/授权版本、或者使用 SERIALIZABLE 等并发协议并重试；只写 EXISTS 不自动保证撤权即时线性化。明确业务约束是“每次 SQL 决策时有效”还是“撤权提交后绝无旧授权动作完成”。后者代价是重校验、锁与外部副作用协调。
+
+代理反例：
+
+~~~java
+@Service
+class ReportService {
+    @PreAuthorize("hasAuthority('SCOPE_order:read')")
+    public String protectedReport() { return "data"; }
+
+    public String wrapper() { return this.protectedReport(); }
+}
+~~~
+
+从其他 Spring Bean 调 reportService.protectedReport() 经代理判断；无 scope 时方法不执行。wrapper() 若没有授权注解且无类级 policy，调用 this 绕过代理，protectedReport 的注解不会拦截。这是教学反例，不是生产可用服务。应拆独立受保护 Bean 并经注入代理调用，或在 wrapper 作为真实入口加相同政策，并优先统一受限数据访问；禁止 new ReportService() 当受保护对象使用。JDK 动态代理/类代理可拦截的方法范围不同；private/final 方法、直接调用目标需警惕。相关 AOP 参见[IoC 与 AOP](01-IoC、DI、AOP、Bean生命周期与自动配置.md)。
+
+批量/导出/计数：假设 A 有100订单，Alice 拥有3条，按第一页 limit=10 先无过滤查询取前10再 @PostFilter，可能只剩1条，页数/total=100 泄露他人数量且结果错误。先把 WHERE tenant/owner/membership 条件加入查询和 count，再做分页/排序；total=3。批处理请求 [O101,O102] 若要求原子，不能 @PreFilter 默默扔 O102 后成功，应该预检所有并在事务中保证一致性或明确逐项结果。缓存推荐优先缓存受控原始数据，输出每次重新授权；若缓存响应，至少包含可信 issuer/tenant/subject/授权版本与动作，撤权时失效，不能只以 orderId 做用户响应缓存。
 ## 6. Session、CSRF、XSS 与 BFF 的实际取舍
 
 ### 6.1 CSRF 利用的是浏览器自动携带凭证
 
-Cookie Session 模式下，浏览器会按 Cookie 规则自动附带会话凭证。攻击者可诱导浏览器向受害网站发起改变状态的请求，即使攻击者读不到响应也可能造成修改，这就是 CSRF 的关键。GET 应保持安全语义，不用 GET 执行删除或转账；不安全方法应验证与会话/请求关联的 CSRF 保护，并配合来源检查等措施。
+CSRF（Cross-Site Request Forgery）与 XSS 不同：CSRF 不需要读响应，只要让受害者浏览器在不知道用户意图的情况下发出一条带浏览器自动凭据的修改请求。假设 BFF session ID S200 已认证 Alice，Cookie Host=orders.example.invalid、Secure、HttpOnly、SameSite=Lax。站点的 POST /orders/O101/cancel 接受表单。比较条件：
 
-SameSite 限制某些跨站 Cookie 发送，但跨站不等于跨来源，业务跳转和子域等也有边界，不能只设置一个属性就删掉 CSRF 设计。HttpOnly 防脚本直接读 Cookie，Secure 限制 HTTPS 传输；它们不阻止恶意脚本在同站上下文发出合法认证请求。
+| 浏览器来源、动作 | Cookie 行为（现代通常语义） | 为什么仍需政策 |
+|---|---|---|
+| Alice 在 orders 页正常 POST | 自动发送 S200 | 需要 CSRF token 验证请求意图、再验证订单 |
+| 跨站页面 POST 到 orders，Lax | 通常不发送该 Cookie | 不能依赖所有 Cookie/same-site 情况与浏览器兼容 |
+| 同一 registrable domain 的不可信子域发向 orders | 可能 same-site 但不同 origin，匹配目标 Cookie 仍可能发送 | SameSite 不是 origin 级授权 |
+| Lax 下跨站顶层 GET 导航 | 通常发送 S200 | 若 GET 执行取消，安全语义被破坏 |
+| SameSite=None; Secure 的跨站请求 | 浏览器允许时可能发送 | 禁 third-party cookies 等另有浏览器策略；不证明 CSRF 安全 |
+| Bearer-only API，需要 Authorization: Bearer AT | 恶意跨站脚本不能凭空得到 AT；浏览器不替它填自定义 header | 若 cookie/basic/其他 ambient credentials 也被接受则条件失效 |
 
-显式 Bearer Header-only API 因浏览器不会自动替攻击页面填该应用持有的 Authorization 值，经典 CSRF 风险不同。但如果 Bearer 放进自动发送的 Cookie，或仍接受 Session/Basic 认证，就必须重新分析。STATELESS 和 JSON 请求体都不是自动免疫证明。
+Cookie 的 HttpOnly 阻止 JS 直接读该 Cookie，但浏览器仍按规则发送；Secure 限制安全传输，不等于认证意图。SameSite site 通常考虑 scheme + registrable domain，而 CORS origin 还区分 host/port；不同 origin 可能同 site。避免 GET/HEAD 等安全方法产生业务状态修改，不能靠 CORS 阻止普通表单提交。XSS 在目标源内执行，能读取页面中的 CSRF token 或发同源请求，CSRF token 不能修复 XSS。
+
+Spring Security 6.5 CsrfFilter 默认保护非 GET/HEAD/TRACE/OPTIONS 等安全方法。默认 HttpSessionCsrfTokenRepository 把期望 token 放 session，CsrfTokenRequestHandler 将 token 暴露给页面并解析提交值；6.x 默认延迟加载与 XOR 掩码（BREACH 防护）意味着显示 token 可能每次不同但底层 secret 不必不同。不要把掩码后的字符串同原 token 文本直接比较；由库解码验证。Scenario：
+
+~~~text
+GET /orders/O101 -> session S200, 服务端生成 csrf secret C200
+render <form ...> hidden _csrf=<request token> 或受控前端读取 token
+POST /orders/O101/cancel + Cookie S200 + _csrf=<valid request token>
+CsrfFilter -> load expected via repository -> resolve actual via handler
+ -> constant-time compare with expected -> pass
+ -> Authentication + business policy -> action
+~~~
+
+同一个 POST 不带 _csrf/header，或带另一 session 生成的 token -> CsrfFilter 默认403，目标 Controller 不执行，即使 Alice 的 Session 和 order:cancel 都正确。token 与 cookie 不是同一个东西；若 CSRF token 也只被浏览器自动发送且没有独立请求值，就没证明请求意图。Session 变更/认证/退出可能清旧 CSRF token，SPA 应按受支持方式重新取得；不能缓存永久 token。
+
+客户端需要 JS 读取 CSRF token 时可由受控同源 endpoint 返回 token/headerName，或者 CookieCsrfTokenRepository.withHttpOnlyFalse()（仅 CSRF cookie 可由 JS 读取，Session Cookie 仍 HttpOnly）。默认 cookie XSRF-TOKEN/header X-XSRF-TOKEN；在 Spring 6.x SPA 还需处理 raw header 与 XOR masked token 的 request handler、延迟 token 加载，以及登录/退出后重新获取。不能仅设置 withHttpOnlyFalse 就认为所有 SPA CSRF 集成正确。最简同源服务端模板用默认 Session repo，不启用这个复杂组合。示例 BFF 另一部署：
+
+~~~java
+// separate BFF deployment or separate chain, not copy to bearer-only API
+@Bean
+SecurityFilterChain browser(HttpSecurity http) throws Exception {
+    return http
+        .authorizeHttpRequests(r -> r.requestMatchers("/","/login/**",
+                    "/oauth2/**").permitAll().anyRequest().authenticated())
+        .oauth2Login(Customizer.withDefaults())
+        .csrf(Customizer.withDefaults())
+        .logout(Customizer.withDefaults())
+        .build();
+}
+~~~
+
+对 POST /logout，默认 CSRF 检查应保留；logout 成功后本地 session 无效，OIDC 单点退出和 token 撤销不同。表单需包含框架提供的 request token。上述 BFF 链不等同 §4 的 Resource Server；若二者同部署，必须为 API 匹配优先独立链，不要使用两个未限定 catch-all。Cookie 安全属性与 Session store/负载均衡需部署显式验证，例如 Boot 可配置 server.servlet.session.cookie.http-only=true、secure=true、same-site=lax（考虑实际授权回调 top-level GET/业务需求）。认证时框架通常调用 changeSessionId（Servlet3.1+ 的 session fixation 防护策略），防止已知匿名 ID 原封不动升级为认证会话。
 
 ### 6.2 XSS 与 Token 存储没有万能解
 
-XSS（跨站脚本）让攻击代码在站点权限中运行。localStorage 中 Token 可被脚本读走，长期保存尤其扩大泄露窗口；内存保存降低持久暴露，但页面刷新、多个标签和刷新令牌管理更复杂，活动 XSS 仍可调用 API。
+XSS 是不可信脚本在目标 origin 的权限内执行；可操作 DOM、读取 JS 可读 token 或发送带 Cookie 的同源动作。典型架构对照（具体威胁而非绝对安全排名）：
 
-BFF（Backend for Frontend）让服务器持有 OAuth Token，浏览器只持不透明会话 Cookie。它减少 Token 暴露给 JavaScript 的机会，代价是服务器会话存储、横向扩展、CSRF 防护和代理容量。BFF 必须限制代理目标和可调用操作，不能成为拿着用户 Token 的任意 URL 转发器。
+| 设计 | 登录后持有状态 | XSS / CSRF | 横向扩展与恢复 |
+|---|---|---|---|
+| SPA 把 AT 存 localStorage | 每个 origin 可长期读；刷新仍在 | 活动恶意脚本可读取并带走 token，Header-only API 降低经典 CSRF | 需要过期/多标签/刷新策略；退出清理仅本浏览器 |
+| SPA AT 存内存 | 仅活动 JS runtime | 恶意脚本仍可调用 API/读取可达状态；页面关掉缩短持久暴露 | 刷新重建授权/状态；不擅自把 RT 写长期存储 |
+| BFF | Browser S200 Cookie，BFF server store AT101/R101 | HttpOnly 减少 JS 直接读 token；同源 XSS 可通过 BFF 执行动作；Session 需要 CSRF | 多实例 Session/authorized-client store、刷新协调、代理下游负荷 |
+| Native app | 平台安全存储 + 标准外部浏览器授权码PKCE | 平台威胁与浏览器 cookie 模式区别 | 应用不能保密通用 client secret，明确设备丢失撤销 |
 
-不论选哪种，都需要输出编码、限制危险 HTML、CSP 等减少脚本注入途径，保护依赖链和登录回调。HttpOnly 不是 XSS 修复工具。选择依据客户端类型、撤销目标、团队运维能力和风险，而不是声称某个存储方式绝对安全。
+BFF request path：Browser -> BFF /orders/O101 (Cookie + CSRF as needed) -> BFF 查 server session/authorized client -> BFF 对固定 orders-api 发 Authorization: Bearer AT -> API 独立检查 -> BFF 映射必要响应。BFF 绝不接受 browser 传 url=https://任意目标 来转发用户 token；使用固定 service route/host allowlist、仅允许业务所需 HTTP action、限制请求大小与 timeout。BFF server session store 若被窃取可能泄露大量持有 token，需要加密保护、最少访问权限和 TTL/清理。若两实例没有共享 authorized client/session store 且无合理 routing，用户命中另一台时可能丢登录态；使用受保护共享存储或合适的会话路由并设计失效恢复。UI 安全边界详见[前端安全](../../02-React与前端架构/04-前端工程化与质量/05-前端安全：XSS、CSRF、CSP、Token存储与依赖安全.md)。
+
+选择示例：企业内部审批系统需要避免长期 bearer 暴露给浏览器，允许维护有状态 BFF，则服务器持 token 与短 session 更可控；公开多端 API 还支持 native/机器，则资源服务器保留严格授权码/机器 token 校验，不让 BFF Cookie 直接认证内部 API。不论架构，CSP、输出编码、禁不可信 HTML、防依赖注入、少暴露 Token 仍重要。HttpOnly 不是 XSS 修复。
 
 ### 6.3 登录、刷新与退出的失败语义
 
-登录成功后需要会话固定攻击防护，避免攻击者预设会话 ID 被沿用为已认证会话；优先使用框架受支持的 Session 管理。退出应使本地会话无效并清 Cookie，还要定义是否撤销 Refresh Token、是否结束身份平台 SSO 会话。三者不是同一动作。
+分开四个状态：IdP SSO session、BFF session、AT、RT。S200 登录成功后使用 AT1 与 RT1，AT1 exp=t300、RT1 还可刷新。t280 两个浏览器请求同时触发刷新：
 
-Refresh Token Rotation 在刷新时替换令牌，配合重用检测识别被盗凭证；并发刷新可能让两个合法请求互相竞争，所以客户端/BFF 应协调刷新，服务端按平台明确的重用策略处理。不能因刷新失败就无限重试并扩大攻击或登录风暴。
+~~~text
+BFF A reads RT1 (generation=1) -> AS token endpoint -> accepts RT1
+AS marks RT1 consumed and issues AT2 + RT2
+BFF B also reads RT1 -> AS rejects old RT1 (invalid_grant)
+AS may revoke whole refresh-token family if reuse detection triggers
+BFF B must not overwrite newly stored RT2 with stale generation1
+~~~
 
-Access Token 过期可按策略刷新后有限重试，403 通常不应通过反复登录修复权限不足。对于写请求，自动重放还要有幂等协议，不能让刷新后的重试重复执行支付。
+Refresh Token Rotation 是 AS 创建新刷新令牌并使旧令牌失效；public clients 的刷新令牌按 RFC9700 要采用 sender-constrained 或 rotation 等防重放机制；平台可规定有限并发宽限或发现重用就撤整个 family。不能假设所有实现行为相同，也不能只看 HTTP 成功判定以后一直可刷新。客户端/BFF 应 per authorized client/session 单飞（single-flight）刷新，跨实例用持久协调与 generation CAS，其他请求等待并重读新 token；写入失败/崩溃后不无限重试旧 RT。
+
+正常重试的具体结果：AT1 到期收到401 invalid_token，BFF 若已有合法 RT，在总 deadline 内至多刷新并重试一次；若 RT invalid_grant 或用户会话失效，要求重新认证。403 表示校验已通过但授权不足，重复登录通常不会使所需 scope 自动出现，应提示缺权。修改类操作即使收到超时/401 也必须依据明确的“请求是否执行”语义和幂等键；不能无条件重放退款，尤其服务器已执行但网络响应丢失。参考[幂等性与错误模型](../03-API设计/03-API版本、向后兼容、幂等性与错误模型.md)。
+
+| t=290 执行的动作 | 本地 Session S200 | AS SSO | AT1/RT1 |
+|---|---|---|---|
+| 删除 browser cookie | 浏览器失去 S200，server 可能仍有效 | 通常保留 | 缓存 AT/RT 可能仍有效 |
+| 本地 invalidate session + 清 authorized client | S200 不能再用 | 不一定退出 | 已被他处持有的 AT1 仍可能有效 |
+| RFC7009 revoke RT1 | 本地会话需相应更新 | 不必退出 | 阻止 RT1 继续刷新；AS 是否连带撤 AT 依实现 |
+| OIDC RP-initiated logout（支持时） | 需本地同时清除 | 请求 OP 清 SSO session | 不是每个 AT 立即失效证明 |
+| 禁用账户/撤权 | 策略决定何时失效 | AS 自身政策 | 本地 JWT 仍有有效窗口，需 §7 策略 |
+
+退出需要清本地 Session、Cookie、authorized-client 存储，按策略撤 RT / 发 OP logout 通知并处理 AS 故障。IdP 不支持统一退出或网络失败时不能假称 SSO 已清；仍可本地退出并禁止再用本地凭据。登录/注销各接口避免把 Token 或 return URL 任意回传，避免 token 出现在 URL、历史和日志。
 
 ## 7. 运营、故障与密钥轮换
 
@@ -718,3 +894,10 @@ Spring 的 mock JWT 测试可验证 authority 与方法政策，但常会绕过�
 - [RFC 6750：Bearer token](https://www.rfc-editor.org/rfc/rfc6750.html)
 - [Spring 6.5 Opaque token](https://docs.spring.io/spring-security/reference/6.5/servlet/oauth2/resource-server/opaque-token.html)
 - [Spring 6.5 CORS](https://docs.spring.io/spring-security/reference/6.5/servlet/integrations/cors.html)
+
+- [AuthorizationManagerBeforeMethodInterceptor.java（固定版本源码）](https://github.com/spring-projects/spring-security/blob/6.5.0/core/src/main/java/org/springframework/security/authorization/method/AuthorizationManagerBeforeMethodInterceptor.java)
+- [CsrfFilter.java（固定版本源码）](https://github.com/spring-projects/spring-security/blob/6.5.0/web/src/main/java/org/springframework/security/web/csrf/CsrfFilter.java)
+- [CookieCsrfTokenRepository.java（固定版本源码）](https://github.com/spring-projects/spring-security/blob/6.5.0/web/src/main/java/org/springframework/security/web/csrf/CookieCsrfTokenRepository.java)
+- [ChangeSessionIdAuthenticationStrategy.java（固定版本源码）](https://github.com/spring-projects/spring-security/blob/6.5.0/web/src/main/java/org/springframework/security/web/authentication/session/ChangeSessionIdAuthenticationStrategy.java)
+- [RFC 7009：令牌撤销](https://www.rfc-editor.org/rfc/rfc7009.html)
+- [Spring 6.5 Session management](https://docs.spring.io/spring-security/reference/6.5/servlet/authentication/session-management.html)
