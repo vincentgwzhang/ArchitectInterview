@@ -3,11 +3,11 @@
   "path": "04-Java后端架构/04-数据与持久化/03-ACID、事务边界、乐观锁与悲观锁.md",
   "base_commit_sha": "4e17699822ea5437e36cfc361bf124c45821e001",
   "base_blob_sha": "c2428b0bbe0be6ef0d2b9158fbe9131385b30cae",
-  "draft_blob_sha": "ac3fcfb3f74fc88ea4e5088f4666ffd40c21d9e1",
+  "draft_blob_sha": "7110f67403b78e04e7774956aa631820f03b9357",
   "run_token": "v2-2026-12-24T02:32:57.963Z-8riqt4pgm36",
   "lease_epoch": 18,
-  "checkpoint_seq": 3,
-  "previous_checkpoint_commit_sha": "224d6bf12c3fb9dc1552aa0d2f647171352beb7a",
+  "checkpoint_seq": 4,
+  "previous_checkpoint_commit_sha": "e2f16d3c7ea220c4b4e33727efa52d6e716463d5",
   "knowledge_units": [
     {
       "id": "U1",
@@ -48,8 +48,11 @@
     {
       "id": "U5",
       "title": "编辑、库存预留、序列与跨资源恢复（第七、八节）",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "文档3方语义；库存5的两笔条件写与回滚，唯一预留/确认与到期两种次序，fencing epoch1/2，PG17序列回滚缺口与计数器；Outbox完整失败表、消费者原子去重，Saga状态/付款未知、补偿与对账",
+        "SQLite3.55.0 顺序模拟两个迁移先后、重复确认/释放实验通过；未运行外部支付/时钟或PG并发"
+      ]
     },
     {
       "id": "U6",
@@ -59,9 +62,8 @@
     }
   ],
   "pending_issues": [
-    "U5 库存预留、序列/跨资源恢复",
     "U6 全章面试/自测与验收"
   ],
-  "next_action": "下一步原位重写第七、八节，库存状态、fencing、序列、Outbox/Saga 并推演失败恢复。",
+  "next_action": "下一步完成第九至十二节，精确测试记录、面试追问、逐小节验收及来源/结构/链接/代码检查。",
   "final_review": "PENDING"
 }

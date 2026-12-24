@@ -693,56 +693,194 @@ with tempfile.TemporaryDirectory() as d:
 
 中间断言证明 A 后余额只变一次（9000/6000）、失败操作没有留下记录，B 才让总金额再移动 1000；不是 PostgreSQL 并发、SQLSTATE 或崩溃恢复保证的实测。
 
-## 七、库存、文档和高价值序列操作的不同选择
+## 七、库存、文档与高价值序列操作：从业务等待到短事务
 
-### 7.1 用户编辑文档：尊重用户意图
+### 7.1 文档编辑：区分用户等待与物理锁
 
-编辑持续几分钟时不能一直持数据库行锁。客户端带版本或 ETag，保存时乐观比较；冲突后展示差异，按领域规则合并或让用户确认。重试不是把旧全文覆盖到最新版本，尤其审批文件、合同和医疗记录不能静默“最后写入者胜”。
+编辑者从文档 v5 读到正文 X，用 10 分钟准备改为 X'。这段时间不能持数据库事务；他编辑时 B 提交正文 Y/v6。当 A 点击保存，条件 UPDATE ... WHERE version=5 影响零行；若用户确认基于 Y 的 Y'，以 v6 执行得到 v7。审批可能还依赖签字、附件和金额，这些关联数据应进入同一版本协议或其他同步机制。三方合并参考 4.2；变更有语义冲突时显示差异并要求确认。读期间普通 MVCC 快照即可；实时协同编辑需要操作合并等另一协议，version 不自动提供。
 
-版本检查只在保存时短暂运行，读取可通过普通快照；若还要协同实时编辑，那是另一种变更合并协议，不能因为加了 version 就声称支持协作编辑。
+### 7.2 单行扣减与库存预留的状态机
 
-### 7.2 库存热点：条件更新、排队与所有权
-
-只需库存不低于零，可优先原子条件更新并检查行数，不一定先 SELECT FOR UPDATE：
+设 S1 的 available=5，两个请求分别要 4 和 3。无需先 SELECT 后按旧值写回：
 
 ~~~sql
-UPDATE stock
-SET available = available - :quantity
+UPDATE stock SET available = available - :qty
 WHERE tenant_id = :tenant AND sku = :sku
-  AND :quantity > 0 AND available >= :quantity;
+  AND :qty > 0 AND available >= :qty;
 ~~~
 
-单行正确性不等于整个订单正确性；多个 SKU 与订单创建仍需合适事务，扣了库存却没建单不能无恢复地遗留。预留模式可建预留 ID、数量和到期状态，确认/释放用条件状态迁移，避免重复释放把库存加多。
+在 PG Read Committed 下，若先 4 成功并提交，库存变 1；等待中的 3 在最新行重新判断 available>=3 为假，零行，绝不能认为已扣。若先 3 提交，库存变 2，4 失败。未承诺哪个先取得锁。若改为先读 5，再分别写入绝对值 1、2 而不比较版本，后一覆盖前者，可能两单都承诺有货，总销量 7 > 5。CHECK(available>=0) 也拦不住后一方案，因为两个绝对值皆非负。
 
-极热 SKU 仍可能串行竞争。队列或分区所有权把同一键交给一个处理通道，能控制并发和削峰，但增加等待、故障接管、重复消息与所有权 fencing（隔离旧持有者）责任。仅用一个租约锁而无法拒绝旧持有者的迟到写入，可能在接管后出现双写。无论哪种模式，不能以排队受理等同最终有货。
+若客户需等待付款，数据库锁不应持续几十分钟。对库存引入 reservation(tenant_id,id,sku,qty,state,expires_at)；主键 (tenant_id,id)，qty>0，state 限 HELD/CONFIRMED/EXPIRED。HELD 表示已从可售库存扣除但尚未售出。设初始可售 5，R1 预留 2，创建 reservation 的唯一键仲裁和条件扣减在同一事务；失败回滚两项，同 ID 参数相同返回已有状态而不二次扣减，不同参数拒绝。成功后 available=3、R1=HELD。以下是到期后的状态转换的关键 SQL（字段均来自已授权、已验证的请求或持久记录）：
 
-### 7.3 小范围高价值操作：短悲观协调可更直接
+~~~sql
+-- 付款确认：业务政策是过期时刻之前才能确认，
+-- :now 为服务统一定义的判断时刻；检查操作时间与支付查证结果。
+UPDATE reservation SET state = 'CONFIRMED'
+WHERE tenant_id=:tenant AND id=:rid AND state='HELD'
+  AND expires_at > :now
+RETURNING sku,qty;
 
-发放某个唯一名额或变更少量高度关联记录，若冲突高而判断很短，先锁稳定协调记录再执行，可能比重复乐观失败更清晰。需要有界等待、统一顺序、数据库约束和审计，避免锁粒度扩大成全租户串行。
+-- 到期处理：在同一事务中进行以下两步
+UPDATE reservation SET state = 'EXPIRED'
+WHERE tenant_id=:tenant AND id=:rid AND state='HELD'
+  AND expires_at <= :now
+RETURNING sku,qty;
 
-若操作真正要求“序号连续无缺”，普通数据库序列不能自动满足，因为回滚等可能留空；应先澄清是否只是唯一且大致递增，还是法律/业务要求连续。更强的编号规则会增加串行化与恢复成本，不要把技术 ID 当业务承诺。
+-- 仅上一 UPDATE 返回一行时执行；sku/qty 取返回行，不取客户端数据
+UPDATE stock SET available = available + :returned_qty
+WHERE tenant_id=:tenant AND sku=:returned_sku;
+-- 影响行数必须为 1，失败回滚两步。
+~~~
+
+关键是两种迁移的状态前提都为 HELD，且一次终态变更与库存释放一起提交。以下是假设确认者在期限前、到期者在期限后尝试，各自时间判定满足条件，在竞争同一行时的两种结果：
+
+| 已提交迁移次序 | 后一迁移 | 最后状态 | 可售库存 |
+|---|---|---|---|
+| 确认先提交 | 到期 UPDATE 零行 | CONFIRMED | 3（已售 2） |
+| 到期先提交 | 确认 UPDATE 零行 | EXPIRED | 5（取消预留） |
+| 重复到期投递 | 第二次零行，不增加库存 | EXPIRED | 5（不是 7） |
+
+必须明确到期与确认的业务生效时间：这里条件取统一的判断时刻，若要求“实际成功提交时刻必须尚未到期”，单纯 UPDATE 的 time 条件不足，可能发生等待后迟交；需重新设计边界。需要跨时点核对的付款结果由状态机/对账处理；不要仅凭收到晚回调从 EXPIRED 改为 CONFIRMED，可能已卖给别人。跨多个 SKU 与建订单要审查同一事务或跨服务补偿；单行正确性不意味着整单都正确。
+
+实际运行的 SQLite 状态迁移实验（固定 S1 与预留数量，顺序模拟不同获胜次序，不验证期限时钟、并发锁和支付集成；生产 SQL 增加上述到期条件）：
+
+~~~python
+import sqlite3
+c = sqlite3.connect(':memory:', isolation_level=None)
+c.executescript("""
+CREATE TABLE stock(sku TEXT PRIMARY KEY, available INTEGER CHECK(available>=0));
+CREATE TABLE reservation(id TEXT PRIMARY KEY, sku TEXT, qty INTEGER CHECK(qty>0),
+    state TEXT CHECK(state IN ('HELD','CONFIRMED','EXPIRED')));
+INSERT INTO stock VALUES ('S1',5);
+""")
+def reserve(rid, qty):
+    c.execute("BEGIN")
+    try:
+        n = c.execute("INSERT INTO reservation VALUES (?,'S1',?,'HELD') "
+                      "ON CONFLICT(id) DO NOTHING",(rid,qty)).rowcount
+        if n == 0:
+            assert c.execute("SELECT qty FROM reservation WHERE id=?",
+                             (rid,)).fetchone() == (qty,)
+            c.commit()
+            return False
+        assert c.execute("UPDATE stock SET available=available-? "
+                         "WHERE sku='S1' AND available>=?",(qty,qty)).rowcount == 1
+        c.commit()
+        return True
+    except Exception:
+        c.rollback()
+        raise
+
+def transition(rid, new):
+    assert new in ('EXPIRED','CONFIRMED')
+    c.execute("BEGIN")
+    try:
+        row = c.execute("UPDATE reservation SET state=? WHERE id=? AND state='HELD' "
+                        "RETURNING sku,qty",(new,rid)).fetchone()
+        if row and new == 'EXPIRED':
+            sku,qty = row
+            assert c.execute("UPDATE stock SET available=available+? WHERE sku=?",
+                             (qty,sku)).rowcount == 1
+        c.commit()
+        return bool(row)
+    except Exception:
+        c.rollback()
+        raise
+
+assert reserve('R1',2) and not reserve('R1',2)
+assert transition('R1','EXPIRED')
+assert not transition('R1','EXPIRED') and not transition('R1','CONFIRMED')
+assert c.execute("SELECT available FROM stock").fetchone()==(5,)
+assert reserve('R2',2) and transition('R2','CONFIRMED')
+assert not transition('R2','EXPIRED')
+assert c.execute("SELECT available FROM stock").fetchone()==(3,)
+print(sqlite3.sqlite_version, 'expire-first=5, confirm-first=3; duplicate no-op')
+c.close()
+~~~
+
+实际输出：`3.55.0 expire-first=5, confirm-first=3; duplicate no-op`。
+
+### 7.3 极热 SKU 的所有权、fencing 与迟到写
+
+即使库存用原子条件更新，同一 SKU 仍竞争一个存储写点。在请求极多且需要受控排队时，可令同一 SKU 消息落到同一分区的一个处理者，减少应用同时重算与限速压力。入队不是已扣库存；回执区分等待、成功、无货。消费者可能重启、重复或重平衡，必须保留操作 ID，并有可由持久化资源验证的所有权 epoch（代次）。
+
+例：数据库库存协调行 epoch=1，worker A 获得租约但暂停；新 worker B 接管，把 epoch 在数据库中原子增加到 2 后才服务。库存初始100，B 持 token=2 扣10，变90。A 恢复并试图用 token=1 扣20：
+
+~~~sql
+UPDATE stock SET available = available - :qty
+WHERE tenant_id=:tenant AND sku=:sku AND owner_epoch=:token
+  AND :qty>0 AND available>=:qty;
+~~~
+
+A 返回零行，库存仍90。没有 epoch 条件，即使外部租约系统认为 A 已超时，A 的迟到 SQL 仍可执行，库存成70。fencing 是下游资源拒绝旧代次，不是仅检查 JVM 当前时间；接管必须安全地分配单调代次、原子记录，并让所有受保护写入口校验。相同 epoch 的重复业务消息仍需独立幂等键。分区方案增加队列延迟、积压与接管协议，若普通事务足以满足成功吞吐，先不增加这种复杂度。
+
+### 7.4 唯一编号、短悲观协调与连续序列
+
+普通序列（sequence）优化的是并发取唯一值。PostgreSQL 17 中 nextval 的分配不因事务回滚而撤回：
+
+~~~sql
+CREATE SEQUENCE receipt_seq START 101;
+-- T1
+BEGIN;
+SELECT nextval('receipt_seq'); -- 101
+ROLLBACK;
+-- T2
+SELECT nextval('receipt_seq'); -- 102
+~~~
+
+假设无其他调用、cache/default 等无额外消耗，101 仍形成空洞。冲突插入或故障也可能留下缺口，序列分配次序不等于提交次序。若需求只是技术唯一 ID，接受空洞；若需要同一业务范围内每个已提交凭证连续编号，则可维护 counter(tenant_id, next_no) 的稳定行。例如 next_no=101，事务执行 UPDATE counter SET next_no=next_no+1 WHERE tenant_id=7 RETURNING next_no-1（返回101），同事务插入唯一凭证；失败回滚 next_no=101，下一事务仍可用101。若前者成功，后者获得102。此设计强制按该租户编号串行，需要短事务、独立范围、唯一约束；只有严格事务覆盖所有编号和记录，且定义删除/作废为可审计保留时，才可保证已提交记录无内部缺口。先向外部披露101再回滚并重新分配可能违反业务承诺，外部发布在提交后进行，仍需可靠恢复。不能仅将 SQL 序列设置为 CACHE 1 就宣称无缺。
+
+同样的稳定协调行可发放一份唯一名额：先锁名额记录检查 UNUSED，更新 USED；第二个请求取得锁后发现 USED 返回业务拒绝。短而高价值、冲突率高的判定可用这种悲观协调，但别把全租户所有不相关事务都锁在一个全局计数器上。
 
 ## 八、跨系统边界：可靠发布、补偿与对账
 
-### 8.1 Outbox：避免数据库成功但事件丢失
+### 8.1 Outbox：先让业务效果与发布意图同生共死
 
-数据库提交订单后直接发 Kafka，进程可能在二者之间崩溃；先发 Kafka 再提交又可能产生没有订单的事件。Outbox 在同一本地事务写订单与待发消息，转发器持续投递并记录进度。
+假设订单 O1 在本地 DB 由 DRAFT 变为 ACCEPTED（待支付），事件 E1=OrderAccepted。直接写 DB 再发消息，二者之间崩溃，订单存在但订阅者永远不知；先发消息再写 DB，后者回滚时订阅者已看到假事件。事务内写两张表：
 
-若代理已收到消息但转发器尚未记成功时崩溃，会重发。因此消费者按稳定消息 ID 去重，并把去重记录与本地业务效果同事务提交。它缩小并可靠恢复发布窗口，不保证任意下游效果全局恰好一次。事务提交后的回调也不是持久 Outbox，进程可能在回调执行前消失。
+~~~sql
+BEGIN;
+UPDATE orders SET status='ACCEPTED', version=version+1
+WHERE id=101 AND status='DRAFT' AND version=8;
+-- 应用确认恰好一行；失败回滚，不插入事件。
+INSERT INTO outbox(event_id, aggregate_id, event_type, payload, sent)
+VALUES ('E1',101,'OrderAccepted','{"orderId":101}',false);
+COMMIT;
+~~~
 
-### 8.2 Saga：补偿是新的业务动作
+这里 outbox.event_id 为稳定唯一键；转发器从已提交 outbox 中取 sent=false 的事件并发送，收到 broker 确认后标记 sent=true（更新是另一个本地事务）。
 
-Saga 是把跨服务流程分成多个本地事务，每步成功推进状态，失败后按业务执行补偿。例如预留库存、授权支付、创建发货；支付失败可释放预留，已发货后则可能需要退货而不是简单删除订单。
+| 崩溃点 | orders / outbox | broker | 恢复 |
+|---|---|---|---|
+| 本地 COMMIT 前 | 两者均无已提交变更 | 无 E1 | 整事务重做 |
+| COMMIT 后、发送前 | ACCEPTED、E1 false | 无 E1 | 转发器补发 |
+| broker 收到 E1、sent 尚未提交 | ACCEPTED、E1 false | 有 E1 | 重发 E1，可能重复 |
+| sent=true 提交后 | ACCEPTED、E1 true | 已确认 E1 | 按发布协议结束 |
 
-补偿自身可能失败、重试或遇到并发，必须有操作 ID、持久步骤状态和人工处理入口。它不是数据库回滚，不保证中间状态从未被人看到。业务需要隔离这些状态，例如仅对已确认订单允许发货，并为重复与乱序的回调定义状态转换。
+消费者在自己的本地事务中 INSERT processed(consumer_id,event_id)（唯一键）并检查是否新插入，只在新插入时变更本地业务，二者同事务提交；然后确认 broker 消息。若消费者事务提交后 ACK 丢失，再收到 E1，去重键使效果不重复；若本地事务失败，去重记录也回滚，重投能重做。只在内存缓存去重或先单独提交 processed 再做业务都会产生失效窗口。调用外部支付不在此事务内，即使去重表成功也不能证明支付恰好一次。afterCommit 回调不是持久 outbox：提交后回调执行前进程可消失。更多发布协议与 CDC 见 [Transactional Outbox、CDC 与可靠事件发布](../../05-微服务架构/03-分布式数据一致性/03-Transactional-Outbox、CDC与可靠事件发布.md)。
 
-高价值流程要明确不可逆点：向外付款或发货后补偿可能有成本与时延，不能承诺“失败就恢复到从未发生”。选择最终一致前必须得到业务对中间状态与恢复时限的接受。
+### 8.2 Saga（长事务分步协调）：失败是可恢复的业务状态
 
-### 8.3 幂等与 Reconciliation：把遗漏和不确定收敛
+假设 O1 需预留 R1=2 件、支付 P1=1000 分、再安排发货。数据库只能原子提交每个服务的本地状态，不能用 JDBC rollback 撤销外部已经收款/发货。建立持久流程状态及每步操作 ID：
 
-幂等保护重复执行，对账（Reconciliation）比对权威记录并找出遗漏、漂移与结果未知。例如本地付款显示处理中，但支付机构已有成功流水，应按可信外部业务 ID查询并更新状态；不能仅凭客户端回调金额。
+| 状态 | 输入与动作 | 后续合法状态 |
+|---|---|---|
+| NEW | R1 预留成功 | RESERVED |
+| RESERVED | 记录支付操作 P1 并发出请求 | PENDING_PAYMENT |
+| PENDING_PAYMENT | 权威支付返回 P1 成功，确认 R1 | CONFIRMED（前提预留仍可确认） |
+| PENDING_PAYMENT | P1 明确失败，释放 R1 | CANCELLED |
+| PENDING_PAYMENT | 超时，无确定答案 | 继续 PENDING_PAYMENT / 待查证 |
+| PENDING_PAYMENT | P1 成功但 R1 已 EXPIRED | 待补偿，如使用独立退款 ID；不能盲目复售 |
+| CONFIRMED | 发货已提交 | SHIPPED；后续可能需退货而不是删除记录 |
 
-对账应有周期、差异分类、自动修复边界与审计。自动退款或补扣本身是新高风险写入，要有授权规则，不能把所有差异直接抹平。来源、重试、补偿和对账共同构成恢复闭环，而不只是列四个模式名。
+支付请求超时后不可自动认定未扣款并更换 P2 再扣，查权威支付记录或用 P1 幂等恢复；若库存保留有硬截止，到期后可能要退款而非发货。补偿也是新动作，可能重试或失败；例如 refund:P1 必须有稳定操作 ID，退款未知时保留 REFUND_PENDING 下次查询。只允许 CONFIRMED 状态产生发货，拒绝旧支付回调把已经进入退款流程的订单改回成功。补偿不消除已对外可见状态或已发生费用、时间；不可逆步骤要把风险显式表达为可人工处理的业务状态，而非虚假“全局回滚”。进一步见 [Saga 编排、事件协同与补偿事务](../../05-微服务架构/03-分布式数据一致性/02-Saga编排、事件协同与补偿事务.md)。
+
+### 8.3 Reconciliation（对账）：从漂移状态收敛到事实
+
+一次定时对账扫描超过处理时限的支付 P1，按商户/币种/金额/支付操作 ID 匹配支付机构的权威流水。例如本地 P1=PENDING_PAYMENT, amount=1000 CNY分，外部已成功同金额。这不是重新扣款的信号；应在授权范围内用条件状态迁移更新本地，再检查预留是否仍 HELD（否则进入补偿）。如果外部返回金额 900 或币种不同，是差异，应告警和人工查证，不能自动把本地金额改成外部值，也不能仅凭未认证回调认定成功。若外部暂未查到且存在最终一致查询延迟，记录查证时间与下一次查询，不把“暂未看到”当确凿失败。
+
+对账记录差异分类、账期/查询水位、下次重试及修复审计；设置可自动修复的边界，自动退款/补扣需独立授权和幂等。对重复消息，处理端去重；对遗漏事件，outbox 补发；对未知支付结果，按外部权威记录查证；对不可逆错误，补偿与人工。各机制覆盖不同故障，不相互替代。见 [幂等键、去重表与一致性校验](../../05-微服务架构/03-分布式数据一致性/05-幂等键、去重表与一致性校验.md)。
 
 ## 九、工程验证与排障：验证不变量而非只测方法返回
 
