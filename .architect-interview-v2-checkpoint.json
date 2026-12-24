@@ -1,0 +1,66 @@
+{
+  "quality_standard_id": "mechanism-scenario-v2",
+  "path": "04-Java后端架构/05-后端性能与可靠性/01-性能基线、压测、Profiling与瓶颈定位.md",
+  "base_commit_sha": "66fdb3a3f6571c522e3e1f97b26e710ac12959e5",
+  "base_blob_sha": "7cf8ad9e96eacdd09c7ee8391dff0b85a3c6adb0",
+  "draft_blob_sha": "7cf8ad9e96eacdd09c7ee8391dff0b85a3c6adb0",
+  "run_token": "v2-2026-12-24T08:36:35.388Z-ozpzx55it4g",
+  "lease_epoch": 21,
+  "checkpoint_seq": 1,
+  "previous_checkpoint_commit_sha": null,
+  "knowledge_units": [
+    {
+      "id": "U1",
+      "title": "可复现性能基线、业务口径、分位与资源度量",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U2",
+      "title": "开放/闭环负载、协调遗漏、Little定律、饱和和预算",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U3",
+      "title": "Load、Stress、Spike、Soak、Failover 实验设计与 k6",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U4",
+      "title": "CPU/wall/alloc/GC/heap/thread JFR与async-profiler机制及实验",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U5",
+      "title": "Trace、SQL计划、指标证据链、单一变更、Amdahl与微基准",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U6",
+      "title": "完整订单压测方案、故障定位、报告与回归验证",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U7",
+      "title": "面试、扫雷、官方来源与整章验收",
+      "status": "PENDING",
+      "checks": []
+    }
+  ],
+  "pending_issues": [
+    "可复现性能基线、业务口径、分位与资源度量",
+    "开放/闭环负载、协调遗漏、Little定律、饱和和预算",
+    "Load、Stress、Spike、Soak、Failover 实验设计与 k6",
+    "CPU/wall/alloc/GC/heap/thread JFR与async-profiler机制及实验",
+    "Trace、SQL计划、指标证据链、单一变更、Amdahl与微基准",
+    "完整订单压测方案、故障定位、报告与回归验证",
+    "面试、扫雷、官方来源与整章验收"
+  ],
+  "next_action": "可复现性能基线、业务口径、分位与资源度量",
+  "final_review": "PENDING"
+}
