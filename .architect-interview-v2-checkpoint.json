@@ -3,11 +3,11 @@
   "path": "04-Java后端架构/04-数据与持久化/05-SQL、NoSQL、搜索引擎与向量数据库选型.md",
   "base_commit_sha": "2e6765935adff1f6be0197c02dc93354ef5ff4a5",
   "base_blob_sha": "20b78f2a483b14d11646eb60ecc3ba33dc94430d",
-  "draft_blob_sha": "210067c8379e6b0bc5e07081c93e0be84bfec32a",
+  "draft_blob_sha": "af8c49f058a226a9ee20afafe20551c943333cbd",
   "run_token": "v2-2026-12-24T06:32:52.630Z-2ply9sbvf9x",
   "lease_epoch": 20,
-  "checkpoint_seq": 2,
-  "previous_checkpoint_commit_sha": "b2c45310fec109ab50ef93a82301826690180ef0",
+  "checkpoint_seq": 3,
+  "previous_checkpoint_commit_sha": "be9feeaa9492c3e7c6c98a7f3199124e63d9cbf5",
   "knowledge_units": [
     {
       "id": "U1",
@@ -30,14 +30,20 @@
     {
       "id": "U3",
       "title": "Wide-column、LSM、时间序列与保留",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "Cassandra官方查询模型/存储引擎/tombstone核验：复合分区键、聚簇排序、LSM、删标及迟到时间窗推演；CQL未运行",
+        "原始容量计算、聚合权重/迟到、标签基数、保留验证"
+      ]
     },
     {
       "id": "U4",
       "title": "倒排索引、mapping、查询、分面、可见性",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "ES8.19官方match/nested/refresh/pagination；倒排词项位置、AND/OR、mapping、分面、PIT、refresh/CDC时序推演",
+        "SQLite FTS5 3.55.0 实测AND/OR及租户分面；不是ES集成验证"
+      ]
     },
     {
       "id": "U5",
@@ -59,12 +65,10 @@
     }
   ],
   "pending_issues": [
-    "U3 宽列与时序",
-    "U4 搜索",
     "U5 向量",
     "U6 组合选型",
     "U7 完整验收"
   ],
-  "next_action": "整改宽列与时序、搜索",
+  "next_action": "整改向量与组合选型",
   "final_review": "PENDING"
 }
