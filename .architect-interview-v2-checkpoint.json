@@ -1,0 +1,66 @@
+{
+  "quality_standard_id": "mechanism-scenario-v2",
+  "path": "04-Java后端架构/04-数据与持久化/02-索引、执行计划、锁、隔离级别与死锁.md",
+  "base_commit_sha": "35f2d0bdb35bd51c90f5d1a6b913663b38901f15",
+  "base_blob_sha": "feb5f3418ee33c91445b95f21598034311cc5a79",
+  "draft_blob_sha": "feb5f3418ee33c91445b95f21598034311cc5a79",
+  "run_token": "v2-2026-12-24T00:36:09.128Z-9k5a25jfr6n",
+  "lease_epoch": 17,
+  "checkpoint_seq": 1,
+  "previous_checkpoint_commit_sha": null,
+  "knowledge_units": [
+    {
+      "id": "U1",
+      "title": "请求延迟分解、B-tree 结构与复合索引（一/二.1–2.2）",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U2",
+      "title": "覆盖、可索引性、部分索引与写/建索引代价（二.3–2.4）",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U3",
+      "title": "计划节点、估计/实际、统计、Join 与可运行查询（第三节/7.1）",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U4",
+      "title": "MVCC、锁、PG/MySQL差异、行/范围竞争（第四节）",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U5",
+      "title": "隔离级别、异常、写偏差与防护（第五节）",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U6",
+      "title": "死锁、重试、阻塞链和架构选型（六/7.2–7.3/八）",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U7",
+      "title": "面试、扫雷、来源、验证及整章逐节验收（九–十二）",
+      "status": "PENDING",
+      "checks": []
+    }
+  ],
+  "pending_issues": [
+    "请求延迟分解、B-tree 结构与复合索引（一/二.1–2.2）",
+    "覆盖、可索引性、部分索引与写/建索引代价（二.3–2.4）",
+    "计划节点、估计/实际、统计、Join 与可运行查询（第三节/7.1）",
+    "MVCC、锁、PG/MySQL差异、行/范围竞争（第四节）",
+    "隔离级别、异常、写偏差与防护（第五节）",
+    "死锁、重试、阻塞链和架构选型（六/7.2–7.3/八）",
+    "面试、扫雷、来源、验证及整章逐节验收（九–十二）"
+  ],
+  "next_action": "先完成第一/第二节索引机制、参数例与SQLite可验证实验。",
+  "final_review": "PENDING"
+}
