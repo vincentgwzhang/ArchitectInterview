@@ -1,0 +1,66 @@
+{
+  "quality_standard_id": "mechanism-scenario-v2",
+  "path": "04-Java后端架构/05-后端性能与可靠性/02-连接池、线程池、批处理与背压.md",
+  "base_commit_sha": "599488e411c918ba64da1f59faffedb4e07d707c",
+  "base_blob_sha": "8a44f5f3240adff396bcc18d8afe065d9217accc",
+  "draft_blob_sha": "8a44f5f3240adff396bcc18d8afe065d9217accc",
+  "run_token": "v2-2026-12-24T10:30:38.134Z-ssb0jopqexp",
+  "lease_epoch": 22,
+  "checkpoint_seq": 1,
+  "previous_checkpoint_commit_sha": null,
+  "knowledge_units": [
+    {
+      "id": "U1",
+      "title": "有界资源、Little与排队时间/字节预算",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U2",
+      "title": "JDBC/Hikari/HTTP连接池、申请持有归还、事务饥饿及集群预算",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U3",
+      "title": "线程池准入、拒绝及Future生命周期、饥饿与停机",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U4",
+      "title": "批次形成与流控、JDBC失败语义、Kafka聚合与可恢复进度",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U5",
+      "title": "限并发与Semaphore生命周期、Reactive Demand、消息积压与反馈",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U6",
+      "title": "截止时间、端到端过载与恢复、指标排障",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U7",
+      "title": "完整面试与答案、官方版本、实测与整章验收",
+      "status": "PENDING",
+      "checks": []
+    }
+  ],
+  "pending_issues": [
+    "有界资源、Little与排队时间/字节预算",
+    "JDBC/Hikari/HTTP连接池、申请持有归还、事务饥饿及集群预算",
+    "线程池准入、拒绝及Future生命周期、饥饿与停机",
+    "批次形成与流控、JDBC失败语义、Kafka聚合与可恢复进度",
+    "限并发与Semaphore生命周期、Reactive Demand、消息积压与反馈",
+    "截止时间、端到端过载与恢复、指标排障",
+    "完整面试与答案、官方版本、实测与整章验收"
+  ],
+  "next_action": "先改写有界资源及连接池",
+  "final_review": "PENDING"
+}
