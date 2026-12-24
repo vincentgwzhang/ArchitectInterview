@@ -3,11 +3,11 @@
   "path": "04-Java后端架构/04-数据与持久化/02-索引、执行计划、锁、隔离级别与死锁.md",
   "base_commit_sha": "35f2d0bdb35bd51c90f5d1a6b913663b38901f15",
   "base_blob_sha": "feb5f3418ee33c91445b95f21598034311cc5a79",
-  "draft_blob_sha": "0e9e87aead4b130bde0e523d226dc118286b072f",
+  "draft_blob_sha": "50a78e5f04ca3dd62ddd879839fe5556b433af6a",
   "run_token": "v2-2026-12-24T00:36:09.128Z-9k5a25jfr6n",
   "lease_epoch": 17,
-  "checkpoint_seq": 2,
-  "previous_checkpoint_commit_sha": "0a576dbbb54911b7f4eb631c4bf2a1ab1ad0a990",
+  "checkpoint_seq": 3,
+  "previous_checkpoint_commit_sha": "d9044c90253ff6e42d03ad344efbed5b2c515f95",
   "knowledge_units": [
     {
       "id": "U1",
@@ -30,14 +30,20 @@
     {
       "id": "U3",
       "title": "计划节点、估计/实际、统计、Join 与可运行查询（第三节/7.1）",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "PG17 官方计划/统计/prepare/内存文档核验",
+        "SQLite 3.55.0 十万行索引前后计划、同50行输出实测"
+      ]
     },
     {
       "id": "U4",
       "title": "MVCC、锁、PG/MySQL差异、行/范围竞争（第四节）",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "PG17、MySQL8.4 官方 MVCC/锁文档核验",
+        "SQLite WAL 双连接读快照 100/100/80、条件扣库存提交与回滚实测；不等价于 PG/MySQL 行锁"
+      ]
     },
     {
       "id": "U5",
@@ -59,12 +65,10 @@
     }
   ],
   "pending_issues": [
-    "U3 计划与查询实验",
-    "U4 MVCC/锁",
-    "U5 隔离/写偏差",
+    "U5 隔离级别、写偏差与更新竞态",
     "U6 死锁、诊断和选型",
     "U7 面试/自测和最终审查"
   ],
-  "next_action": "下一步第三节与7.1，实际计划字段、基数估计与Join，构造输入及SQL实验。",
+  "next_action": "下一步原位重写第5节，使用确定双会话时序解释隔离异常与重试，再完成死锁、诊断以及全章验收。",
   "final_review": "PENDING"
 }
