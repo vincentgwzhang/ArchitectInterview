@@ -2562,8 +2562,16 @@
       "10-面试冲刺与检查清单/04-面试前最终检查/04-准备简洁、量化且诚实的项目答案.md",
       "10-面试冲刺与检查清单/04-面试前最终检查/05-保留时间反问架构挑战、团队职责与成功标准.md"
     ],
-    "active": null,
-    "lease_epoch": 18,
+    "active": {
+      "path": "04-Java后端架构/04-数据与持久化/04-Redis缓存模式、缓存穿透、击穿与雪崩.md",
+      "base_commit_sha": "29a2f09e505cd9f918afb65aa7b9872d3823c19d",
+      "base_blob_sha": "d7797d36ceceb8c49a265e7b8eff29d40cfc857a",
+      "wip_branch": "architect-interview/v2-wip/5ee371119d946877",
+      "run_token": "v2-2026-12-24T04:27:25.497Z-uese568ju6h",
+      "lease_epoch": 19,
+      "lease_until": "2026-12-24T04:42:25.497Z"
+    },
+    "lease_epoch": 19,
     "lease_duration_seconds": 900,
     "lease_renew_interval_seconds": 300,
     "reviews": {
