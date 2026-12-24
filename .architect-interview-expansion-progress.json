@@ -2562,17 +2562,7 @@
       "10-面试冲刺与检查清单/04-面试前最终检查/04-准备简洁、量化且诚实的项目答案.md",
       "10-面试冲刺与检查清单/04-面试前最终检查/05-保留时间反问架构挑战、团队职责与成功标准.md"
     ],
-    "active": {
-      "path": "04-Java后端架构/05-后端性能与可靠性/01-性能基线、压测、Profiling与瓶颈定位.md",
-      "base_commit_sha": "66fdb3a3f6571c522e3e1f97b26e710ac12959e5",
-      "base_blob_sha": "7cf8ad9e96eacdd09c7ee8391dff0b85a3c6adb0",
-      "wip_branch": "architect-interview/v2-wip/0d3192dbf10f86e1",
-      "run_token": "v2-2026-12-24T08:36:35.388Z-ozpzx55it4g",
-      "lease_epoch": 21,
-      "lease_until": "2026-12-24T09:08:53.611Z",
-      "last_checkpoint_commit_sha": "742b3e3309036a6ded8ac3ac8848c0ef6a0a44f3",
-      "last_checkpoint_seq": 5
-    },
+    "active": null,
     "lease_epoch": 21,
     "lease_duration_seconds": 900,
     "lease_renew_interval_seconds": 300,
@@ -3219,6 +3209,34 @@
         ],
         "commit_sha": null,
         "checkpoint_commit_sha": "99476c8ee2d050d0116f142cd525b2baf9e57f7e"
+      },
+      "04-Java后端架构/05-后端性能与可靠性/01-性能基线、压测、Profiling与瓶颈定位.md": {
+        "path": "04-Java后端架构/05-后端性能与可靠性/01-性能基线、压测、Profiling与瓶颈定位.md",
+        "status": "REWRITTEN",
+        "quality_standard_id": "mechanism-scenario-v2",
+        "reviewed_at": "2026-12-24T08:54:32.332Z",
+        "base_blob_sha": "7cf8ad9e96eacdd09c7ee8391dff0b85a3c6adb0",
+        "content_blob_sha": "460159c94ce1580c3b517fac961377ed7f14582e",
+        "coverage": [
+          "可复现性能基线、业务口径、分位与资源度量",
+          "开放/闭环负载、协调遗漏、Little定律、饱和和预算",
+          "Load、Stress、Spike、Soak、Failover 实验设计与 k6",
+          "CPU/wall/alloc/GC/heap/thread JFR与async-profiler机制及实验",
+          "Trace、SQL计划、指标证据链、单一变更、Amdahl与微基准",
+          "完整订单压测方案、故障定位、报告与回归验证",
+          "面试、扫雷、官方来源与整章验收"
+        ],
+        "checks": [
+          "原位重写基线、统计口径、分位聚合、直方图与资源配额；Python验证分位与聚合",
+          "开放/闭环、协调遗漏、Little定律、排队、CPU预算与超时；Python验证暂停模型与容量预算",
+          "五类实验变量、突刺和故障容量缺口、k6 调度与业务校验；k6未安装，静态检查并核对官方文档",
+          "CPU/wall/alloc/GC/heap/thread工具与证据边界；OpenJDK 21.0.13.1实跑ThreadMXBean和JFR monitor实验成功；CLI仅示意",
+          "并发trace关键路径、N+1、PostgreSQL计划边界；SQLite 3.55.0执行前后索引计划返回结果一致；Amdahl与JMH边界",
+          "订单1500/s案例完整口径、两轮虚构可证伪实验、CPU单位核对、生成端自证与回归验证",
+          "逐节验收U1–U6全部原主题；5组连续追问+13道有推理自测；核验JDK21、async-profiler v4.2、JMH 1.37、k6官方接口、Prometheus classic、PG17、SQLite与cgroup资料；从最终Markdown提取两段Python和Java原样复跑成功、核对算术；32个围栏配对、标题无重复、相对链接均存在；未运行工具和虚构数据明确标注"
+        ],
+        "commit_sha": null,
+        "checkpoint_commit_sha": "742b3e3309036a6ded8ac3ac8848c0ef6a0a44f3"
       }
     },
     "checkpoint_protocol": {
