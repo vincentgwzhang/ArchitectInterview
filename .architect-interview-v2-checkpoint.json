@@ -3,11 +3,11 @@
   "path": "04-Java后端架构/04-数据与持久化/02-索引、执行计划、锁、隔离级别与死锁.md",
   "base_commit_sha": "35f2d0bdb35bd51c90f5d1a6b913663b38901f15",
   "base_blob_sha": "feb5f3418ee33c91445b95f21598034311cc5a79",
-  "draft_blob_sha": "50a78e5f04ca3dd62ddd879839fe5556b433af6a",
+  "draft_blob_sha": "5bf9687bc9b001d14a2da0c033845eac7706894d",
   "run_token": "v2-2026-12-24T00:36:09.128Z-9k5a25jfr6n",
   "lease_epoch": 17,
-  "checkpoint_seq": 3,
-  "previous_checkpoint_commit_sha": "d9044c90253ff6e42d03ad344efbed5b2c515f95",
+  "checkpoint_seq": 4,
+  "previous_checkpoint_commit_sha": "73cbbbe8b45aaf6c4e3276fe9f2315658fa6d499",
   "knowledge_units": [
     {
       "id": "U1",
@@ -48,14 +48,20 @@
     {
       "id": "U5",
       "title": "隔离级别、异常、写偏差与防护（第五节）",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "PG17 RC/RR/Serializable、MySQL8.4 RR/RC 对照；双会话异常、丢失更新、写偏差与共同父记录协议推演",
+        "Python3.12.16 串行排列与独立快照写集合逻辑测试通过(1 versus 0)，PG SSI/失败码实验未运行；官方文档核验"
+      ]
     },
     {
       "id": "U6",
       "title": "死锁、重试、阻塞链和架构选型（六/7.2–7.3/八）",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "锁等待图与双会话死锁、超时/SQLSTATE、完整事务重试与提交未知、阻塞链和指标具体推演；PG 17 官方文档核验",
+        "锁占用与连接预算示意计算、同目录事务章节链接确认；本地无 PG/MySQL 服务，死锁/诊断命令仅静态核查"
+      ]
     },
     {
       "id": "U7",
@@ -65,10 +71,8 @@
     }
   ],
   "pending_issues": [
-    "U5 隔离级别、写偏差与更新竞态",
-    "U6 死锁、诊断和选型",
-    "U7 面试/自测和最终审查"
+    "U7 面试/自测、运行证据、来源与章节全量验收"
   ],
-  "next_action": "下一步原位重写第5节，使用确定双会话时序解释隔离异常与重试，再完成死锁、诊断以及全章验收。",
+  "next_action": "下一步完善第九、十、十一、十二节；逐节复核全文及链接/围栏/示例，再提交默认分支。",
   "final_review": "PENDING"
 }
