@@ -3,23 +3,27 @@
   "path": "04-Java后端架构/05-后端性能与可靠性/02-连接池、线程池、批处理与背压.md",
   "base_commit_sha": "599488e411c918ba64da1f59faffedb4e07d707c",
   "base_blob_sha": "8a44f5f3240adff396bcc18d8afe065d9217accc",
-  "draft_blob_sha": "8a44f5f3240adff396bcc18d8afe065d9217accc",
+  "draft_blob_sha": "49b7215fc9555e69164e21d1da6ca38f9d4ffe12",
   "run_token": "v2-2026-12-24T10:30:38.134Z-ssb0jopqexp",
   "lease_epoch": 22,
-  "checkpoint_seq": 1,
-  "previous_checkpoint_commit_sha": null,
+  "checkpoint_seq": 2,
+  "previous_checkpoint_commit_sha": "a9a96a1aed1d6514a7515c3d36e84736acca6fa4",
   "knowledge_units": [
     {
       "id": "U1",
       "title": "有界资源、Little与排队时间/字节预算",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "用统一边界推导Little、净积压、内存字节与队列时限；Python算术实测"
+      ]
     },
     {
       "id": "U2",
       "title": "JDBC/Hikari/HTTP连接池、申请持有归还、事务饥饿及集群预算",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "连接状态与HikariCP 5.1.0 README/ProxyConnection源码核验，JDBC 21 API，具体池时序、嵌套事务饥饿、滚动发布和HTTP连接/流边界；未连接真实池"
+      ]
     },
     {
       "id": "U3",
@@ -53,14 +57,12 @@
     }
   ],
   "pending_issues": [
-    "有界资源、Little与排队时间/字节预算",
-    "JDBC/Hikari/HTTP连接池、申请持有归还、事务饥饿及集群预算",
-    "线程池准入、拒绝及Future生命周期、饥饿与停机",
-    "批次形成与流控、JDBC失败语义、Kafka聚合与可恢复进度",
-    "限并发与Semaphore生命周期、Reactive Demand、消息积压与反馈",
-    "截止时间、端到端过载与恢复、指标排障",
-    "完整面试与答案、官方版本、实测与整章验收"
+    "U3 线程池",
+    "U4 批处理",
+    "U5 背压",
+    "U6 端到端与观测",
+    "U7 逐节验收"
   ],
-  "next_action": "先改写有界资源及连接池",
+  "next_action": "整改ThreadPoolExecutor接收、拒绝及Future/关闭实验",
   "final_review": "PENDING"
 }
