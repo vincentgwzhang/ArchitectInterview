@@ -2562,17 +2562,7 @@
       "10-面试冲刺与检查清单/04-面试前最终检查/04-准备简洁、量化且诚实的项目答案.md",
       "10-面试冲刺与检查清单/04-面试前最终检查/05-保留时间反问架构挑战、团队职责与成功标准.md"
     ],
-    "active": {
-      "path": "04-Java后端架构/04-数据与持久化/03-ACID、事务边界、乐观锁与悲观锁.md",
-      "base_commit_sha": "4e17699822ea5437e36cfc361bf124c45821e001",
-      "base_blob_sha": "c2428b0bbe0be6ef0d2b9158fbe9131385b30cae",
-      "wip_branch": "architect-interview/v2-wip/1d423e362689e994",
-      "run_token": "v2-2026-12-24T02:32:57.963Z-8riqt4pgm36",
-      "lease_epoch": 18,
-      "lease_until": "2026-12-24T03:05:22.467Z",
-      "last_checkpoint_commit_sha": "6a9d9849a72b670b75cbdd3abac32490792a4c97",
-      "last_checkpoint_seq": 5
-    },
+    "active": null,
     "lease_epoch": 18,
     "lease_duration_seconds": 900,
     "lease_renew_interval_seconds": 300,
@@ -3115,6 +3105,39 @@
         ],
         "commit_sha": null,
         "checkpoint_commit_sha": "c90f43efb27207c11c37d926a76a32be0c8df454"
+      },
+      "04-Java后端架构/04-数据与持久化/03-ACID、事务边界、乐观锁与悲观锁.md": {
+        "path": "04-Java后端架构/04-数据与持久化/03-ACID、事务边界、乐观锁与悲观锁.md",
+        "status": "REWRITTEN",
+        "quality_standard_id": "mechanism-scenario-v2",
+        "reviewed_at": "2026-12-24T02:50:55.198Z",
+        "base_blob_sha": "c2428b0bbe0be6ef0d2b9158fbe9131385b30cae",
+        "content_blob_sha": "573b37b96c4ae11a84fc32cdb02fb9ea92cea084",
+        "coverage": [
+          "ACID、WAL、约束、savepoint 与隔离边界（第一节）",
+          "事务生命周期、JDBC/Spring/JPA 边界，提交未知与取消（第二、三节）",
+          "乐观/悲观锁 CAS、JPA API、冲突与失效窗口（第四、五节）",
+          "同库双账户转账、幂等与异常恢复（第六节）",
+          "编辑、库存预留、序列与跨资源恢复（第七、八节）",
+          "安全实验、排障、面试追问、自测、全章验收（九至十二节）"
+        ],
+        "checks": [
+          "100/50双连接转账原子边界、保存点、延迟FK、跨行不变量、PG隔离场景及WAL LSN/同步配置/RPO，PG17官方核验",
+          "SQLite3.55.0实际局部/全回滚、延迟FK提交失败实验通过，PG机制未实跑",
+          "JDBC21物理连接、autoCommit切换、执行/flush/commit/ACK、未知结果分类；Spring6.2代理/REQUIRED/REQUIRES_NEW/NESTED/rollback-only/checked异常、线程与资源边界、deadline场景",
+          "JDBC/Spring/JPA官方规范核验，Java示例静查未集成运行，已核验章节链接",
+          "PG17 Read Committed/Repeatable Read 版本8/9、ABA、三方合并、HTTP If-Match、JPA3.2托管/脱管/DTO、bulk、聚合边界与锁提示；锁等待/顺序/超时和反例",
+          "SQLite3.55.0 两连接 CAS 实际通过，JPA和PG行锁静态核验未运行",
+          "同租户同币种操作表、主键仲裁、独立语句快照、固定锁序、两条更新与回滚/未知恢复、乐观变体",
+          "SQLite3.55.0 双线程同ID、重复、参数冲突、扣款后回滚、余额不足/目标缺失和不同ID实际断言通过；非PG行锁实验",
+          "文档3方语义；库存5的两笔条件写与回滚，唯一预留/确认与到期两种次序，fencing epoch1/2，PG17序列回滚缺口与计数器；Outbox完整失败表、消费者原子去重，Saga状态/付款未知、补偿与对账",
+          "SQLite3.55.0 顺序模拟两个迁移先后、重复确认/释放实验通过；未运行外部支付/时钟或PG并发",
+          "逐节核查原12节/全部原主题；对象、具体状态/参数/API、并发与失败边界、机制驱动选型；5组面试及15层追问、14道有答案的扫雷自测",
+          "正文4个完整Python围栏重新执行均通过（SQLite3.55.0 / Python3.12.16），OpenJDK21.0.13.1 原JDBC片段代理桩编译运行、成功/零行/commit异常调用序列断言通过；PG/JPA/Spring真实集成与外部故障明确未运行",
+          "1个一级标题、12主节、30个围栏闭合、7处相对链接（6个唯一路径）均存在、23个一手来源链接，长段落无完全重复；章节边界和原正确知识保留；审查修正 JDBC/JPA API 与示例表假设"
+        ],
+        "commit_sha": null,
+        "checkpoint_commit_sha": "6a9d9849a72b670b75cbdd3abac32490792a4c97"
       }
     },
     "checkpoint_protocol": {
