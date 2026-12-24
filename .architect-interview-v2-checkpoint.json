@@ -3,11 +3,11 @@
   "path": "04-Java后端架构/04-数据与持久化/04-Redis缓存模式、缓存穿透、击穿与雪崩.md",
   "base_commit_sha": "29a2f09e505cd9f918afb65aa7b9872d3823c19d",
   "base_blob_sha": "d7797d36ceceb8c49a265e7b8eff29d40cfc857a",
-  "draft_blob_sha": "bb20ba5b83430bb48a7195aea2d9333b815ad117",
+  "draft_blob_sha": "bba39b45153ba5dbe36da1781d7dfcec912ae720",
   "run_token": "v2-2026-12-24T04:27:25.497Z-uese568ju6h",
   "lease_epoch": 19,
-  "checkpoint_seq": 4,
-  "previous_checkpoint_commit_sha": "bb6ba1fc2edb64533da5bae962b4a65b23e578a1",
+  "checkpoint_seq": 5,
+  "previous_checkpoint_commit_sha": "f193306346e5dcfd8885e8a83c03554d14d52a2c",
   "knowledge_units": [
     {
       "id": "U1",
@@ -33,7 +33,7 @@
       "status": "COMPLETED",
       "checks": [
         "同键1000请求/20实例，map future所有权、等待隔离与失败清理，executor有界/拒绝与停机语义；跨实例double check、租约超时竞争、逻辑过期240/300与后台刷新",
-        "OpenJDK21.0.13.1源文件实际执行，重叠等待视图共享1次加载、取消/超时隔离、拒绝及失败重试通过，未接真实Redis/DB"
+        "OpenJDK21.0.13.1真实线程池，重叠等待视图共享1次加载、取消/超时隔离、拒绝及失败重试通过；新增8个并发线程同键barrier竞争实测1次loader，未接真实Redis/DB"
       ]
     },
     {
@@ -58,13 +58,15 @@
     {
       "id": "U6",
       "title": "排障、面试、自测、实测与整章验收（九至十二）",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "逐节核对原12节所有正确主题、命令/API/对象、具体状态/参数/并发/失败边界，6组面试练习及18个连续追问，18道含推理的自测，章节边界与选型、诊断及安全实验计划",
+        "最终正文4个Python3.12.16围栏全部重新执行通过（版本水位、Bloom、限速与并发模型、owner/fence）；Java21.0.13.1原完整单文件重新执行，失败/取消/8并发断言通过；Redis/Lua/Bloom/PG真实服务及failover/压测未执行明示",
+        "1一级标题12主节35小节24个围栏全部闭合，4个仓库交叉路径存在，28个一手来源按Redis7.x/Java21/PG17适用版本核验，长段落无完全重复，修订示例健康代次及L1软硬期限"
+      ]
     }
   ],
-  "pending_issues": [
-    "U6 全章面试、自测与验收"
-  ],
-  "next_action": "下一步第九至十二节，诊断命令、实际实验记录、连续面试问题与完整自测、全章验收。",
-  "final_review": "PENDING"
+  "pending_issues": [],
+  "next_action": "整章通过，发布前重新核验默认HEAD、lease、AGENTS、原blob以及WIP checkpoint。",
+  "final_review": "PASSED"
 }
