@@ -2562,17 +2562,7 @@
       "10-面试冲刺与检查清单/04-面试前最终检查/04-准备简洁、量化且诚实的项目答案.md",
       "10-面试冲刺与检查清单/04-面试前最终检查/05-保留时间反问架构挑战、团队职责与成功标准.md"
     ],
-    "active": {
-      "path": "04-Java后端架构/04-数据与持久化/05-SQL、NoSQL、搜索引擎与向量数据库选型.md",
-      "base_commit_sha": "2e6765935adff1f6be0197c02dc93354ef5ff4a5",
-      "base_blob_sha": "20b78f2a483b14d11646eb60ecc3ba33dc94430d",
-      "wip_branch": "architect-interview/v2-wip/02c829e30cc67022",
-      "run_token": "v2-2026-12-24T06:32:52.630Z-2ply9sbvf9x",
-      "lease_epoch": 20,
-      "lease_until": "2026-12-24T07:04:04.024Z",
-      "last_checkpoint_commit_sha": "99476c8ee2d050d0116f142cd525b2baf9e57f7e",
-      "last_checkpoint_seq": 5
-    },
+    "active": null,
     "lease_epoch": 20,
     "lease_duration_seconds": 900,
     "lease_renew_interval_seconds": 300,
@@ -3182,6 +3172,43 @@
         ],
         "commit_sha": null,
         "checkpoint_commit_sha": "2ab97ee46896a68555faf84d8520f6559d098024"
+      },
+      "04-Java后端架构/04-数据与持久化/05-SQL、NoSQL、搜索引擎与向量数据库选型.md": {
+        "path": "04-Java后端架构/04-数据与持久化/05-SQL、NoSQL、搜索引擎与向量数据库选型.md",
+        "status": "REWRITTEN",
+        "quality_standard_id": "mechanism-scenario-v2",
+        "reviewed_at": "2026-12-24T06:49:44.335Z",
+        "base_blob_sha": "20b78f2a483b14d11646eb60ecc3ba33dc94430d",
+        "content_blob_sha": "8d0e726e3eb9e52a00efdc35f3bfc566938e80cc",
+        "coverage": [
+          "访问契约、SQL约束、查询和扩展边界",
+          "Key-value、分区键、文档建模和Schema演进",
+          "Wide-column、LSM、时间序列与保留",
+          "倒排索引、mapping、查询、分面、可见性",
+          "距离、Exact/ANN、过滤、模型版本及评估",
+          "多存储一致性、重建、选型和TCO",
+          "面试追问、自测、来源和整章验收"
+        ],
+        "checks": [
+          "SQLite 3.55.0 实测CHECK失败回滚、UNIQUE、游标与索引计划；PG17约束及有序索引一手文档核验，PG并发仅推演",
+          "访问契约、读写数量、Join、复制和分区边界",
+          "DynamoDB官方Query/Condition/读一致性；MongoDB 8.0 embedding/reference/事务边界核验",
+          "具体键表、过滤分页、条件更新、四桶归并、Schema版本转换和权限推演；云服务未执行",
+          "Cassandra官方查询模型/存储引擎/tombstone核验：复合分区键、聚簇排序、LSM、删标及迟到时间窗推演；CQL未运行",
+          "原始容量计算、聚合权重/迟到、标签基数、保留验证",
+          "ES8.19官方match/nested/refresh/pagination；倒排词项位置、AND/OR、mapping、分面、PIT、refresh/CDC时序推演",
+          "SQLite FTS5 3.55.0 实测AND/OR及租户分面；不是ES集成验证",
+          "pgvector v0.8.0 官方README通过GitHub读取，核验距离操作符、HNSW/IVFFlat、SET LOCAL、过滤及iterative_scan边界",
+          "Python 3.12.16验证余弦排序及租户top3/top4过滤反例；未运行实际向量索引",
+          "模型/切分版本、授权、容量、召回/precision/MRR与混合排序机制",
+          "Python模拟版本拒旧、删除标记以及重放，验证12,11,12,13删,12不复活；不是分布式集成测试",
+          "双写、outbox/CDC故障、snapshot水位、重建预算、别名切换、TCO及具体验收门槛",
+          "整章12个正文段落及原主题全覆盖审查，8组面试追问、14项扫雷均有结论与推理；边界与反例一致",
+          "18个围栏配对、JSON块解析、3个仓库跨章链接存在、官方来源版本核验；Python合并实验实际执行成功",
+          "如实区分SQLite/算术/顺序模型与未执行的PG、Mongo、DynamoDB、Cassandra、ES、pgvector集群和性能测试；无模型服务/费用调用"
+        ],
+        "commit_sha": null,
+        "checkpoint_commit_sha": "99476c8ee2d050d0116f142cd525b2baf9e57f7e"
       }
     },
     "checkpoint_protocol": {
