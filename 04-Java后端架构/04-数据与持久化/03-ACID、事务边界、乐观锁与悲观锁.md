@@ -89,7 +89,7 @@ ACID 的 C 不等于分布式一致性模型里的 Linearizability（线性一�
 
 ### 1.4 Isolation（隔离性）：保护的不是所有业务规则，而是允许的并发行为
 
-前章 [索引、执行计划、锁、隔离级别与死锁](02-索引、执行计划、锁、隔离级别与死锁.md) 有 PG17 与 MySQL8.4 两会话详细实验。本章从事务边界看：假设 T1 第一次读余额100，T2 提交改成80，T1 再读。
+前章 [索引、执行计划、锁、隔离级别与死锁](02-索引、执行计划、锁、隔离级别与死锁.md) 有 PG17 与 MySQL8.4 两会话详细推演及实验步骤。本章从事务边界看：假设 T1 第一次读余额100，T2 提交改成80，T1 再读。
 
 | PG17 隔离级别 | T1 第二次普通 SELECT | T1 再写同一行 | 是否自动保护所有跨行规则 |
 |---|---:|---|---|
@@ -198,7 +198,7 @@ c.close()
 
 Java SE 21 JDBC 的 Connection 对应数据库会话；事务状态由连接上的数据库事务控制，不是 Statement 自己负责。新 JDBC 连接通常 auto-commit=true：每个语句完成时独立提交（返回 ResultSet 的语句完成时机也受结果处理影响）。需要多条语句同生共死时，必须在事务管理器控制下共享连接；手工 JDBC 可关闭 auto-commit。
 
-以第一节表为例，一个**无框架**的 JDBC 教学片段（需 PG JDBC 驱动及 DataSource，未实跑 Java/PG；SQL 与字段一致）：
+以第一节表为例，一个**无框架**的 JDBC 教学片段（需 PG JDBC 驱动及 DataSource，未连 PG 实跑；Java 片段经 JDK21 代理桩编译并检查分支，见第九节）：
 
 ~~~java
 static void transfer30(javax.sql.DataSource ds) throws java.sql.SQLException {
@@ -247,7 +247,7 @@ EM transaction.commit() -> 可能再次 flush、检查延迟约束、持久提�
 服务调用方拿到代理返回值 -> 可按实际事务完成状态决定响应
 ~~~
 
-初始行仍 DRAFT/v8；T1 修改，flush 成功后数据库事务内可看到 CANCELLED/v9；另一个 RC 普通读仍看到 DRAFT/v8。T1 随后因业务异常 rollback，DB 回到 DRAFT/v8（旧 Java 对象已经改值，不能假装其属性会自动撤回；失败后清理/关闭上下文，新事务重载）。若提交时 FK 延迟检查失败，flush 成功也无已提交效果。FlushModeType.AUTO 可因查询同步变更以反映查询相关更新，COMMIT 模式至少在提交时同步但查询对未同步变化的可见性并不统一；提供方可能提前发送 SQL。不能靠“没调用 saveAndFlush 就肯定没 SQL”推理锁时间。反过来 flush != commit，flush 也可能使锁更早取得。JPA save、Spring Data saveAndFlush 不是不同事务：需确认实际使用同一 EM/事务上下文，具体 ORM 机制详见 [Spring Data JPA、事务传播与连接池](../02-Spring生态/04-Spring-Data-JPA、事务传播与连接池.md)。
+初始行仍 DRAFT/v8；T1 修改，flush 成功后数据库事务内可看到 CANCELLED/v9；另一个 RC 普通读仍看到 DRAFT/v8。T1 随后因业务异常 rollback，DB 回到 DRAFT/v8（旧 Java 对象已经改值，不能假装其属性会自动撤回；失败后清理/关闭上下文，新事务重载）。若提交时 FK 延迟检查失败，flush 成功也无已提交效果。FlushModeType.AUTO 可因查询同步变更以反映查询相关更新，COMMIT 模式至少在提交时同步但查询对未同步变化的可见性并不统一；提供方可能提前发送 SQL。不能靠“没调用 saveAndFlush 就肯定没 SQL”推理锁时间。反过来 flush != commit，flush 也可能使锁更早取得。JPA EntityManager.persist/merge 与 Spring Data Repository.save/saveAndFlush 不会仅因 API 名不同就形成不同事务；save 不是 EntityManager API。需确认实际使用同一 EM/事务上下文，具体 ORM 机制详见 [Spring Data JPA、事务传播与连接池](../02-Spring生态/04-Spring-Data-JPA、事务传播与连接池.md)。
 
 ### 2.3 COMMIT 结果未知（Unknown Outcome）：三条故障路径
 
@@ -338,7 +338,7 @@ class OrderService {
 
 乐观锁（Optimistic Locking）允许多个事务先读同一数据，写时由数据库原子比较预期版本（Compare-And-Set, CAS）。在 PostgreSQL 17 中这条 UPDATE 本身仍须协调行级写冲突；“乐观”指不在最初的读与随后思考之间保持排他锁。
 
-设订单行如下（id 全局唯一，tenant_id 用于隔离租户）：
+设 PostgreSQL 表 orders(id bigint PRIMARY KEY, tenant_id bigint NOT NULL, status text NOT NULL, note text, phone text, version bigint NOT NULL) 的一行如下（id 全局唯一，tenant_id 用于隔离租户；Java 实体示例单独说明 JPA，不要求与 SQL 共用物理命名策略）：
 
 | id | tenant_id | status | note | phone | version |
 |---|---|---|---|---|---|
@@ -701,7 +701,7 @@ with tempfile.TemporaryDirectory() as d:
 
 ### 7.2 单行扣减与库存预留的状态机
 
-设 S1 的 available=5，两个请求分别要 4 和 3。无需先 SELECT 后按旧值写回：
+设 stock(tenant_id bigint, sku text, available bigint NOT NULL CHECK(available>=0), owner_epoch bigint NOT NULL)，主键 (tenant_id,sku)，租户7的 S1 的 available=5，两个请求分别要 4 和 3。owner_epoch 在采用队列所有权时使用；先假定不存在所有权切换。无需先 SELECT 后按旧值写回：
 
 ~~~sql
 UPDATE stock SET available = available - :qty
@@ -837,7 +837,7 @@ SELECT nextval('receipt_seq'); -- 102
 
 ### 8.1 Outbox：先让业务效果与发布意图同生共死
 
-假设订单 O1 在本地 DB 由 DRAFT 变为 ACCEPTED（待支付），事件 E1=OrderAccepted。直接写 DB 再发消息，二者之间崩溃，订单存在但订阅者永远不知；先发消息再写 DB，后者回滚时订阅者已看到假事件。事务内写两张表：
+假设订单 O1 在本地 DB 由 DRAFT 变为 ACCEPTED（待支付），事件 E1=OrderAccepted。直接写 DB 再发消息，二者之间崩溃，订单存在但订阅者永远不知；先发消息再写 DB，后者回滚时订阅者已看到假事件。假定 orders 使用第四节简化结构，outbox(event_id text PRIMARY KEY, aggregate_id bigint, event_type text, payload jsonb, sent boolean NOT NULL)。事务内写两张表：
 
 ~~~sql
 BEGIN;
@@ -882,104 +882,142 @@ COMMIT;
 
 对账记录差异分类、账期/查询水位、下次重试及修复审计；设置可自动修复的边界，自动退款/补扣需独立授权和幂等。对重复消息，处理端去重；对遗漏事件，outbox 补发；对未知支付结果，按外部权威记录查证；对不可逆错误，补偿与人工。各机制覆盖不同故障，不相互替代。见 [幂等键、去重表与一致性校验](../../05-微服务架构/03-分布式数据一致性/05-幂等键、去重表与一致性校验.md)。
 
-## 九、工程验证与排障：验证不变量而非只测方法返回
+## 九、工程验证与排障：先找实际未完成的状态
 
-### 9.1 本地并发实验应该看到什么
+### 9.1 已执行实验与未执行的数据库集成验证
 
-在独立测试环境创建第六节表，两账户初始 10000 与 5000。A 读取订单版本 8，B 也读版本 8；A 成功更新到 9 后，B 的 version=8 更新应零行，或 ORM 抛适用版本冲突。检查最终值不被旧请求覆盖，不要只断言异常类。
+本次在独立安全环境执行 Python 3.12.16 标准库的 SQLite 3.55.0 实验；全部断言通过，使用内存或自动删除临时数据库。SQLite 不是 PostgreSQL/JPA/Spring，不能据此声称验证了 PG 行级锁、SSI、WAL 持久化、Java 代理或生产并发吞吐。
 
-转账实验用两个独立连接并设置屏障：让两个请求同时带同 operation_id、同参数开始，最终只一笔效果，余额为 9000 与 6000；不同参数复用同 ID应拒绝。再在扣款后人为抛异常，确认两余额和操作记录一起回滚。不同 ID 的合法两笔转账则必须累计两次，不能误去重。
+| 正文位置 | 实际输入与断言结果 |
+|---|---|
+| 1.6 | 两余额 100/50，全回滚原值；保存点撤销 CHECK 失败，最终 115/50；延期 FK 缺父记录的提交失败并回滚，仅保留合法 child |
+| 4.4 | 两独立连接均读到版本8，依次 CAS 为 1、0 行，最终 CANCELLED/9 |
+| 6.5 | 两线程同 ID A 仅一笔效果，9000/6000；重复 A、不同参数、扣后注入、余额不足、目标缺失；B 再执行则 8000/7000，仅 A、B 两条 |
+| 7.2 | 状态迁移先 EXPIRED → 5、先 CONFIRMED → 3，重复请求不二次释放 |
 
-验证悲观锁时让 A 锁住较小账户，B 尝试取得同一锁，应等待或按预算失败；A 完成后 B 重新读实际状态。分别模拟反向访问制造死锁、统一顺序减少死锁。实验需要真实独立连接，单线程内顺序调用两个服务不能证明并发正确性。
+1.6 实际输出：`3.55.0 rollback, savepoint, deferred FK OK [(115,), (50,)]`。其他实际输出在各实验后。另外使用 OpenJDK 21.0.13.1 源文件启动模式，将 2.1 的原 JDBC 方法与临时 Java 动态代理桩（DataSource/Connection/PreparedStatement 接口）一起编译运行，检查三条方法调用路径。该桩本身不连接数据库：模拟两句影响行数1、第二句零行、commit 抛 SQLException 三种返回。实际断言输出如下：
 
-### 9.2 故障注入与指标
+~~~text
+ok: [auto=false, debit, credit, commit, close]
+zero: [auto=false, debit, credit, rollback, close]
+commitError: [auto=false, debit, credit, commit, rollback, close]
+~~~
 
-还需在提交响应丢失、消费者提交后确认丢失、补偿服务超时、旧持有者恢复等故障点测试。单纯关闭应用不一定能准确制造 COMMIT 结果未知，测试必须记录注入位置与数据库真实结果。不能把其他数据库或内存模拟的通过结果视为 PostgreSQL 崩溃恢复证明。
+这只验证 Java 分支、异常传播与清理调用顺序；commitError 后调用 rollback 不等于真实服务端未提交。无 PG/MySQL 服务、PG JDBC 驱动与 Spring/JPA 集成依赖；PG SQL 和 Spring/JPA 片段依据官方规范静态核对，未进行实际集成运行。异常码、PG 行锁等待、主机崩溃、同步复制、网络 ACK 丢失、外部支付/补偿均未进行真实故障注入。
 
-监控事务时长、锁等待、版本冲突率、重试次数、连接获取等待、提交失败/未知数量、Outbox 最老未发年龄、Saga 卡住时长与对账差异。按业务操作 ID 串起日志，避免敏感载荷与高基数字段进入通用指标标签。
+可在自己独立 PG17 实验实例验证第5节的两个会话（先完成 6.1 初始化，使用专用测试库，切勿在生产直接执行）：
 
-冲突率升高先看是否是热点、过长临界区或多层重试；“零版本冲突”也可能是某些 SQL 绕过 version。出现连接耗尽查长事务和远程等待，不能仅扩池。事务成功而业务仍不一致，则查写入口、跨资源副作用与状态机，不要只换隔离级别。
+| 会话 A | 会话 B | 期望而非本次实测 |
+|---|---|---|
+| BEGIN; SELECT ... id=101 FOR UPDATE; | BEGIN; SET LOCAL lock_timeout='200ms'; SELECT ... id=101 FOR UPDATE; | B 等待至预算报 55P03；回滚 B |
+| UPDATE ... SET balance_minor=9000 ...; COMMIT; | B 新事务 SELECT ... FOR UPDATE; | B 得到 9000（注意此处只演示锁，与转账测试分开，重置数据） |
+| A 锁101，B 锁202；A 再尝试锁202 | B 再尝试锁101（不设过短锁超时，独立会话交错） | 等待环；一事务报40P01，回滚它，另一可继续，结束两个事务 |
+| A、B 均先请求101，再请求202 | 等 A 释放后再由 B 读 | 消除这一对账户反向顺序的环；不能证明所有系统无死锁 |
 
-## 十、完整面试回答与深入追问
+上述结果依赖 T1/T2 都操作实际存在的同一租户账户、使用默认 RC，未被其他会话打扰。还需对 JDBC commit 发送及回执两个位置分别注入网络故障，用权威主库与 opId 查明哪一状态；不要用简单抛异常模拟出一个声称来自真实 PG 的结果。Outbox/Saga 测试应在发布/ACK 前后分别停止进程、模拟重复回调及补偿未知，并检查持久业务状态，而非只测 HTTP 200。
 
-### 10.1 “一个 @Transactional 能保证订单、扣款和发消息原子吗？”
+### 9.2 从锁等待、冲突率到根因
 
-回答示例：“先确认事务管理器和参与资源。如果只是一个本地数据库，注解可以保护实际加入的数据库操作，但不自动覆盖远程支付和 Kafka。我会把本地订单状态与 Outbox 同事务提交，远程支付使用稳定操作 ID、结果查证和持久状态机；跨步骤失败按业务补偿并对账。只有支持且实际加入分布式事务的资源，才谈相应协调保证。”
+设 p95 请求从 50ms 升至 800ms，应用发现连接取得等待和数据库 Lock 等待同时升高。不要先扩池；先确认谁占连接、谁在等待。PG17 只读诊断语句（授权监控角色、按需短频采样，未在 PG 实跑）：
 
-追问：“提交后再发消息不是够了吗？”答：“进程可在提交后、发出前崩溃，回调不是持久任务。Outbox 把待发意图随订单提交；转发仍可能重复，消费端必须去重。”
+~~~sql
+SELECT pid, state, now() - xact_start AS tx_age,
+       wait_event_type, wait_event, pg_blocking_pids(pid) AS blockers
+FROM pg_stat_activity
+WHERE datname=current_database() AND xact_start IS NOT NULL
+ORDER BY xact_start;
+~~~
 
-### 10.2 “乐观锁和悲观锁怎样选择？”
+示例为假设输出而非生产实测：
 
-回答示例：“我先确定不变量与冲突范围。编辑文档适合版本比较，冲突后让用户确认；短而高竞争的少量记录可悲观协调；单行库存条件可以直接原子更新。乐观锁也会在数据库更新时协调，悲观锁也可能死锁，两者都需处理提交失败。实际选择比较冲突率、重算成本、持锁时间、等待与吞吐，而非简单读多选乐观、写多选悲观。”
+| pid | state | tx_age | wait_event_type | blockers |
+|---|---|---|---|---|
+| 401 | idle in transaction | 30s | Client | {} |
+| 402 | active | 6s | Lock | {401} |
+| 403 | active | 3s | Lock | {401,402} |
 
-追问：“乐观锁失败直接重试原更新？”答：“不应盲目重放旧绝对值。必须重读后重算或返回冲突；若是用户意图关联新状态，应让用户确认。若是完整事务失败，则新事务重新执行整个决策。”
+401 可能已取得锁却等待应用的下一条语句（例如事务里远程请求迟迟未返回）；402、403 等待。pg_blocking_pids 同时可能报告正在等待队列前方的阻挡者，不能仅凭 403 列表断言两个 PID 都持实体行锁。关联请求 trace/opId 定位 401 的事务时序，缩短锁内操作，设置适当 timeout，并检查最终事务结果。不能盲目杀会话或自动重试已提交但未回执的业务。若锁等待很少但版本冲突率从 1% 到 35%，检查是否同键热点、用户编辑持久周期、重复请求，或把不必要字段写入同一版本；零版本冲突也可能是 bulk/native SQL 没维护 version。
 
-### 10.3 “事务成功返回后服务器断电，会丢钱吗？”
+建议分开量化：事务时长/连接借用等待、锁等待/死锁、40001/40P01/版本谓词零行的业务分类、重试成功/放弃次数、提交未知状态停留时间、Outbox 最老未发年龄、重复投递与去重命中、Saga 状态停留时长、对账差异。例：每秒100个请求、平均持连接200ms，稳定情况下平均占用约20条连接（Little's Law，L=λW）；若同样吞吐但因锁等待持连接1s，则约100条（假设稳态，不是容量压测）。增加池可能把更多等待搬到数据库，不能加速同一热点行的串行段。日志使用业务操作 ID关联实例/步骤，避免把高基数 id 当指标标签或输出敏感内容。
 
-回答示例：“要区分应用进程崩溃、主机/磁盘损坏和跨区域切换。正常持久配置下数据库通过 WAL 等机制恢复本地已确认提交，但异步提交或异步副本切换会改变承诺。我会确认写持久化、复制确认范围、RPO 与恢复演练，不笼统承诺任何灾难都零丢失。若只是响应没送达，客户端也不能认定失败，要按操作 ID查证。”
+## 十、面试练习：每组从事实追问到工程选择
 
-追问：“ACID 不就是绝对可靠？”答：“它有资源与故障模型边界，而且不自动证明业务规则、授权或外部副作用正确。可靠性需要事务、配置、存储、复制、备份和应用恢复一起成立。”
+以下均为本章面试练习，不是任何公司真题。
 
-## 十一、扫雷自测与推理答案
+### 10.1 基础与事务边界：@Transactional 能保证订单、扣款、发消息一起成功吗？
 
-### 11.1 flush 成功是否代表事务已提交？
+**回答：** 先确认参与的资源与实际物理事务。如果同库订单、余额与 outbox 通过同一连接/事务管理器提交，约束失败时三者都回滚；普通 HTTP 支付和 Kafka 不自动加入该本地事务。把本地发布意图与订单同事务提交，跨服务分为可核对的持久状态、幂等业务操作与补偿。
 
-**不代表。** flush 只是把待处理变更同步到数据库，仍可能回滚，提交阶段也可能失败。应在实际提交结果确定后声明对应成功；代理外的调用方也要处理提交时异常。
+- 追问一：两个 Repository 在同一 Java 方法，为什么也可能只提交一个？如果各自获取不同 auto-commit 连接，每条语句是独立事务，注解若未被代理拦截或未参加同一个事务管理器，不能凭方法边界推导数据库原子。
+- 追问二：目标方法返回后还可能失败？代理在目标返回后实际 commit，可能遇到延迟 FK、乐观冲突或网络异常；flush 成功、目标返回与持久提交不同。
+- 追问三：自调用的 REQUIRES_NEW 审计能逃离外层回滚吗？常见代理模式不能，因为 this.audit 没过代理；另 Bean 经代理则可独立提交，但记录的是“尝试”还是“成功”必须真实。
 
-### 11.2 version 更新零行一定是并发冲突吗？
+### 10.2 API 和状态推演：版本8读两次，再执行两个 UPDATE，会出现10吗？
 
-**不一定。** 记录不存在、租户范围不符、状态条件失败也会零行。先防信息泄露，再对有权主体按实际状态分类。不能以一次零行证明某个特定原因，更不能把零行当成功。
+**回答：** 初始 DRAFT/8，在 RC 下 T1、T2 都要求 version=8。T1 先写后提交 CANCELLED/9，T2 重判 WHERE 返回零行。因此这两次同一预期值的更新不会直接产生 v10。若 T1 回滚，T2 可单独成功 v9。若 T2 重新读取并发现业务状态允许另一合法变更，才可基于 v9 执行得到 v10；取消的第二次通常不需再更改。PG RR 下可能为序列化失败。
 
-### 11.3 同一记录所有写入口都要维护 version 吗？
+- 追问一：@Version 能自动拦住携 v8 的 DTO 吗？不一定。若新事务 find 得 v9 并盲目 setter，ORM检查 v9，可覆盖用户未知的新值；应用先检验客户端预期版本，再修改托管对象。
+- 追问二：为什么不能仅比较状态 DRAFT？ABA DRAFT/8→REVIEW/9→DRAFT/10 不会被状态条件发现。同样要确保 bulk/native SQL 维护版本。
+- 追问三：两字段各自无冲突就三方合并？仅字段及领域规则真正独立时可以；币种与价格即使字段不同也语义关联，须要求重新确认。
 
-**受该协议保护的写入都要遵守。** 一个批量 SQL 绕过比较或递增，就可能让旧客户端无法识别变化。JPA 注解不是对数据库所有入口自动生效的魔法；脚本、作业与关联修改都要审查。
+### 10.3 并发机制和失败：锁住行读后提交，再开事务修改安全么？
 
-### 11.4 悲观锁查完后结束事务，再更新是否仍受保护？
+**回答：** 不安全。锁已经释放，在两事务之间其他写可改变余额。读判断写必须在同一受控短事务完成，或借助版本/原子条件 WHERE。锁不阻止 PG 普通快照读，锁未命中的不存在行也不防未来插入。
 
-**不受先前锁保护。** 锁随事务结束释放，其他事务可在两步之间修改。读、判断、写应在同一受控事务，或改为版本条件/原子更新。
+- 追问一：T1 持101等202、T2 持202等101怎么办？等待环，PG 中止一个（40P01），整个事务回滚后重试；统一先小后大消除这一对环，而不是统一先付款。
+- 追问二：SKIP LOCKED 可替代转账等锁吗？它允许跳过目标，队列领取可以接受“本批少几条”，转账不能缺账户；NOWAIT/lock_timeout 可控制失败，在明确未提交时有界重试。
+- 追问三：写多就选悲观？数量不是决定性属性。高冲突且临界区短可用悲观减少无效计算；每个请求前置长时间等待或独立键多，优先把等待移出事务、选择版本或单行条件写。量化实际成功率、重算、持锁和尾延迟。
 
-### 11.5 为两账户加独立版本是否自动保护所有跨行规则？
+### 10.4 持久化与未知结果：COMMIT 请求后断网，是否能用新 ID 重试？
 
-**不自动。** 本地转账可通过两次条件更新同事务、任一失败全部回滚保护；但跨行读取、分别修改的写偏差可能没有同一行冲突。需围绕具体不变量选共同协调或可串行化。
+**回答：** 不能。A 的余额可能是10000/5000，也可能已9000/6000；网络异常不能判定何者。使用 A 查权威库，或同 ID 在唯一约束下恢复。如果原提交成功返回原回执；若回滚，新事务可重新验证并执行。换 ID B 会使已成功的业务再执行一次。
 
-### 11.6 扣款成功后入账抛异常，重试只补入账可以吗？
+- 追问一：COMMIT ACK 到达后主机断电能不能丢？PG 默认正常 fsync 与同步提交、可靠本地存储的承诺下，WAL commit record 应已持久，恢复可重放数据页。但同步提交关闭或异步备库尚未收到提交就切换，可能丢已 ACK 的业务。
+- 追问二：所有 ACK 都等第二台机器落盘吗？仅设 synchronous_commit=on 不代表已配置同步副本；检查 synchronous_standby_names 和实际参与确认的节点。remote_write 与远端持久刷盘不同，remote_apply 还要等重放。
+- 追问三：幂等表能解决异步灾备数据丢失吗？它与余额同事务、可一起丢；因此必须满足业务 RPO 并对仍有外部效果的操作进行查证/对账，不能拿幂等键代替持久性。
 
-**在同一已回滚本地事务的前提下不可以。** 扣款也已撤销，只补入账会凭空加钱，应完整重试。若本来跨两个已独立提交系统，则要按真实状态机恢复，不能套用本地回滚假设。
+### 10.5 应用选型：库存等支付 10 分钟，怎么避免重复释放与迟到调用？
 
-### 11.7 COMMIT 后断网是否等于可以换 ID重试？
+**回答：** available=5、预留2，在一事务唯一登记 R1=HELD 且扣到3，确认和到期都以 HELD 为条件。确认赢则仍3/CONFIRMED；到期赢则5/EXPIRED，第二次释放零行。数据库锁只覆盖短迁移，不覆盖10分钟。若已 EXPIRED 却晚到支付成功，要查 P1 并按策略退款或重新申请库存，不能直接确认旧 R1。
 
-**不能。** 可能已经提交，换 ID会成为新业务。保留原操作 ID，查证或在数据库幂等仲裁下恢复，区分明确回滚与结果未知。
+- 追问一：队列加单 worker 就不用数据库校验？可能有旧 worker 在租约过期后恢复；新 epoch=2 的写成功后，持 token=1 的写必须在资源上因条件失败而拒绝。相同合法 epoch 的消息仍需业务去重。
+- 追问二：Outbox 发布确认后崩溃，消费者会执行两次吗？事件可再投递；消费者将去重键与本地效果同事务，重复 E1 不重做。外部 P1 扣款不受本地事务覆盖，要支付幂等/查证。
+- 追问三：Saga 补偿成功算历史不存在？不算。中间可见、已经发货有退货成本，退款可能未知；终态与过程都需可追溯。
 
-### 11.8 Outbox 是否保证下游支付恰好一次？
+## 十一、扫雷自测（含答案和推理）
 
-**不保证。** 转发和消费都可能重复；本地消费事务不能回滚外部支付。需外部幂等键、操作状态与结果查询，再配合补偿和对账，明确每一份保证的覆盖范围。
+建议先遮住答案自行推演，再对照正文。
 
-### 11.9 有钱时先申请悲观锁，是否适合让用户几分钟后确认？
+1. **acid_account 100/50，扣30成功但加30之前异常，ROLLBACK 后分别多少？** 100/50。扣款的 UPDATE 成功并非提交；同事务撤销全部，补加30反而破坏总额。
+2. **外层把账户1从100加到110，保存点后非法修改失败，回滚到保存点再加5，最终外层 ROLLBACK？** 100/50。保存点回滚只撤销其后的部分，外层回滚仍撤销110与115。若外层 COMMIT 才是115/50。
+3. **延期 FK 插入时无父记录，flush 成功意味着能返回业务成功吗？** 否，若提交时仍缺父记录，延迟约束拒绝提交；JPA 的 flush 与事务确认不等同。
+4. **JDBC setAutoCommit(false) 后 UPDATE，再 setAutoCommit(true) 是回滚吗？** 不是，活动事务切换 autoCommit 模式会提交。必须显式处理 rollback 并清理/淘汰问题连接。
+5. **Spring 默认 REQUIRED 内层标 rollback-only，外层 catch 并返回，能保证成功吗？** 不能，共用物理事务已经不能提交，外层可能收到 UnexpectedRollbackException。支持保存点的 NESTED 与独立 REQUIRES_NEW 的失败边界不同。
+6. **同租户的 v8 UPDATE 零行是否一定版本冲突？** 否，还可能不存在、状态前提不满足；如果租户约束不匹配同样零行。先确保权限，再分类当前状态。命中版本不等于授权。
+7. **有 @Version 的订单批量 JPQL 修改 note 但不维护版本，旧页面为何还能保存？** 旧预期版本仍匹配，绕过了普通实体写入的版本协议；显式维护比较/递增或统一托管路径，并清理可能过期的 context。
+8. **A 在 autocommit 下 SELECT FOR UPDATE，B 随后更新，A 读旧余额后再 UPDATE，先前锁能保护 A 吗？** 不能。单语句事务结束已经释放锁；重新判断或引入版本条件。
+9. **医生1、2 的版本独立，两事务都读 count=2 并只改自己；RR 下各自版本都匹配，能否 count=0？** 能。不同写集不冲突，跨行不变量未被一个共同协调点保护；用 RC 父行锁后重读，或 Serializable 重试。
+10. **A 执行成功 9000/6000 但响应丢失，同 A 同参数重复与新 B 分别怎样？** 旧 A 无第二笔；B 为新合法请求时余额8000/7000。A 不同参数应拒绝；若先前 A 未提交，同 A 可以重新验证和执行。
+11. **R1 到期释放到5，晚到两条释放与一次确认，最后库存？** 状态 EXPIRED，三次都不能从 HELD 迁移，库存仍5。晚到支付需要独立恢复，不等于允许旧确认。
+12. **PG nextval 得101后回滚，下一个调用一定能重新获得101吗？** 不会因为回滚自动回收。在无其他调用等本例条件下是102。连续凭证需要事务计数器及外部发布规则。
+13. **Outbox 与消费端去重能保证远程支付恰好一次吗？** 不能。远端支付不在消费者的本地事务之内，外部可能已完成但本地未记录；稳定外部键、查询、补偿/对账是额外的恢复协议。
+14. **允许同步副本晚5秒并在主机损坏时直接切换，是否可承诺每个 ACK 零丢失？** 不能；备用的 commit record 可能缺失。明确同步策略、故障范围及可接受 RPO；不能把本地 durable 与任意灾难的零丢失混淆。
 
-**不适合长时间持数据库事务。** 用业务预留状态、到期规则、确认/释放幂等和恢复机制表达等待，数据库事务只完成短暂状态迁移。业务预留与数据库锁是不同层次。
+## 十二、速记、版本边界与可选核验来源
 
-### 11.10 Saga 补偿成功是否证明流程从未发生？
+- ACID：同一物理事务全提交/全回滚；规则需显式表达；隔离限制可见性与并发异常；持久性在配置及故障模型内成立。
+- 生命周期：读改 → flush/SQL → COMMIT → ACK；commit 不确定时按业务 ID 查证而非换 ID。
+- 乐观：比较预期版本与状态、授权仍要单独检查、所有受保护写入口维护版本、零行分类；悲观：锁内短读改、统一锁顺序、预算明确；单行不变量常只需条件 UPDATE。
+- 事务之外：预留表达业务等待，epoch 拒绝迟到资源写，outbox 表达持久发布意图，补偿与对账解决外部事实漂移。
+- 已执行实验见第九节；PG、Spring/JPA 及跨资源示例是版本文档核验后的教学推演；JDBC Java 方法另有代理桩测试，均不是 PG/Java 框架真实集成测试记录或生产测量。
 
-**不能。** 中间状态可能已经可见，补偿是新事务，可能有费用、延迟或无法完全逆转的效果。需定义不可逆点、受限可见性、重试与人工处理，不把补偿包装成数据库回滚。
+一手资料供可选追溯，正文已给出所需机制及示例。版本以 PG17、Java SE21、Spring Framework 6.2、Jakarta Persistence 3.2 为基线。
 
-## 十二、速记、验证范围与来源
-
-- ACID 先说明资源、约束、隔离与故障模型；本地正确不代表跨系统原子。
-- flush、方法返回、commit 确认、业务最终完成不是同一时刻。
-- 乐观锁比较预期版本，冲突需重读重算或提示；悲观锁在短事务内协调，并承担等待与死锁。
-- 热点库存优先分析原子条件更新与状态模型，不机械先加锁或换队列。
-- 重试明确回滚的完整事务；提交结果未知按稳定业务 ID查证。
-- 跨边界用持久状态、可靠发布、幂等、补偿与对账形成闭环。
-
-本章 SQL与算法是教学实现，转账算法包含应用分支，不是可直接执行的 SQL 脚本。未运行 PostgreSQL/JPA/Spring 集成、双连接并发、崩溃或外部支付实验；正文的预期结果不能视为测试通过。已检查原主题覆盖、全部小节自足性、参数/字段与事务失败时序、面试追问和自测答案。独立状态模型验证只能帮助检查算术与恢复推理，不能证明真实引擎行为。
-
-一手资料用于核验与可选追溯：
-
-- [PG17 事务教程](https://www.postgresql.org/docs/17/tutorial-transactions.html)、[约束](https://www.postgresql.org/docs/17/ddl-constraints.html)、[SET CONSTRAINTS](https://www.postgresql.org/docs/17/sql-set-constraints.html)、[ROLLBACK TO SAVEPOINT](https://www.postgresql.org/docs/17/sql-rollback-to.html)、[异步提交](https://www.postgresql.org/docs/17/wal-async-commit.html)。
-- [JDBC Connection（Java SE 21）](https://docs.oracle.com/en/java/javase/21/docs/api/java.sql/java/sql/Connection.html)。
-- [Spring 6.2.x Transactional API](https://docs.spring.io/spring-framework/docs/6.2.x/javadoc-api/org/springframework/transaction/annotation/Transactional.html)、[EnableTransactionManagement](https://docs.spring.io/spring-framework/docs/6.2.x/javadoc-api/org/springframework/transaction/annotation/EnableTransactionManagement.html)、[Propagation](https://docs.spring.io/spring-framework/docs/6.2.x/javadoc-api/org/springframework/transaction/annotation/Propagation.html)、[事务传播参考](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/tx-propagation.html)。
-
-- [PostgreSQL 17 WAL introduction](https://www.postgresql.org/docs/17/wal-intro.html)、[WAL configuration](https://www.postgresql.org/docs/17/runtime-config-wal.html)：日志、提交确认与持久配置边界。
-- [PostgreSQL 17 Explicit Locking](https://www.postgresql.org/docs/17/explicit-locking.html)、[Transaction Isolation](https://www.postgresql.org/docs/17/transaction-iso.html)：锁生命周期、死锁、隔离与重试。
-- [Spring Framework 6.2 Using @Transactional](https://docs.spring.io/spring-framework/reference/6.2/data-access/transaction/declarative/annotations.html)：代理、事务规则及配置；项目实际策略须核对。
-- [Jakarta Persistence 3.2 规范](https://jakarta.ee/specifications/persistence/3.2/jakarta-persistence-spec-3.2)：实体版本、乐观/悲观锁、flush 与批量操作边界；不把某个提供方额外行为当标准保证。
+- [PG17 事务教程](https://www.postgresql.org/docs/17/tutorial-transactions.html)、[约束](https://www.postgresql.org/docs/17/ddl-constraints.html)、[SET CONSTRAINTS](https://www.postgresql.org/docs/17/sql-set-constraints.html)、[ROLLBACK TO SAVEPOINT](https://www.postgresql.org/docs/17/sql-rollback-to.html)：原子性、保存点、延迟检查。
+- [PG17 WAL](https://www.postgresql.org/docs/17/wal-intro.html)、[WAL configuration](https://www.postgresql.org/docs/17/runtime-config-wal.html)、[异步提交](https://www.postgresql.org/docs/17/wal-async-commit.html)：持久化承诺和复制确认边界。
+- [PG17 Explicit Locking](https://www.postgresql.org/docs/17/explicit-locking.html)、[Transaction Isolation](https://www.postgresql.org/docs/17/transaction-iso.html)、[SELECT](https://www.postgresql.org/docs/17/sql-select.html)、[INSERT](https://www.postgresql.org/docs/17/sql-insert.html)：锁与隔离、NOWAIT/SKIP LOCKED、唯一键冲突与可见性。
+- [PG17 处理序列化失败](https://www.postgresql.org/docs/17/mvcc-serialization-failure-handling.html)、[序列函数](https://www.postgresql.org/docs/17/functions-sequence.html)、[客户端超时配置](https://www.postgresql.org/docs/17/runtime-config-client.html)、[监控统计](https://www.postgresql.org/docs/17/monitoring-stats.html)、[系统信息函数](https://www.postgresql.org/docs/17/functions-info.html)：重试、序列与阻塞诊断。
+- [JDBC Connection（Java SE 21）](https://docs.oracle.com/en/java/javase/21/docs/api/java.sql/java/sql/Connection.html)：事务与连接契约。
+- [Spring 6.2.x Transactional API](https://docs.spring.io/spring-framework/docs/6.2.x/javadoc-api/org/springframework/transaction/annotation/Transactional.html)、[EnableTransactionManagement](https://docs.spring.io/spring-framework/docs/6.2.x/javadoc-api/org/springframework/transaction/annotation/EnableTransactionManagement.html)、[Propagation](https://docs.spring.io/spring-framework/docs/6.2.x/javadoc-api/org/springframework/transaction/annotation/Propagation.html)、[事务传播参考](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/tx-propagation.html)：代理、传播、回滚规则与资源。
+- [Jakarta Persistence 3.2 规范](https://jakarta.ee/specifications/persistence/3.2/jakarta-persistence-spec-3.2)：3.5 锁与版本、4.11 批量操作、实体生命周期/flush 契约；不能把某个提供方 SQL 当规范。
+- [RFC 9110 HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110.html#section-13.1.1)：If-Match 强比较及前置条件失败。

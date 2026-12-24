@@ -3,11 +3,11 @@
   "path": "04-Java后端架构/04-数据与持久化/03-ACID、事务边界、乐观锁与悲观锁.md",
   "base_commit_sha": "4e17699822ea5437e36cfc361bf124c45821e001",
   "base_blob_sha": "c2428b0bbe0be6ef0d2b9158fbe9131385b30cae",
-  "draft_blob_sha": "7110f67403b78e04e7774956aa631820f03b9357",
+  "draft_blob_sha": "573b37b96c4ae11a84fc32cdb02fb9ea92cea084",
   "run_token": "v2-2026-12-24T02:32:57.963Z-8riqt4pgm36",
   "lease_epoch": 18,
-  "checkpoint_seq": 4,
-  "previous_checkpoint_commit_sha": "e2f16d3c7ea220c4b4e33727efa52d6e716463d5",
+  "checkpoint_seq": 5,
+  "previous_checkpoint_commit_sha": "51470059e1120fe8bd670c1b70afbbf63f3f20eb",
   "knowledge_units": [
     {
       "id": "U1",
@@ -57,13 +57,15 @@
     {
       "id": "U6",
       "title": "安全实验、排障、面试追问、自测、全章验收（九至十二节）",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "逐节核查原12节/全部原主题；对象、具体状态/参数/API、并发与失败边界、机制驱动选型；5组面试及15层追问、14道有答案的扫雷自测",
+        "正文4个完整Python围栏重新执行均通过（SQLite3.55.0 / Python3.12.16），OpenJDK21.0.13.1 原JDBC片段代理桩编译运行、成功/零行/commit异常调用序列断言通过；PG/JPA/Spring真实集成与外部故障明确未运行",
+        "1个一级标题、12主节、30个围栏闭合、7处相对链接（6个唯一路径）均存在、23个一手来源链接，长段落无完全重复；章节边界和原正确知识保留；审查修正 JDBC/JPA API 与示例表假设"
+      ]
     }
   ],
-  "pending_issues": [
-    "U6 全章面试/自测与验收"
-  ],
-  "next_action": "下一步完成第九至十二节，精确测试记录、面试追问、逐小节验收及来源/结构/链接/代码检查。",
-  "final_review": "PENDING"
+  "pending_issues": [],
+  "next_action": "整章通过，发布前重新核验默认HEAD、lease、AGENTS、原blob以及WIP checkpoint。",
+  "final_review": "PASSED"
 }
