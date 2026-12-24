@@ -218,7 +218,7 @@ export default function () {
   const r = http.get(base + '/orders/42', {
     timeout: '1s', redirects: 0, tags: { name: 'GET /orders/:id' }
   });
-  const ok = check(r, {
+  check(r, {
     'correct order': res => {
       if (res.status !== 200) return false;
       try { return res.json('id') === 42; }
@@ -363,7 +363,7 @@ jdk.JavaMonitorEnter lab-waiter 104.1ms
 | 保留内存与引用链 | Heap dump 的 dominator、retained size、GC Roots | 只覆盖 Java 堆快照；不能直接解释 native RSS |
 | 线程阻塞与死锁 | Thread dump / ThreadMXBean，间隔重复采集 | 一张快照不说明等待持续多久，RUNNABLE 也不证明在占用 CPU |
 
-JDK 21 的 JFR（Java Flight Recorder）在 JVM 内记录带时间的事件，可配置启动、事件阈值、采样周期、栈、持续时间。JMC（JDK Mission Control）可打开录制文件并按窗口、线程、事件查看。async-profiler 则提供特定的采样模式，在 Linux 等受支持环境中可取得 Java/native 栈，具体可用事件和权限依赖 OS、版本、内核。因此不是二选一：持续记录用于发现某个 30 s 事故窗口，再用针对该问题的短 profile 提高证据分辨率。
+JDK 21 的 JFR（Java Flight Recorder）在 JVM 内记录带时间的事件，可配置启动、事件阈值、采样周期、栈、持续时间。JMC（JDK Mission Control）可打开录制文件并按窗口、线程、事件查看。async-profiler（本章以 v4.2 模式文档为参照）则提供特定的采样模式，在 Linux 等受支持环境中可取得 Java/native 栈，具体可用事件和权限依赖 OS、版本、内核。因此不是二选一：持续记录用于发现某个 30 s 事故窗口，再用针对该问题的短 profile 提高证据分辨率。
 
 以下 JDK 21 工具及 async-profiler 分析命令是运维用法示意，**未在当前环境执行**（实际实验使用上一节 JFR API；环境没有 jcmd/jfr/asprof CLI）。仅在授权测试 JVM 采集；生产需要独立评估磁盘、采集开销、权限与敏感信息。
 
@@ -594,83 +594,88 @@ C 在这一组虚拟结果满足总体延迟、错误率和重复写条件，但
 
 当优化从“单个方法更快”提升到“整站可接受的负载及失败恢复”，才形成有证据的架构决策；不需要再用空泛的治理词汇替代测量。
 
-## 八、完整面试回答与追问
+## 七、面试练习：先给判断，再用机制接住追问
 
-### 8.1 “你怎么做性能优化？”
+以下均为本章设计的练习题，不是特定公司的官方真题。
 
-回答示例：“我先定义业务成功语义、目标负载和可重复环境，记录端到端分位、错误与资源。分层看CPU、排队、连接、依赖和数据库，选择CPU/wall/分配剖析、Trace或计划验证假设。一次改一个主要因素，按相同输入重复测，并检查正确性、写入、内存和成本副作用。最终灰度观察真实分布和回退，而不是先调JVM参数。”
+### 7.1 如何定位一次 p99 从 200ms 上涨到 700ms 的故障？
 
-追问：“为何不用经验直接加线程？”答：“如果CPU或数据库已经饱和，更多线程只是增加排队。要先证明等待来源和下游预算，再决定是否增加并发。”
+**回答：** 我先确定实际到达率、操作比例、成功定义和延迟测量边界是否一致。比如仍是 1500/s、相同读写分布，客户端超时是否计入；再检查应用 CPU、throttle、分配、GC、队列和连接等待的时间序列，并按请求类型和租户切分。若同窗口慢 trace 显示 500ms 花在连接获取，而 DB 连接占满、慢查询持续持有连接，就看查询计划和事务/锁，不会先增加线程。提出可证伪预测，例如索引减少不匹配行扫描后，查询耗时和连接占用、获取等待应该下降；只改这一项，恢复同一基线，交替重复测验证，按业务结果检查写副作用和成本。若预测不成立，更新假设。最后验证整站 p99、成功吞吐、错误率与故障余量，而不只看单条 SQL。
 
-### 8.2 “100并发压测无错误，能承诺1000RPS吗？”
+- **追问：为什么不能直接把连接池从 20 改为 100？** 如果连接持有 80ms/业务，20 个池槽理想上界 250/s；资源确实闲置时增池有帮助。但若 DB 服务能力已是 250/s，增池会将应用等待移入数据库，提升锁竞争、内存及 I/O，整体吞吐不一定升，p99 可能变差。
+- **再问：单机提高吞吐50%，站点为何没变？** 可能共享数据库仍是600/s的硬上限。CPU profile 只证明单机局部开销；在原业务分布下监测共享资源，直到 API 级结果达标才能证明整站收益。
+- **再问：改完 p99 降了，可能是缓存热了怎么办？** 前后使用相同初始状态、预热并检查缓存指标，交替重复运行；若把编码、索引、缓存一起改，不能将效果全部归因为某一因素。
 
-回答示例：“不能。闭环并发会随服务变慢降低实际到达率，必须看真实发送与完成速率。若平均一秒，100并发大约只完成100RPS。目标持续到达率要用合适开放模型并验证生成端资源，报告未发送与丢弃，且以满足尾延迟和业务正确性的稳定段判定容量。”
+### 7.2 固定 100 并发，无错误，是否可以承诺 1000 RPS？
 
-追问：“开放模型就没有遗漏？”答：“也不自动保证。工具可能缺少并发资源或统计只覆盖实际发出的请求，需看计划与实际时间、调度和丢弃口径。”
+**回答：** 不可以。设 100 用户前一请求完成才发送下一请求，无思考时间。平均响应100ms时约1000/s，恶化到1s时只产生约100/s。真实持续到达1000/s时则会排队；我会使用开放到达率模型测试固定1000/s，并检查生成端是否真的启动了所有计划迭代，分开报告延迟、丢弃和错误。只有同一场景持续达到目标实际到达率、稳定完成、正确性与 p99 等都满足时，才声明该测试点容量达标。
 
-### 8.3 “火焰图最宽函数就是根因吗？”
+- **追问：k6 100/s，60s，只启动 5700，全部成功？** 计划6000，掉300（5%），不能宣称100/s通过；查 VU 可用情况、请求耗时以及生成机资源。
+- **再问：要配多少 VU？** 一次迭代平均 500ms，100/s 平均需要50个活跃VU，另给抖动、长尾和脚本其他操作留余量；不能用平均数作为严格上限，也不把 maxVUs 当服务线程数。
+- **再问：为什么开放模型也可能遗漏？** 没有空闲 VU 的工作根本没有 HTTP 延迟，已经迟到才发出的请求也会少计生成端等待；必须保留计划/实际启动、drop、超时、结束和相应统计范围。
 
-回答示例：“它是该采样事件下权重大，不是因果证明。CPU图可能漏掉等待，宽度也可能来自高调用次数或框架包装。我会关联同窗口请求链路和每业务资源，提出减少具体工作的假设，再用单一变更重测。不要把图形本身当最终解释。”
+### 7.3 CPU 火焰图最宽函数占60%，是不是优化它就能带来60%延迟收益？
 
-追问：“采集会不会影响结果？”答：“会有成本，取决于事件和频率。先验证开启前后差异，控制窗口和文件，不宣称零开销，也不在脆弱节点无准备采大转储。”
+**回答：** 不是。它是特定采样事件下的权重，inclusive 包含子方法。若1000个CPU样本，方法600（子方法400，自身200），将自身快一倍只可能节省约100个等权CPU样本（原CPU时间的10%），不是60%。请求还有等待和并发关键路径；先看每业务CPU、trace，判断是否处在瓶颈。
 
-## 九、扫雷自测与推理答案
+- **追问：一个工作线程 wall=200ms、CPU=0.5ms，怎么判断？** 说明线程绝大多数时间未消耗 CPU，可能 sleep、park、阻塞 I/O 或资源调度；结合 thread state、wall profile、JFR monitor/park/socket 等事件或 trace 查实际等待源，而非凭差值断言网络慢。
+- **再问：JFR monitor 事件没出现能排除锁吗？** 不能。该事件可能未开启、等待低于阈值、记录窗口不匹配或实际等待的是其他同步器。先核对事件、配置和线程上下文。
+- **再问：为什么不一直采集所有事件？** 采样和事件记录存在开销，栈和记录文件占用资源，超细过滤阈值会增加事件量；通过短窗口、合理配置和采集前后对照检查扰动，再决定长期连续记录哪些事件。
 
-### 9.1 平均延迟不变而p99升高，是否没退化？
+### 7.4 SQL 执行计划为什么和索引设计有关，EXPLAIN ANALYZE 只看计划吗？
 
-**不是。** 少数长请求可被大量快请求平均稀释。检查队列、热点、GC和慢依赖，并确认超时样本没有被排除。业务若看重尾延迟，就必须按相同窗口与样本量验证p99。
+**回答：** 给定订单表的条件 customer_id=42、status='PAID'、按 id 降序取 5 条，没有匹配索引可能沿 rowid 倒序检查大量不符数据；复合索引可以先定位等值范围再按所需顺序读少量条目，但还需回表取不在索引中的 amount。EXPLAIN 给估计，ANALYZE 执行并返回实际统计，更新 SQL 会真正执行，不能当只读命令使用。
 
-### 9.2 CPU图没有网络热点，是否网络一定正常？
+- **追问：计划估计 1 行、实际 rows=100 loops=20，怎么看？** 通常实际每次循环100行，共约2000行，相对于每次预估1行严重低估；可能使 Nested Loop 等计划成本被低估，需检查数据与统计信息。loops 要和节点位置一起读，时间和子节点可能包含，不应机械相加。
+- **再问：索引让读快就是好设计？** 索引维护会增加写入、存储和缓存竞争；固定80/20混合负载再检查读写 p99、数据库资源和结果正确性。对使用少、频繁更新的列，额外索引可能得不偿失。
 
-**不是。** CPU采样主要观察运行消耗，不完整反映等待。应使用wall、Trace与网络/连接指标检查，不能用一个工具缺少证据推导资源无问题。
+### 7.5 系统能否承受失去一台实例？如何给出定量答案？
 
-### 9.3 系统慢时固定线程工具发得更少，这有什么风险？
+**回答：** 若总负载1500/s，三台每台500/s，一台离线后每台750/s（50%增长）。如果单台安全容量是600/s，总计仅1200/s，故障期间持续缺口300/s；10s 理想积压3000，或超过队列容量后拒绝/过期。至少4台才使剩下3台的应用计算容量足够（每台500/s），仍需分别证明共享依赖和恢复速度、负载均衡、业务副作用与正确性。Failover 的 HTTP 成功率不足以验证是否写重复和数据是否正确。
 
-**可能低估真实持续流量下的等待与错误。** 闭环按完成节奏减少输入，出现协调遗漏类测量失真。要按场景选择模型，报告计划与实际到达及未发送工作。
+- **追问：负载恢复500/s之后队列是否立即没有？** 不是。若仍有3000积压、可用能力1200/s、到达500/s，理论净排空700/s，需要约4.29s，还需考虑取消与超时以及在途任务。
+- **再问：扩容为什么不能保证瞬时抗突刺？** 从触发、创建容器、启动、预热到 Ready 有时间差；在此之前容量缺口会积累，队列和拒绝决定响应预算，必须用突刺阶段测量实际接流量时刻。
 
-### 9.4 只优化20%串行耗时，能提升十倍吗？
+## 八、扫雷自测（答案与推理）
 
-**在该简化前提下不能。** 即使20%完全消失，整体加速上限1.25倍。实际排队变化可能带来额外效应，但必须测量证明，不能用局部倍数代替端到端结论。
+| 自测题 | 答案与推理 |
+|---|---|
+| A 有99次10ms和1次1000ms，B有97次10ms和3次340ms，均值相同，可以判定同样快吗？ | 不能。均值19.9ms，但 nearest-rank p99 分别10与340ms，B违反300ms目标，A仍有1次极端慢请求；需同时看错误、分布和统计边界。 |
+| 两实例p99是10ms与1000ms，按请求量加权即可获得总体p99？ | 不能。1000条10ms和20条1000ms合并后第1010条是1000ms，非加权29.41ms；必须合并原始样本或兼容直方图。 |
+| 合并直方图 le=0.3 的计数985、总1000、le=1.0 时1000，是否满足99%在0.3s内？ | 不满足，精确比例98.5%；p99落在(0.3,1.0]，线性估计约0.533s，而非确定真实值。 |
+| 500/s、平均业务占连接40ms，建20连接一定够？ | Little定律仅给平均20个占用，接近饱和时波动会形成等待；还需验证 DB 处理能力、连接峰值、尾延迟与队列。 |
+| 2vCPU、每操作4ms CPU、池20个、连接持有80ms，理论谁先成为瓶颈？ | CPU约500/s，连接约250/s，后者先饱和；400/s无拒绝时净积压150/s。池增大不自动增加 DB 容量。 |
+| 6000计划、300没开始，其余都低于300ms，是否通过？ | 不通过目标负载。300没有延迟样本，不能从分位里推断它们成功；报告 dropped 和计划差额，定位生成器或 SUT。 |
+| CPU profile 不出现 socket read 热点，是不是网络正常？ | 不一定。CPU采样主要见计算，阻塞等待常不占CPU。用 wall、SocketRead/trace、网络与连接指标交叉查证。 |
+| 第四小时 heap 峰值上涨，但回收后 live set 仍是400MiB，能证明泄漏？ | 不能。分配速率和 GC 触发时机可提高峰值；持续保留及引用链才是证据，RSS另含 native 内存，需检查相同阶段。 |
+| 两个异步 span 各50、120ms，同在30ms起始；把短 span 降到10ms，入口一定快40ms？ | 不。两个都需完成，后续从150ms开始，关键路径仍120ms的任务。若两任务存在资源竞争，仍要实验确认。 |
+| 20% 串行耗时快10倍，整体快10倍吗？ | 100ms 原耗时，80ms不变+2ms=82ms，约1.22倍；即使局部耗时归零最大1.25倍，实际排队变化需另验证。 |
+| EXPLAIN ANALYZE UPDATE 是纯计划分析？ | 否，真的执行 UPDATE、会持锁消耗资源，可能修改数据和发生副作用；用隔离实验资源，不能随意在生产运行。 |
+| 第二轮测试快很多，能立即归为代码优化？ | 不能。JIT、连接、Redis、DB/OS缓存、数据和后台负载可能改变；恢复基线、交替多次对照、看假设预测和正确性。 |
+| 故障后仍返回HTTP 200，能证明成功恢复？ | 不能。检查最终持久状态、重复/遗漏、未知结果、剩余容量和恢复时间；受理响应不等于持久化成功。 |
 
-### 9.5 三实例少一个，每实例负载只增加三分之一吗？
+## 九、速记、验证范围与一手资料
 
-**均匀分担且流量不变时增加50%。** 原来每个承担总量1/3，剩余每个承担1/2，比原来多(1/2)/(1/3)-1=50%。还需检查共享依赖与扩容迟滞，不能只算实例数。
+- 基线 = 成功契约 + 可复现环境/负载 + 业务结果与资源；业务吞吐不是 HTTP 尝试次数。
+- Closed 固定用户、Open 固定计划到达，必须对账未发送/丢弃；Little 用平均量和稳定边界，排队看净积压，容量同时看尾延迟和失败。
+- Load 验目标；Stress 找边界；Spike 算缺口；Soak 看长期存活/资源；Failover 算剩余容量与实际恢复。
+- CPU 样本看计算，wall 看经过时间与等待，alloc 看分配，GC 看活动和停顿，heap dump 看保留，trace 看关键路径，SQL plan 看数据访问。没有单一工具能直接证明因果。
+- 从假设推导指标变化，只改一项，复跑并对账；Amdahl 限制局部收益，业务混合宏观测试决定是否可发布。
 
-### 9.6 堆上涨就证明内存泄漏吗？
+**本章实际验证与未覆盖的边界：**
 
-**不证明。** 需区分正常分配、GC后存活集合、合法业务增长和无界引用。RSS还含非堆/本地内存。用时间趋势、分配剖析和保留路径解释，不能单张图下结论。
+- Python 3.12.16 确定性模拟：核对分位数、跨实例分位反例、服务器暂停时开放/闭环的数组与 p99、CPU/故障容量算术。属于计算验证，不是网络负载测试。
+- OpenJDK 21.0.13.1（本地 JVM）：第4.2节程序通过，输出 busy/sleep wall 与 CPU 的不同、BLOCKED 状态和 JavaMonitorEnter 事件。该 API 面向平台线程；JDK 21 的 ThreadMXBean 不支持虚拟线程监控，不能把此结果直接扩展到虚拟线程。单次实验数值不是基准性能。
+- SQLite 3.55.0（本地内存库）：第5.2节前后索引访问路径改变而结果相同；没有据此声称 PostgreSQL 性能提升。
+- 未安装或运行 k6、jcmd/jfr CLI、async-profiler、JMH、PostgreSQL；其命令/代码是按相应一手资料解释的操作示例，未实际连接订单服务、未执行整站压测/故障注入/heap dump/GC 日志采集，不宣称任何生产容量成绩。
 
-### 9.7 加大连接池为何可能更慢？
+官方资料用于核验版本语义、可选继续阅读，核心机制和推演已在正文给出：
 
-**数据库容量有限，更多连接可能增加锁与I/O竞争。** 先查持有连接时长、事务和SQL，再按整体预算验证。连接等待是症状，不自动等于池太小。
-
-### 9.8 第二次测试快很多，是否代码优化有效？
-
-**不能直接认定。** 可能是JIT、连接、数据库页缓存或Redis变热，也可能环境负载不同。保持暖机与缓存条件一致、重复前后测试，并保留原始资源证据。
-
-### 9.9 Failover只检查HTTP成功率够吗？
-
-**不够。** 还要核对最终业务状态、重复/遗漏、结果未知、数据新鲜度、剩余容量和恢复时间。只返回受理成功可能把失败藏到后台。
-
-### 9.10 EXPLAIN ANALYZE对更新语句只是查看计划吗？
-
-**不是，会实际执行。** 可能修改数据和加锁，即使回滚也有资源与潜在外部副作用。应先用安全环境和受控方法，不能当普通只读诊断随意跑生产。
-
-## 十、速记、验证边界与一手来源
-
-- 基线固定业务语义、版本、环境、数据、缓存与负载；结果保留分位、错误与样本量。
-- 闭环固定用户，开放固定到达思路；实际发送、完成与丢弃分别记录。
-- Load验证目标，Stress找边界，Spike看突发，Soak查长期，Failover验故障后容量与正确性。
-- CPU查计算，wall查经过时间，分配查创建，dump查保留，Trace查关键路径，计划查数据层。
-- 指标定位层次，证据形成假设，单一变更重测，最后检查正确性与成本副作用。
-
-命令与实验计划为教学示例，未对真实Java服务执行JFR/async-profiler、GC日志、堆转储、数据库计划或负载/故障测试；不声称达到任何容量目标。全部正文按原知识点与逐节自足性检查，问答均附推理。独立算术检查只能核对预算与示例，不替代真实压测。
-
-一手来源用于核验及可选追溯：
-
-- [JDK21 jcmd](https://docs.oracle.com/en/java/javase/21/docs/specs/man/jcmd.html)：诊断命令、目标进程与权限，实际事件按help确认。
-- [JDK21 java](https://docs.oracle.com/en/java/javase/21/docs/specs/man/java.html)：统一日志与JVM启动选项。
-- [async-profiler官方仓库](https://github.com/async-profiler/async-profiler)：采样能力与平台要求，安装时锁定版本。
-- [k6开放与闭环模型](https://grafana.com/docs/k6/latest/using-k6/scenarios/concepts/open-vs-closed/)：负载生成语义，不把工具默认值当业务流量。
-- [PostgreSQL17 Using EXPLAIN](https://www.postgresql.org/docs/17/using-explain.html)：计划与真实执行边界。
-- [OpenJDK JMH](https://github.com/openjdk/jmh)：Java微基准框架；本章未运行微基准。
+- [JDK 21 jcmd](https://docs.oracle.com/en/java/javase/21/docs/specs/man/jcmd.html)、[java 参数](https://docs.oracle.com/en/java/javase/21/docs/specs/man/java.html)：JFR、线程、堆、NMT 与统一日志命令。
+- [JDK 21 JFR 性能诊断](https://docs.oracle.com/en/java/javase/21/troubleshoot/troubleshoot-performance-issues-using-jfr.html)、[JFR 配置](https://docs.oracle.com/en/java/javase/21/jfapi/flight-recorder-configurations.html)、[Recording](https://docs.oracle.com/en/java/javase/21/docs/api/jdk.jfr/jdk/jfr/Recording.html)、[EventSettings](https://docs.oracle.com/en/java/javase/21/docs/api/jdk.jfr/jdk/jfr/EventSettings.html)、[ThreadMXBean](https://docs.oracle.com/en/java/javase/21/docs/api/java.management/java/lang/management/ThreadMXBean.html)：Java 21 API 与实现诊断范围。
+- [async-profiler v4.2 Profiling Modes](https://github.com/async-profiler/async-profiler/blob/v4.2/docs/ProfilingModes.md)：模式和适用条件，安装版本应核对 help；正文以该版本的模式语义为参照。
+- k6 官方文档（查阅时 latest；示例以文档所示 API 为准，未锁定/运行实际 k6 二进制）：[Open vs Closed](https://grafana.com/docs/k6/latest/using-k6/scenarios/concepts/open-vs-closed/)、[Constant arrival rate](https://grafana.com/docs/k6/latest/using-k6/scenarios/executors/constant-arrival-rate/)、[Dropped iterations](https://grafana.com/docs/k6/latest/using-k6/scenarios/concepts/dropped-iterations/)、[Metrics reference](https://grafana.com/docs/k6/latest/using-k6/metrics/reference/)、[Thresholds](https://grafana.com/docs/k6/latest/using-k6/thresholds/)、[check](https://grafana.com/docs/k6/latest/javascript-api/k6/check/)。
+- Prometheus classic histogram：[Histograms and summaries](https://prometheus.io/docs/practices/histograms/)、[PromQL functions](https://prometheus.io/docs/prometheus/latest/querying/functions/)（注意与 native histogram 区别）。
+- [Linux cgroup v2](https://www.kernel.org/doc/html/latest/admin-guide/cgroup-v2.html)：cpu.max、cpu.stat 和资源控制。
+- [PostgreSQL 17 Using EXPLAIN](https://www.postgresql.org/docs/17/using-explain.html)、[SQLite EXPLAIN QUERY PLAN](https://sqlite.org/eqp.html)：不同数据库的计划与执行边界。
+- [OpenJDK JMH 1.37 死代码消除样例](https://github.com/openjdk/jmh/blob/1.37/jmh-samples/src/main/java/org/openjdk/jmh/samples/JMHSample_08_DeadCode.java)、[JMH 官方仓库](https://github.com/openjdk/jmh)：框架和局部 benchmark 的陷阱。

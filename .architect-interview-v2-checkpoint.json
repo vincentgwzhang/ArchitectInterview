@@ -3,11 +3,11 @@
   "path": "04-Java后端架构/05-后端性能与可靠性/01-性能基线、压测、Profiling与瓶颈定位.md",
   "base_commit_sha": "66fdb3a3f6571c522e3e1f97b26e710ac12959e5",
   "base_blob_sha": "7cf8ad9e96eacdd09c7ee8391dff0b85a3c6adb0",
-  "draft_blob_sha": "a0a38a720995cffd3477875db2f6d78ec3b163b6",
+  "draft_blob_sha": "460159c94ce1580c3b517fac961377ed7f14582e",
   "run_token": "v2-2026-12-24T08:36:35.388Z-ozpzx55it4g",
   "lease_epoch": 21,
-  "checkpoint_seq": 4,
-  "previous_checkpoint_commit_sha": "d8e8c4663da45dfabdd87ed721c9bcfc178a2d5b",
+  "checkpoint_seq": 5,
+  "previous_checkpoint_commit_sha": "e71ef1ff10e1b2a9264b904815f459ce6d82b46b",
   "knowledge_units": [
     {
       "id": "U1",
@@ -60,13 +60,13 @@
     {
       "id": "U7",
       "title": "面试、扫雷、官方来源与整章验收",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "逐节验收U1–U6全部原主题；5组连续追问+13道有推理自测；核验JDK21、async-profiler v4.2、JMH 1.37、k6官方接口、Prometheus classic、PG17、SQLite与cgroup资料；从最终Markdown提取两段Python和Java原样复跑成功、核对算术；32个围栏配对、标题无重复、相对链接均存在；未运行工具和虚构数据明确标注"
+      ]
     }
   ],
-  "pending_issues": [
-    "U7 完整面试、自测、来源和整章逐节验收"
-  ],
-  "next_action": "补齐追问与自测，核对全部示例及版本来源",
-  "final_review": "PENDING"
+  "pending_issues": [],
+  "next_action": "整章通过V2，原子发布默认分支正文与进度并清active",
+  "final_review": "PASSED"
 }
