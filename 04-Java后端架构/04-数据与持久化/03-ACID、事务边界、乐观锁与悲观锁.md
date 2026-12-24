@@ -334,143 +334,364 @@ class OrderService {
 
 ## 四、乐观锁：比较预期版本，拒绝陈旧决策
 
-### 4.1 版本条件与受影响行数
+### 4.1 版本是一次决策的前提，不是权限
 
-乐观锁（Optimistic Locking）假设冲突相对少，读取时获得版本，提交时比较预期。例子：
+乐观锁（Optimistic Locking）允许多个事务先读同一数据，写时由数据库原子比较预期版本（Compare-And-Set, CAS）。在 PostgreSQL 17 中这条 UPDATE 本身仍须协调行级写冲突；“乐观”指不在最初的读与随后思考之间保持排他锁。
+
+设订单行如下（id 全局唯一，tenant_id 用于隔离租户）：
+
+| id | tenant_id | status | note | phone | version |
+|---|---|---|---|---|---|
+| 101 | 7 | DRAFT | A | 123 | 8 |
+
+客户端 A 和 B 都先读到版本 8，再各请求取消。授权在服务端确认，更新必须同时约束租户、状态及预期版本：
 
 ~~~sql
 UPDATE orders
 SET status = 'CANCELLED', version = version + 1
-WHERE tenant_id = :tenant
-  AND id = :id
-  AND version = :expected_version
-  AND status = 'DRAFT';
+WHERE tenant_id = 7 AND id = 101
+  AND version = 8 AND status = 'DRAFT'
+RETURNING version;
 ~~~
 
-只有身份、版本与状态都匹配才修改。version 每次受保护修改递增，避免“值改了又改回去”仅比较状态无法发现的变化。受影响行数一行表示本次更新成立，但外层事务仍要成功提交；零行则可能是不存在、无权限范围、版本变化或状态已不允许，不应对所有零行统一宣称“版本冲突”。
+在 PostgreSQL Read Committed 下，假设两个独立事务按以下次序执行：
 
-先执行受租户约束的查询才能向有权用户解释具体原因；为不泄露对象存在性，无权请求可能统一返回未找到。版本号不是权限证明，猜中版本也不能操作他人订单。
+| 步骤 | T1 | T2 | 对其他普通读者的可见状态 |
+|---|---|---|---|
+| 1 | SELECT 得到 DRAFT/8 | SELECT 得到 DRAFT/8 | DRAFT/8 |
+| 2 | UPDATE 匹配一行，生成 CANCELLED/9 | | DRAFT/8 |
+| 3 | | 同样的 UPDATE 等待 T1 结束 | DRAFT/8 |
+| 4 | COMMIT | 醒来后重新判断更新后的行，version=8 不成立，返回零行 | CANCELLED/9 |
+| 5 | | 结束事务，不把零行当成成功 | CANCELLED/9 |
 
-### 4.2 冲突后重读、合并、拒绝分别何时适用
+如果第 4 步 T1 ROLLBACK，T2 在无其他竞争且仍满足条件时命中一行，提交后版本仍是 9；不是 10。若改用 PostgreSQL Repeatable Read，面对已在当前快照之后被其他事务修改的目标行，可能直接收到 SQLSTATE 40001，而不是零行。这是隔离级别与业务版本条件两个不同层次。
 
-用户在页面读取版本 8，另一用户提交版本 9，旧页面保存应提示冲突并提供当前数据。若只改两个互不相关字段，可以在领域规则允许时做三方合并：比较原值、用户修改、新当前值，确认没有相互影响后再提交新版本。不能直接把旧 DTO 整体覆盖到新实体。
+为什么只比 status 不够？T1 读 DRAFT/8 后，审批流程把状态变为 REVIEW/9，之后撤回 DRAFT/10。T1 的旧 DRAFT 条件会误判未发生变化（ABA：值经历 A→B→A），version=8 则拒绝。版本必须在每次受保护变化时递增，删除后重建同一身份也不能随意复用旧版本标识；迁移/批量脚本不能绕过协议。
 
-例如一人改送货备注、一人改联系电话可能可合并；一人更改币种、一人更改价格，字段不同却语义关联，不能自动合并。用户确认型操作通常应返回业务冲突而非后台无限重试，避免把用户未同意的新事实当作已授权。
+零行可能意味着查无该行、租户不匹配、状态不可取消、陈旧版本。不要只凭影响行数选择错误原因；在权限允许下重新读取当前数据再分类，不允许仅凭 id 绕过租户查询，也不因 version 猜中就授予权限。对无权主体可以统一不暴露存在性。
 
-HTTP 自定义版本冲突可按契约返回 409；如果用 ETag 与 If-Match 表达前置条件失败，则通常对应 412。协议码要匹配契约，不能说“乐观锁永远返回 409”。后台纯计算操作可在次数与总预算内重读后重算，但业务拒绝不应被伪装成瞬时故障。
+### 4.2 冲突恢复：重读、三方合并还是要求用户确认？
 
-### 4.3 JPA @Version 的能力与边界
+仍以版本 8 为基准，A 改备注 B 后提交版本 9；B 用户同时将电话改为 456，携带旧版提交。服务端拒绝 B 的 version=8，再比较三份资料：
 
-实体有 @Version 字段时，持久化提供方在受保护更新/检查时比较版本，发现冲突抛 OptimisticLockException，时机可能在 flush 或 commit。应用不应手工随意篡改版本，而要让受控写路径维护。
+| 字段 | 基线 v8 | 当前 v9 | B 的期望 | 处理 |
+|---|---|---|---|---|
+| note | A | B | A（未改） | 保留 B |
+| phone | 123 | 123 | 456 | 应用 456 |
 
-批量 JPQL/原生 SQL 等路径不能假定自动遵守与普通托管实体相同的版本检查；直接 SQL 写入若不比较或递增版本，会破坏整个协议。批量更新后持久化上下文也可能仍持旧值，需明确刷新或清理策略。
+若两字段在业务上独立，可生成 note=B、phone=456，以 v9 为条件提交 v10；若中途出现 v10，还需重新判断。整个旧 DTO 覆盖当前实体会把 A 的备注改回去。反例：原价 100 CNY，A 改 USD，B 改数字为 150，即便字段不相交也不能自动合并成 150 USD；需用户确认汇率、金额与币种的语义。
 
-乐观锁保护被比较的实体版本，关联集合与其他实体是否导致同一版本递增要核对具体映射与规则。若订单总额依赖多条明细，只给订单头加 @Version 却允许其他路径独立修改明细，未必能保护整体。可将所有相关修改统一经过聚合根并递增同一保护版本，或选择其他并发机制。
+后台计算若输入已过期，可在预算内重读并重算（例如根据最新库存生成下一项计划），但用户明确批准过原始价格时，不能自动基于新价格重放购买。HTTP 自定义冲突可用 409；按 HTTP If-Match 表达条件时，强 ETag 比较失败一般返回 412（Precondition Failed），例如客户端 If-Match: "v8"，当前 ETag: "v9"。ETag 是表示的验证器，应随受保护的表示变化（含需要区分的变体）；弱 ETag 不满足 If-Match 强比较。响应状态码是协议契约，不是数据库异常的固定映射。
 
-## 五、悲观锁：先取得协调权，再在短事务内决策
+### 4.3 JPA @Version、锁模式与逃逸的写路径
 
-### 5.1 SELECT FOR UPDATE 的有效范围
+Jakarta Persistence 3.2 的版本字段由提供方管理。以下是简化实体（省略普通 getter/setter，JPA 代码未运行）：
 
-悲观锁（Pessimistic Locking）在执行关键读改逻辑前锁住相关记录：
+~~~java
+@Entity
+class OrderEdit {
+    @Id Long id;
+    Long tenantId;
+    String status;
+    String note;
+    @Version Long version;
+    protected OrderEdit() {}
+}
+~~~
+
+当两个 EntityManager 分别在事务中 find(OrderEdit.class, 101L)，各获得 version=8 的托管对象。T1 改 note，在 flush/commit 时提供方按版本保护写入；T2 改 note 时发现版本已变，抛 OptimisticLockException（可能在 merge、flush 或 commit 时发生，具体时机按规范及实现），事务标记回滚。典型 SQL 为 UPDATE ... WHERE id=101 AND version=8，递增 version；具体 SQL 结构及递增时机不是 JPA 标准固定实现。
+
+必须区分三种对象：
+
+- managed（托管）：当前 EntityManager 中，修改由 dirty checking（脏检查，即检测托管状态变化）同步。
+- detached（脱管）：曾被托管但已不属于当前上下文，例如关闭 EntityManager 后；merge 把状态复制到托管对象并返回它，原对象不因此变托管。旧版本的 detached 实体应经过版本检查，但不能依靠 merge 自动合并用户语义。
+- DTO：请求携带旧版本 8；服务端若重新 find 得到 v9 的托管对象，直接 setter 后提交，提供方检查的是 v9，不是用户的 v8！应先确认 tenantId/授权，再比较 dto.version 与 managed.version；通过后修改。之后的并发变化由提供方版本检查保护。
+
+JPQL bulk update（批量更新）直接更新数据库，不按普通实体的乐观锁规则自动比较/递增版本，也不会同步内存持久化上下文。受控写路径示例：
+
+~~~java
+// 已开启事务，且上下文无无关待写入实体；参数已绑定、授权已校验。
+em.flush();
+int n = em.createQuery("""
+    UPDATE OrderEdit o SET o.status = :newStatus, o.version = o.version + 1
+    WHERE o.id = :id AND o.tenantId = :tenant
+      AND o.version = :expected AND o.status = :oldStatus
+    """)
+    .setParameter("newStatus", "CANCELLED").setParameter("id", 101L)
+    .setParameter("tenant", 7L).setParameter("expected", 8L)
+    .setParameter("oldStatus", "DRAFT").executeUpdate();
+em.clear(); // detach 所有实体；后续需要重新查询，不使用旧托管引用
+// n != 1 时按权限与当前状态分类；需要撤销前置变更则回滚。
+~~~
+
+这里故意显式维护版本，不是让应用任意修改托管实体的 @Version 字段。clear 前必须考虑未 flush 的改动会丢失；必要时将 bulk 操作隔离在专门事务/上下文。原生 SQL、运维脚本也一样。
+
+JPA 版本保护范围包含实体非关系字段及该实体拥有（owning side）的关系状态；不意味着另一个关联实体的内部字段都被同一版本保护。若订单头 v8 总价 100，另一事务直接改独立的订单项价格至 200 却不更新订单头，依赖总价的确认仍能看到 v8。要统一经聚合根更新且共同增加其版本（必要时使用 OPTIMISTIC_FORCE_INCREMENT），或者锁定稳定协调行/采用能保护不变量的方案。OPTIMISTIC 要求检查版本；OPTIMISTIC_FORCE_INCREMENT 同时确保版本增加，增加时机可能延后到 flush/commit。READ、WRITE 是这两个模式的旧别名；不等于数据库的共享/排他悲观锁。
+
+### 4.4 安全实验：版本条件的最小行为
+
+以下 Python 3 标准库实验仅使用临时 SQLite 数据库与两条独立连接，先顺序读同一版再提交竞争写，不模拟 PostgreSQL 同时锁等待；已实际运行：
+
+~~~python
+import sqlite3, tempfile, pathlib
+with tempfile.TemporaryDirectory() as d:
+    p = pathlib.Path(d) / 'cas.db'
+    a, b = [sqlite3.connect(p, isolation_level=None) for _ in range(2)]
+    a.execute("create table edits(id integer primary key, status text, version integer)")
+    a.execute("insert into edits values(101,'DRAFT',8)")
+    assert a.execute("select version from edits").fetchone() == b.execute(
+        "select version from edits").fetchone() == (8,)
+    q = "update edits set status=?,version=version+1 where id=101 and version=? and status=?"
+    assert a.execute(q, ('CANCELLED', 8, 'DRAFT')).rowcount == 1
+    assert b.execute(q, ('CANCELLED', 8, 'DRAFT')).rowcount == 0
+    assert a.execute("select * from edits").fetchone() == (101, 'CANCELLED', 9)
+    a.close(); b.close()
+    print(sqlite3.sqlite_version, 'CAS: 1 then 0, final CANCELLED/9')
+~~~
+
+实际输出：`3.55.0 CAS: 1 then 0, final CANCELLED/9`。去掉 version 条件仍因 status=CANCELLED 拒绝本例第二次执行，但不能拒绝 4.1 的 ABA 场景；若只改 note、不改 status，则没有版本条件的后一写可能覆盖前者。
+
+## 五、悲观锁：先获得协调权，再决策
+
+### 5.1 PostgreSQL 行锁、事务生命周期与读取
+
+设 account(tenant_id=7,id=101,balance_minor=10000)。T1 在连接 A 执行：
 
 ~~~sql
 BEGIN;
-SELECT balance, currency
-FROM account
-WHERE tenant_id = 7 AND id = 101
-FOR UPDATE;
--- 在同一连接和事务中完成授权后的业务判断与修改
+SELECT balance_minor, currency FROM account
+WHERE tenant_id = 7 AND id = 101 FOR UPDATE;
+-- 假设校验通过，短事务内扣减 1000：
+UPDATE account SET balance_minor = balance_minor - 1000
+WHERE tenant_id = 7 AND id = 101;
 COMMIT;
 ~~~
 
-锁通常保持到事务结束，其他不兼容修改等待；普通快照读不一定被阻塞，具体模式与产品有关。自动提交下 SELECT 结束事务后锁已释放，随后 UPDATE 不再受刚才的临界区保护。拿到锁后等用户输入，更会把整个系统资源留给一个慢操作。
+T1 在 SELECT 时取得相应行的 FOR UPDATE 锁，直到事务结束（回滚到保存点时该保存点后取得的锁可释放）。连接 B 的普通 Read Committed SELECT 在 T1 未提交时可以读到旧的 10000，不能把这个旧数据拿去决定无条件覆盖；B 的 FOR UPDATE 或 UPDATE 与该锁冲突时需要等待。T1 提交后，B 在 Read Committed 下锁定满足条件的更新后版本，读到 9000，再作自己的判断；若 T1 回滚则读到 10000。被等待者在快照后删除行时可能不再得到该行。PG Repeatable Read/Serializable 对快照之后已变化的锁定目标可以报错。详细隔离机制与锁矩阵见 [上一章](02-索引、执行计划、锁、隔离级别与死锁.md)。
 
-PostgreSQL 查不到行时，不会因此锁住“未来可能插入的同一业务号”，创建唯一性需唯一约束。跨行范围不变量也不能只锁当前查出的少量行就保证没有新成员，需要稳定协调记录、合适隔离或其他设计。
+反例：autocommit=true 时单独执行 SELECT FOR UPDATE，语句事务结束后锁已释放。后一个 UPDATE 并不在同一临界区。查不到 id=101 时，PostgreSQL 也没有因此锁住将来可能插入的那一行；唯一创建要靠唯一约束。若不变量覆盖“所有满足条件的记录”，锁住现在存在的几行不能阻止未来插入；考虑稳定协调行（如租户配额记录）或 Serializable 加整事务重试。
 
-### 5.2 等待、死锁与锁顺序
+JPA 可在已开启事务中使用：
 
-两个转账 A→B 与 B→A，若各先锁付款账户再锁收款账户，会形成循环等待。统一按账户 ID 从小到大锁，再按业务方向扣加，可减少这类死锁。数据库内部触发器、外键和其他资源也可能参与，顺序协议需覆盖实际写路径。
+~~~java
+OrderEdit o = em.find(OrderEdit.class, 101L,
+    LockModeType.PESSIMISTIC_WRITE,
+    Map.of("jakarta.persistence.lock.timeout", 200)); // 提示，单位毫秒
+// 校验 o != null、租户及权限，完成短读改后 commit。
+~~~
 
-锁等待应有预算，超时快速失败或有限重试；NOWAIT 可在不愿等待时快速拒绝，不能一律把它改为无限等待。SKIP LOCKED 会跳过被锁行，适合部分队列领取，不适合“必须检查全部账户”的资金查询。
+PESSIMISTIC_READ/WRITE 请求长期持有相应悲观锁直至事务完成，WRITE 要防止并发写，且可用于读后写；提供方可用更强的锁实现 PESSIMISTIC_READ。PESSIMISTIC_FORCE_INCREMENT 对版本实体还要求增加版本。锁定的最小范围由映射及规范决定，不等于锁定整个对象图；扩展锁范围可涵盖拥有关系的关联表行，但不会自动锁定其他实体本身，也不保证防止幻读。提供方不保证生成某个固定 FOR UPDATE SQL，也不保证数据库支持 timeout hint。
 
-高冲突下悲观锁减少无效重算，却可能成为串行瓶颈；它不保证更高吞吐，也不保证永不失败。优化要缩短持锁时间，控制并发入口与热点，而不是仅扩大连接池。死锁或序列化失败应回滚后重试整个业务事务，不能只补跑最后一条 SQL。
+锁失败若只导致语句级回滚，JPA 使用 LockTimeoutException，不能仅凭该异常断言整个事务已经回滚；若导致事务级回滚，则是 PessimisticLockException 并标记回滚。实际 PostgreSQL 显式事务内 SQL 错误常使事务进入 aborted 状态，应用应结束该事务再决定重试（除非明确采用保存点恢复），不能捕获异常后继续提交原业务。
+
+### 5.2 等待与死锁：从图到可控失败
+
+两账户 101、202，T1 转出 101→202，T2 转出 202→101。如果按付款账户先锁：
+
+~~~text
+T1 holds 101 ── waits for 202 held by T2
+T2 holds 202 ── waits for 101 held by T1
+~~~
+
+等待环形成后，两者都无法独自前进，PostgreSQL 检测死锁并中止其中一个事务（40P01），胜者继续。不能预先假定哪一个失败。将所有写路径统一为先锁 101 再锁 202，T2 若先等 101，尚未持有 202，T1 可继续；业务扣款方向不改变。触发器、外键及其他资源可能带来额外环，顺序协议只消除其覆盖的环。
+
+| PG17 用法 | B 遇到被 T1 锁定的目标行 | 适用/陷阱 |
+|---|---|---|
+| FOR UPDATE | 默认等锁；受超时/死锁控制 | 转账必须读到目标行后决策 |
+| FOR UPDATE NOWAIT | 无法立即取得行锁则报 55P03 | 快速返回忙；不是所有其他锁都不等待 |
+| FOR UPDATE SKIP LOCKED | 跳过当前锁定行 | 领取可由其他 worker 处理的任务；不是完整一致查询，不能用于漏查账户 |
+| SET LOCAL lock_timeout = '200ms' | 单次锁获取等待超过预算报错 | 与 statement_timeout（整条语句）不同；连接池归还前结束事务 |
+
+重试 40P01 或 40001 时回滚后开启新事务，重新读和判断全部业务条件；补跑最后一条 SQL 可能基于废弃快照。设 20 个请求都在同一订单 v8 上先做 80ms 计算且一起提交：版本保护只能保证首次版本更新至多一笔成功，其余需要重新判断，不能说所有 20 笔必然完成；若前置计算可在读锁外进行、事务内只需 5ms 检查和更新，同一热点的短悲观协调可降低无效重算，但串行临界区也会累积等待。80/5ms 为假设输入而非测试结果。锁内等待 500ms 的远程调用把连接与行锁同时拖住；不要单纯扩大池。不同业务键且冲突稀少时，版本比较或原子条件更新通常更简单；用户编辑数分钟应绝不长持数据库锁。
 
 ## 六、完整本地转账：把一致性、锁和恢复连起来
 
-### 6.1 最小模型与约束
+### 6.1 数据模型与操作身份
 
-本例限定同租户、同币种、同 PostgreSQL 数据库转账，金额用最小货币单位整数，不处理外部银行或汇率。生产需补权限、风控、审计、单位范围和账本治理。
+限定同一 PostgreSQL 17 数据库、同租户、同币种的两个余额记录；金额以最小货币单位的整数表示，不做外部清算或汇率。设租户 7 有 101=10000 CNY、202=5000 CNY（均为分）。一次业务请求 op=A 从 101 向 202 转 1000 分；API 客户端在提交结果未知时必须保留 A。
 
 ~~~sql
 CREATE TABLE account (
-  tenant_id bigint NOT NULL,
-  id bigint NOT NULL,
+  tenant_id bigint NOT NULL, id bigint NOT NULL,
   currency char(3) NOT NULL,
   balance_minor bigint NOT NULL CHECK (balance_minor >= 0),
+  version bigint NOT NULL DEFAULT 0,
   PRIMARY KEY (tenant_id, id)
 );
-
 CREATE TABLE transfer_operation (
-  tenant_id bigint NOT NULL,
-  operation_id text NOT NULL,
-  from_id bigint NOT NULL,
-  to_id bigint NOT NULL,
+  tenant_id bigint NOT NULL, operation_id text NOT NULL,
+  from_id bigint NOT NULL, to_id bigint NOT NULL,
   amount_minor bigint NOT NULL CHECK (amount_minor > 0),
   currency char(3) NOT NULL,
-  state text NOT NULL CHECK (state IN ('APPLIED')),
+  state text NOT NULL CHECK (state = 'APPLIED'),
   PRIMARY KEY (tenant_id, operation_id),
   CHECK (from_id <> to_id)
 );
+INSERT INTO account(tenant_id,id,currency,balance_minor)
+VALUES (7,101,'CNY',10000), (7,202,'CNY',5000);
 ~~~
 
-operation_id 只在该租户内代表一次逻辑转账，结果与余额一起提交。此简化表只保存成功操作，不承诺对失败响应也永久幂等；若产品要求同一 ID 连余额不足结果都固定，需要另设计拒绝结果记录和重试语义。账户余额不是完整财务账本，真实资金系统通常还需要不可随意改写的分录与对账，不应把此示例当可直接上线的银行实现。
+表的主键使同租户的同一业务 ID 最多形成一个成功记录；从同一源向同一目标转同样金额两次但 ID 不同，仍是两笔。调用者需经过账户级授权，不可以凭知道 operation_id 查询他人的结果。生产系统还需要审计、不可随意改写的账本分录、对账、风控和限额；本教学模型不直接用于银行实现。操作表仅持久成功，不永久冻结余额不足之类的拒绝结果；若业务要求稳定拒绝，需另定义拒绝状态的提交与重试策略。
 
-### 6.2 按步骤执行与处理分支
+### 6.2 Read Committed 下的每一步 SQL 与应用分支
 
-下面是事务算法，冒号参数由应用绑定，条件分支由应用实现；不是可直接复制执行的 SQL 脚本。
+以下 SQL 片段中的冒号为应用绑定参数，条件分支由应用实现，所有语句在同一物理连接中的同一事务。先校验来源身份、租户、正金额及 bigint 范围、账户不同，并在操作内校验两账户授权与币种。
+
+1. BEGIN，首先登记幂等业务操作（尚未提交，不对其他事务宣称成功）。
+
+~~~sql
+INSERT INTO transfer_operation
+(tenant_id,operation_id,from_id,to_id,amount_minor,currency,state)
+VALUES (:tenant,:op,:src,:dst,:amt,:ccy,'APPLIED')
+ON CONFLICT (tenant_id,operation_id) DO NOTHING
+RETURNING operation_id;
+~~~
+
+2. 若 RETURNING 无结果，不能执行扣款；另起一条 SELECT（同事务，Read Committed 新语句快照）按 tenant_id、operation_id 查已有操作，重新核对读取权限、源/目标/金额/币种完全相同。相同则结束事务，回原成功回执（此例稳定字段为 operation_id 和 APPLIED，不把当前余额伪装成当时余额）；不同拒绝 ID 复用。若无预期记录，例如隔离/清理策略改变，按异常恢复而非无条件转账。
+
+3. 若插入成功，按 min(src,dst)、max(src,dst) 分别执行下面的 SQL 取得两行，而不按付款顺序。两行必须存在且处于授权范围、币种匹配，源余额足够，目标加法无 bigint 溢出；任意失败都回滚操作记录。
+
+~~~sql
+SELECT id,currency,balance_minor,version FROM account
+WHERE tenant_id = :tenant AND id = :lock_id FOR UPDATE;
+-- 两次查询绑定 lock_id=101，再绑定 202。
+UPDATE account SET balance_minor = balance_minor - :amt, version = version + 1
+WHERE tenant_id = :tenant AND id = :src AND balance_minor >= :amt;
+UPDATE account SET balance_minor = balance_minor + :amt, version = version + 1
+WHERE tenant_id = :tenant AND id = :dst
+  AND balance_minor <= 9223372036854775807 - :amt;
+~~~
+
+4. 两条 UPDATE 各应影响一行；否则 ROLLBACK 整笔。执行中出错（约束/超时/溢出等）也不能提交部分。COMMIT 得到确认再返回成功。PG 示例未在真实数据库运行。
+
+| 步骤 | T1：op=A | T2：也是 A | 实际已提交余额/记录 |
+|---|---|---|---|
+| 1 | INSERT 成功，尚未提交 | | 10000/5000，无 A |
+| 2 | 锁 101、202，扣、加 | INSERT 同一主键，等待唯一性仲裁 | 10000/5000，无 A |
+| 3 | COMMIT | INSERT 不产生行 | 9000/6000，一条 A |
+| 4 | 响应可能丢失 | 新语句 SELECT 见 A 参数相同，返回原回执，不扣款 | 9000/6000，一条 A |
+
+T1 若先回滚，T2 的插入可以成为成功插入者并完成转账；两份 APPLIED 不会同时提交。若 T2 amount=999，必须拒绝，不应把原 A 的成功冒充本次请求成功。再从 101→202 转 1000，但 ID=B，则新成功记录与余额 8000/7000 一同提交。若在 Serializable 或 Repeatable Read 遇到 40001，回滚重试整个事务并使用同 ID。不要把 ON CONFLICT 的唯一索引冲突判定与当前语句可见性混为一谈：Read Committed 下 DO NOTHING 可能因为该语句快照不可见的并发提交而不插入，下一条独立 SELECT 才读取它。
+
+### 6.3 故障点、恢复依据与事务结果未知
+
+| 故障点（初始 10000/5000） | 数据库可恢复结果 | 决策 |
+|---|---|---|
+| BEGIN 前失败 | 无 A，10000/5000 | 同 A 可重做 |
+| INSERT A 后失败 | 未提交，回滚后无 A | 重试完整业务，不提交 APPLIED 空壳 |
+| 扣源至 9000 后异常、未加目标 | 回滚后仍 10000/5000，无 A | 绝不能只补加目标 |
+| COMMIT 明确被拒绝（例如已确认约束失败） | 本次无已提交效果 | 按错误分类重试或拒绝 |
+| 数据库已经 COMMIT，客户端响应丢失 | 9000/6000，A 已提交 | 查询/按同一 A 幂等仲裁，不能换 ID |
+| 提交请求发出后连接断开，服务端结果未明 | 两种状态都可能 | 不是确认失败；持久记录处理中，再查权威库或使用同 A |
+
+不要将从可能滞后的异步只读副本查询不到 A 当作未提交的证明；真正的业务恢复还取决于故障切换后的权威记录、复制确认与 RPO。应用应暴露可查证的处理中状态而非承诺失败。正常数据库崩溃恢复会撤销未提交效果、恢复满足持久条件的提交，不能据此推导跨区零丢失。
+
+### 6.4 乐观实现的条件与局限
+
+改用普通 SELECT 获取两账户 version=0、初始余额，算出有效金额后，同一事务执行两次条件更新，每个 WHERE 再增加 version=:read_version，按一致的账户顺序执行。如果另一个事务先更新了 202 并提交为 v1，我们对 101 的更新暂时成功（v1），第二次更新零行或发生序列化失败必须回滚整个事务，101 仍 v0。不能保留部分成功再补第二条，也不能只改期望版本重放先前计算。重读后需验证新余额、权限、状态；每个成功写入口遵守版本协议。
+
+乐观版本在读后较长的计算期间不占用行锁，但 UPDATE 仍取得相应写协调。高热点下反复两条更新与回滚浪费计算；确定两行且判断短，悲观锁较易推导。单行条件增减则常不需先 SELECT。依据业务的允许冲突次数、超时/阻塞预算、重算成本与独立键分布做压测；两种方案均应比较最终成功吞吐、p95/p99 延迟及冲突/回滚比例。
+
+### 6.5 实际实验：唯一键、并发重复、扣款后回滚
+
+以下 Python 标准库 SQLite 实验将同租户同币种前提固定为仅两账户，用 BEGIN IMMEDIATE 获取 SQLite 的写事务权限（SQLite 串行化写者，不是 PostgreSQL 行锁），不演示 PostgreSQL 的 FOR UPDATE、快照或复制。双线程、独立连接、Barrier 同时发起同 ID；之后分别测试相同 ID 再请求（模拟调用方未拿回原回执）、不同参数、扣后注入、余额不足、目标缺失和不同 ID。
+
+~~~python
+import sqlite3, tempfile, pathlib
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
+
+with tempfile.TemporaryDirectory() as d:
+    p = pathlib.Path(d) / 'transfer.db'
+    def connect():
+        return sqlite3.connect(p, isolation_level=None, timeout=5)
+    setup = connect()
+    setup.executescript("""
+      CREATE TABLE account(id INTEGER PRIMARY KEY,
+          balance INTEGER NOT NULL CHECK(balance >= 0));
+      CREATE TABLE operation(id TEXT PRIMARY KEY, src INTEGER, dst INTEGER,
+          amount INTEGER CHECK(amount > 0), CHECK(src <> dst));
+      INSERT INTO account VALUES (101,10000),(202,5000);
+    """)
+    setup.close()
+
+    def apply(op, src, dst, amount, fail=False):
+        assert src != dst and amount > 0
+        c = connect()
+        try:
+            c.execute("BEGIN IMMEDIATE")
+            n = c.execute("INSERT INTO operation VALUES (?,?,?,?) "
+                          "ON CONFLICT(id) DO NOTHING",
+                          (op, src, dst, amount)).rowcount
+            if n == 0:
+                old = c.execute("SELECT src,dst,amount FROM operation WHERE id=?",
+                                (op,)).fetchone()
+                if old != (src, dst, amount):
+                    raise ValueError("id reused for different operation")
+                c.commit()
+                return "duplicate"
+            n = c.execute("UPDATE account SET balance=balance-? "
+                          "WHERE id=? AND balance>=?",
+                          (amount, src, amount)).rowcount
+            if n != 1:
+                raise ValueError("missing account or insufficient balance")
+            if fail:
+                raise RuntimeError("injected after debit")
+            n = c.execute("UPDATE account SET balance=balance+? "
+                          "WHERE id=? AND balance<=?",
+                          (amount, dst, 2**63-1-amount)).rowcount
+            if n != 1:
+                raise ValueError("missing account or overflow")
+            c.commit()
+            return "applied"
+        except Exception:
+            c.rollback()
+            raise
+        finally:
+            c.close()
+
+    barrier = Barrier(2, timeout=5)
+    def race():
+        barrier.wait()
+        return apply("A", 101, 202, 1000)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        futures = [pool.submit(race) for _ in range(2)]
+        assert sorted(f.result() for f in futures) == ["applied", "duplicate"]
+
+    assert apply("A", 101, 202, 1000) == "duplicate"
+    for args, exc in [
+        (("A",101,202,999), ValueError),
+        (("FAIL",101,202,1000,True), RuntimeError),
+        (("LOW",101,202,99999), ValueError),
+        (("ABSENT",101,303,1000), ValueError),
+    ]:
+        try:
+            apply(*args)
+        except exc:
+            pass
+        else:
+            raise AssertionError(args)
+    check = connect()
+    assert check.execute("SELECT * FROM account ORDER BY id").fetchall() == [
+        (101,9000),(202,6000)]
+    assert check.execute("SELECT id FROM operation").fetchall() == [("A",)]
+    assert apply("B", 101, 202, 1000) == "applied"
+    balances = check.execute("SELECT * FROM account ORDER BY id").fetchall()
+    ids = check.execute("SELECT id FROM operation ORDER BY id").fetchall()
+    assert balances == [(101,8000),(202,7000)]
+    assert ids == [("A",),("B",)]
+    check.close()
+    print(sqlite3.sqlite_version, "concurrent duplicate, rollback, mismatch OK",
+          balances, ids)
+~~~
+
+实际输出（SQLite 3.55.0）：
 
 ~~~text
-校验身份、租户、金额>0、源目标不同、币种与整数范围
-BEGIN
-  INSERT transfer_operation(..., state='APPLIED')
-    ON CONFLICT (tenant_id, operation_id) DO NOTHING
-    RETURNING operation_id
-
-  若未插入：
-    查询该租户的已有操作
-    参数完全一致：返回已有成功结果，结束当前事务
-    参数不一致：拒绝同一ID复用，回滚
-
-  分别按较小ID、较大ID对两个账户 SELECT ... FOR UPDATE
-  验证两账户存在、授权范围、币种一致
-  验证源余额>=金额，目标余额+金额不会溢出
-  UPDATE 源账户 SET balance_minor=balance_minor-金额
-  UPDATE 目标账户 SET balance_minor=balance_minor+金额
-COMMIT
-提交确认后返回成功
+3.55.0 concurrent duplicate, rollback, mismatch OK [(101, 8000), (202, 7000)] [('A',), ('B',)]
 ~~~
 
-APPLIED 在此事务未提交时对正常读者不可见；后续校验失败必须回滚连同操作记录，不能提交“已应用”但未转账的状态。遇到并发相同 ID，唯一性仲裁可能等待对方事务；PostgreSQL Read Committed 下冲突后另起一条查询可观察已提交结果。若实际隔离或错误状态不同，应按事务结果重试，而不是假定同一 SQL 快照永远能读到对方。
-
-成功操作必须校验所有语义相关参数，不能只看 ID。先锁小 ID 再锁大 ID与资金方向无关；账户 202 给 101 转账，仍先锁 101。更新零行、溢出或任意约束失败都须回滚。账户跨租户查不到时不能退化为只按 id 再查。
-
-### 6.3 五个故障点与恢复
-
-| 故障时刻 | 数据库应有结果 | 调用方恢复 |
-|---|---|---|
-| 开事务前失败 | 没有本次转账 | 同 ID 可再次请求 |
-| 只插入操作记录后失败 | 回滚后无成功记录与余额变化 | 重做完整用例 |
-| 已扣款、未入账时失败 | 同事务全部回滚 | 不能只补入账，应完整重试 |
-| COMMIT 被明确拒绝 | 没有本次已提交效果 | 按错误类型重试或拒绝 |
-| 已提交但响应丢失 | 余额与操作结果都已提交 | 同 ID 查回结果，不能新 ID 再转 |
-
-正常进程崩溃后未提交事务由数据库恢复处理，但本地持久化与灾难切换仍遵循前述故障模型。应用在结果未知时不能先给对端“保证已失败”，又稍后发现钱已到账；API 应提供可查证状态。
-
-### 6.4 改成乐观锁是否更好
-
-也可给两账户加 version，读取后分别条件更新，并与操作记录同事务，任何一项冲突回滚全部。低冲突时减少预先锁定的等待，但 UPDATE 本身仍有数据库并发协调，不是“完全无锁”。
-
-若热点账户持续竞争，乐观失败导致两条账户逻辑不断重算，可能比短悲观临界区更贵；反之长时间持锁会拖垮系统。选择应看冲突率、临界区成本、等待预算与公平性，验证两种方案在相同业务约束下的成功吞吐与尾延迟，而非按读写比例单独决定。
+中间断言证明 A 后余额只变一次（9000/6000）、失败操作没有留下记录，B 才让总金额再移动 1000；不是 PostgreSQL 并发、SQLSTATE 或崩溃恢复保证的实测。
 
 ## 七、库存、文档和高价值序列操作的不同选择
 

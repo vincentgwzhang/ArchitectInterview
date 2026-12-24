@@ -3,11 +3,11 @@
   "path": "04-Java后端架构/04-数据与持久化/03-ACID、事务边界、乐观锁与悲观锁.md",
   "base_commit_sha": "4e17699822ea5437e36cfc361bf124c45821e001",
   "base_blob_sha": "c2428b0bbe0be6ef0d2b9158fbe9131385b30cae",
-  "draft_blob_sha": "e734b330d434858a95395e4292404dab637c6703",
+  "draft_blob_sha": "ac3fcfb3f74fc88ea4e5088f4666ffd40c21d9e1",
   "run_token": "v2-2026-12-24T02:32:57.963Z-8riqt4pgm36",
   "lease_epoch": 18,
-  "checkpoint_seq": 2,
-  "previous_checkpoint_commit_sha": "e244e7767f3decd9119507b34a095b2cb969112f",
+  "checkpoint_seq": 3,
+  "previous_checkpoint_commit_sha": "224d6bf12c3fb9dc1552aa0d2f647171352beb7a",
   "knowledge_units": [
     {
       "id": "U1",
@@ -30,14 +30,20 @@
     {
       "id": "U3",
       "title": "乐观/悲观锁 CAS、JPA API、冲突与失效窗口（第四、五节）",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "PG17 Read Committed/Repeatable Read 版本8/9、ABA、三方合并、HTTP If-Match、JPA3.2托管/脱管/DTO、bulk、聚合边界与锁提示；锁等待/顺序/超时和反例",
+        "SQLite3.55.0 两连接 CAS 实际通过，JPA和PG行锁静态核验未运行"
+      ]
     },
     {
       "id": "U4",
       "title": "同库双账户转账、幂等与异常恢复（第六节）",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "同租户同币种操作表、主键仲裁、独立语句快照、固定锁序、两条更新与回滚/未知恢复、乐观变体",
+        "SQLite3.55.0 双线程同ID、重复、参数冲突、扣款后回滚、余额不足/目标缺失和不同ID实际断言通过；非PG行锁实验"
+      ]
     },
     {
       "id": "U5",
@@ -53,11 +59,9 @@
     }
   ],
   "pending_issues": [
-    "U3 乐观/悲观锁 API、并发交错、JPA version",
-    "U4 同库转账可执行实验及结果未知",
     "U5 库存预留、序列/跨资源恢复",
     "U6 全章面试/自测与验收"
   ],
-  "next_action": "下一步原位重写第四、五节，具体订单版本8/9、批量绕过、锁模式、并发失败和选择。",
+  "next_action": "下一步原位重写第七、八节，库存状态、fencing、序列、Outbox/Saga 并推演失败恢复。",
   "final_review": "PENDING"
 }
