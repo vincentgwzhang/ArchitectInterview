@@ -1,0 +1,66 @@
+{
+  "quality_standard_id": "mechanism-scenario-v2",
+  "path": "04-Java后端架构/04-数据与持久化/05-SQL、NoSQL、搜索引擎与向量数据库选型.md",
+  "base_commit_sha": "2e6765935adff1f6be0197c02dc93354ef5ff4a5",
+  "base_blob_sha": "20b78f2a483b14d11646eb60ecc3ba33dc94430d",
+  "draft_blob_sha": "20b78f2a483b14d11646eb60ecc3ba33dc94430d",
+  "run_token": "v2-2026-12-24T06:32:52.630Z-2ply9sbvf9x",
+  "lease_epoch": 20,
+  "checkpoint_seq": 1,
+  "previous_checkpoint_commit_sha": null,
+  "knowledge_units": [
+    {
+      "id": "U1",
+      "title": "访问契约、SQL约束、查询和扩展边界",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U2",
+      "title": "Key-value、分区键、文档建模和Schema演进",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U3",
+      "title": "Wide-column、LSM、时间序列与保留",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U4",
+      "title": "倒排索引、mapping、查询、分面、可见性",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U5",
+      "title": "距离、Exact/ANN、过滤、模型版本及评估",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U6",
+      "title": "多存储一致性、重建、选型和TCO",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U7",
+      "title": "面试追问、自测、来源和整章验收",
+      "status": "PENDING",
+      "checks": []
+    }
+  ],
+  "pending_issues": [
+    "访问契约、SQL约束、查询和扩展边界",
+    "Key-value、分区键、文档建模和Schema演进",
+    "Wide-column、LSM、时间序列与保留",
+    "倒排索引、mapping、查询、分面、可见性",
+    "距离、Exact/ANN、过滤、模型版本及评估",
+    "多存储一致性、重建、选型和TCO",
+    "面试追问、自测、来源和整章验收"
+  ],
+  "next_action": "访问契约、SQL约束、查询和扩展边界",
+  "final_review": "PENDING"
+}
