@@ -156,94 +156,269 @@ Little's Law：稳定系统、长期平均、同一边界、入/出守恒时 L=�
 
 假设调用链 A→B→C，每一层各允许**最多3次总尝试（含初次）**，若入口客户端也重试且每次都耗尽下游尝试，最底层最多 3×3×3=27 次；若说“重试3次”意味着4次总尝试，则是64。不要混用术语。实际重试可能因 deadline 中断，压测记录真实下游 attempts/business 而非把最大理论当实测。若 DB 只有600/s能力，客户端业务300/s×3尝试已足以过载，且错误引发更高重试压力。队列要有界，验证拒绝/降级及恢复，资源池与超时机制详见本目录 [连接池与背压](02-连接池、线程池、批处理与背压.md) 和 [超时与限流](03-超时、重试、熔断、隔离与限流.md)；本章主要测这些机制的可观测后果。
 
-## 三、五类测试各自解决什么
+## 三、五类压测是不同的实验，不是五个工具
 
-### 3.1 Load：验证目标峰值下的承诺
+### 3.1 改变哪个自变量，观察哪一个失败条件
 
-Load Test（负载测试）在预期常态与峰值下，验证目标延迟、成功率和资源余量。逐级升压并在每档停留，等系统达到可比较状态，再采集测量；不能几秒扫过全部档位便当稳态容量。
+以下使用同一个订单接口和隔离的测试环境。先假设三台实例在规定的延迟与错误率约束下各可处理 500 req/s（总计 1500），超过该速率时处理能力不会立即提高。数字用于推演，不是实测吞吐量。每轮恢复到相同的初始数据、连接数、缓存状态；只有测试对象不同的变量才更改。
 
-每一档检查请求混合、实际发送/完成速率、队列趋势和依赖。若队列持续增长，就不算稳定，即使短时间成功率仍高。目标峰值通过后还应保留故障与突发余量，不以CPU恰好100%作为可运行配置。
+| 实验 | 输入过程（到达率） | 观察和验收 |
+|---|---|---|
+| 负载测试（Load） | 500/s 预热，1500/s 保持 15 min | 稳定阶段业务成功吞吐、p95/p99、错误率、队列长度和 CPU 开销是否满足承诺；预热不计入成绩 |
+| 压力测试（Stress） | 500、1000、1250、1500、1750/s，每档 5 min 并让队列恢复 | 找到最后一个满足 SLO 的档位，再缩小步长；出现确定的失稳条件就停止继续加压，验证回落到 500/s 后能否恢复 |
+| 突刺测试（Spike） | 500/s → 2000/s，持续 20 s → 500/s | 峰值时拒绝、积压、过期请求以及弹性扩容的新实例真正 Ready 的时刻；骤降后恢复时间 |
+| 耐久测试（Soak） | 1000/s 持续 4 h，包含正常后台任务 | 同样的流量和业务比例下，比较各小时 GC 后存活对象、RSS、连接、线程和队列；发现慢性增长或连接泄漏 |
+| 故障测试（Failover） | 1500/s 稳态；在隔离环境撤掉一台实例并观察接管，再恢复 | 健康检查、负载再均衡、在途请求、重试、恢复时间和数据正确性；不能只看幸存节点存活 |
 
-### 3.2 Stress：找极限，也找失败形态
+SLO（Service Level Objective）是定义了统计窗口及成功条件的服务水平目标，例如 15 min 内 p99 ≤ 300 ms、失败比例 ≤ 0.1%，且没有重复创建订单。负载低到全过不意味着上限已找到；压力到拒绝也不意味着正式容量等于极限。
 
-Stress Test（压力极限测试）超过目标峰值，找饱和拐点和崩溃边界。价值不只是最大RPS，还包括是否有界拒绝、是否拖垮数据库、是否产生重复业务、降压后是否能自行恢复。
+**压力测试的安全停止示例。** 每 10 s 检查队列，不允许无上限积压；达到预先约定的队列上限、数据库连接出现持续获取失败、错误率连续两个窗口超过测试保护阈值或发现数据不一致，就停止增压，降载或终止实验。阈值是测试保护措施，不等同于正常请求的 SLO。先在没有生产流量和真实用户数据的环境执行，故障注入只对授权的实验资源。
 
-在隔离环境设置停止条件，例如错误、内存、数据库等待或积压超过上限。不要为了“测到底”对真实外部支付或生产共享服务无限施压。极限结果与负载、语义、环境绑定，不能直接成为另一环境容量承诺。
+### 3.2 突刺、扩缩容和故障：先算缺口再选择策略
 
-### 3.3 Spike：测试突发与扩容迟滞
+突刺场景中，假设扩容从检测到新实例可接流量需要 20 s，活跃承载能力始终 1500/s，突刺期间没有丢弃和超时，则每秒净增加 500 个等待中的请求，20 s 后已有 10000 个待处理请求（假设初始积压为零）。若随后到达率降回 500/s，原容量还有 1000/s 可排空积压，理想状态下至少需要 10 s。若队列最多存 600 个请求，则约 1.2 s 即填满；余下的负载必须被明确拒绝、限流或转交其他容量，不能靠把队列设为无界实现低延迟。
 
-Spike Test（突发测试）突然增加或恢复流量，检查冷连接、缓存击穿、线程创建、自动扩缩容和速率保护。即使最终实例数足够，扩容需检测、启动、预热和路由，期间可能已过载。
+这个模型按连续流量近似，未区分正在执行的在途请求。真实结果要对齐每实例到达、完成、放弃、拒绝及队列斜率；如果积压中的请求已超过调用方截止时间，继续执行它们甚至会抢占有效业务的容量。
 
-用相同总请求量但不同到达形态比较，才能看到平滑与尖峰的差异。恢复后也可能有重试和后台重建第二波流量，应观察到队列清空与指标回稳，不是尖峰结束就停止测试。
+再看 Failover：按目标 1500/s，3 台均摊是每台 500/s；失去 1 台后 2 台各承受 750/s。即使单台在 SLO 内实测可到 600/s，合计也只有 1200/s，缺口 300/s。若故障持续 10 s 且无拒绝，理想积压会多 3000 个。要在丢 1 台时仍承受 1500/s，需要至少 4 台（剩余 3 台各 500/s），前提是共享数据库和外部依赖也有相应容量、流量可以均匀转移。不能用单实例测得的容量简单乘以实例数来证明共享依赖的上限。
 
-### 3.4 Soak：观察长期泄漏与退化
+耐久测试不能只比较 JVM heap used 峰值。假设第 1、2、3、4 小时同类回收后的 heap 分别为 400、405、406、405 MiB，峰值却每次达 1 GiB，这更像正常分配与回收；若同类回收后分别为 400、550、700、850 MiB，且业务数据规模不变，才有较强的持续存活增长证据。再找增长的是缓存、未完成任务、监听者、ThreadLocal 或其他引用，不能直接把增长定性为泄漏；检查 RSS 与 off-heap 另见第 4 节。
 
-Soak Test（浸泡/耐久测试）在代表性负载下持续运行，观察堆/非堆、连接、线程、文件描述符、缓存键、磁盘、日志与延迟趋势。时长应覆盖要验证的周期，如连接轮换、缓存过期、定时任务、批处理与证书刷新，不靠机械统一“跑24小时”代替设计。
+### 3.3 k6：由调度器发起迭代，VU 执行迭代
 
-堆随分配上升后GC回落不一定泄漏，关注相似负载下存活集合是否持续增长；RSS增长也可能来自直接内存、线程栈或本地库。压测期间数据本来就不断新增时，需要把合法业务增长与无界保留区分。
+Virtual User（VU）是执行测试脚本的工作单元，并不是一条 HTTP 连接或系统内部线程。Iteration 是一次脚本函数执行，一个迭代可以发零个、一个或多个请求。这里选择一个迭代恰好发一个 HTTP 请求，才能直接将迭代到达率对应到请求发起计划。脚本示例面向 **本地实验环境**，假定已有只读接口 /orders/42，返回 JSON 对象且 id 为数字 42。未安装 k6、未对该接口运行，因此没有虚构测试结果。
 
-### 3.5 Failover：故障后的容量与正确性
+```javascript
+// perf.js
+import http from 'k6/http';
+import { check } from 'k6';
+import { Trend } from 'k6/metrics';
 
-Failover Test（故障切换测试）在明确负载下移除实例、使缓存不可用或让依赖变慢，验证剩余系统能否保持核心服务、是否产生重试风暴，以及恢复时是否二次过载。数据库故障要在可控环境并定义数据恢复目标，不能仅看新主起来了。
+const base = __ENV.BASE_URL || 'http://127.0.0.1:8080';
+if (base !== 'http://127.0.0.1:8080') throw new Error('local lab only');
+const clientElapsed = new Trend('client_elapsed_ms', true);
+export const options = {
+  scenarios: {
+    read: {
+      executor: 'constant-arrival-rate',
+      rate: 100, timeUnit: '1s', duration: '60s',
+      preAllocatedVUs: 50, maxVUs: 200,
+      gracefulStop: '5s'
+    }
+  },
+  thresholds: {
+    'client_elapsed_ms': ['p(99)<=300'],
+    http_req_failed: ['rate<=0.001'],
+    checks: ['rate>=0.999'],
+    dropped_iterations: ['count==0']
+  }
+};
+export default function () {
+  const started = Date.now();
+  const r = http.get(base + '/orders/42', {
+    timeout: '1s', redirects: 0, tags: { name: 'GET /orders/:id' }
+  });
+  const ok = check(r, {
+    'correct order': res => {
+      if (res.status !== 200) return false;
+      try { return res.json('id') === 42; }
+      catch (_) { return false; }
+    }
+  });
+  clientElapsed.add(Date.now() - started);
+  // checks 失败会记录指标，不依赖 throw 终止下一次迭代。
+}
+```
 
-三实例共处理1500RPS时，少一实例后如果平均分配，每个剩余实例负载从500变750，增加50%，不是33%。数据库仍可能是共享瓶颈，应用加实例并不增加其容量。故障测试必须检查最终业务不变量、结果未知和副本新鲜度，而不只看HTTP是否返回。
+```bash
+k6 run perf.js
+```
 
-## 四、Profiling：根据问题选择证据
+- 调度器以 100/s 均匀启动迭代，60 s 计划约 6000 次，等待空闲的 VU 执行；延迟上升时需要更多 VU，而不是自动降低设定速率。若无可用 VU 且不可再增长，记录 dropped_iterations；超时或被终止的在途迭代另外核对。
+- 平均每次迭代 200 ms 时，Little 定律估计 100 × 0.2 = 20 个平均活跃 VU；若变成 2 s（例如更长的脚本或改变 timeout），平均需求变为约 200 个，已接近 maxVUs、还没有波动余量。preAllocatedVUs 过少，运行期分配 VU 本身会扰动结果；先按预期耗时与波动留余量，观察压测机 CPU、内存、网络及 VU 饱和。
+- http_req_duration 是 sending + waiting + receiving，不包含 request blocked、连接建立等阶段；client_elapsed_ms 是一次脚本内 HTTP 调用和校验的粗粒度时间（Date.now 毫秒级），也不包括未被调度的迭代等待，二者的 p99 不必相同。异常响应仍记录耗时，按成功/失败再分组观察。http_req_failed 依据 HTTP 预期响应判断（默认通常 2xx/3xx），不证明订单内容正确；check 在这里补上业务语义，threshold 才使不达标时的测试退出状态失败。
+- 如果实际启动 5700 次、dropped_iterations=300，已执行请求全部 200 OK，也不能声称通过 100/s：计划流量少了 5%。先检查是否生成端资源不足或 SUT 延迟把 VU 用尽；仅增大 maxVUs 后再次按同一条件测量，不同时修改后端。
+- 若改为 `executor: 'constant-vus', vus: 50, duration: '60s'`（移除 rate、timeUnit、preAllocatedVUs、maxVUs），每个 VU 完成后再开始下一轮，变成闭环模型；同样的 200 ms 耗时理想情况下约 250/s，耗时 1 s 则约 50/s。这个结果代表固定并发用户的行为，不是固定 100/s 到达的容量。
 
-### 4.1 CPU Profile与Wall-clock Profile
+因此发布门槛不能只取一行工具摘要；需要把入口到达、完成与业务副作用对账，并保存测试脚本、数据集、运行版本和时间窗口。
 
-Profiling（剖析）通过采样或事件了解资源花在哪里。CPU采样关注实际运行消耗CPU的调用栈，适合CPU高时定位计算、解析、压缩或序列化热点。Wall-clock（墙钟时间）关注经过的时间，能显示等待和阻塞，适合CPU不高却延迟大的情况。
+## 四、Profiling：从 CPU、等待、分配到引用证据
 
-Flame Graph（火焰图）宽度代表聚合采样权重，不是每条请求的时间线；纵向是调用关系，不表示先后顺序。一个函数很宽可能因为调用次数多，不一定单次慢；它也可能是框架包装，需沿业务调用与输入理解。采样有偏差和误差，栈解析、内联、运行时与权限都会影响结果。
+### 4.1 CPU profile 和 Wall-clock profile 看的是不同的时间
 
-不要只看一个“最宽方法”就替换实现。先判断它占端到端哪部分、是否可减少调用、是否属于必须工作。CPU火焰图里看不到慢网络的完整等待，并不说明网络不是瓶颈。
+Profiling（性能剖析）通过采样运行栈、记录事件或插桩，将消耗归因到代码和状态。CPU sampling 周期性记录正在 CPU 上执行的线程，回答谁消耗计算资源；wall-clock sampling 按经过时间对线程栈采样，可以看到等待锁、park、阻塞 I/O 等。它们的权重、采样频率和线程过滤方式由工具决定，不能把 wall 样本比例直接读成单个请求延迟比例。系统处于 8 核运行 1 s 的窗口时，累计线程 CPU 时间最多约 8 CPU-s；许多同时阻塞的线程则可贡献远超 1 s 的累计等待。
 
-### 4.2 JFR与async-profiler怎样用
+一个 CPU 火焰图（Flame Graph）是栈样本的聚合，不是时间轴。纵轴是调用深度，横向宽度通常表示某方法在样本中的权重，包括它调用的子方法（inclusive）。假设 1000 个等权 CPU 样本：
 
-JFR（Java Flight Recorder）记录JVM事件，能关联执行采样、分配、锁、GC与部分I/O等信息；具体事件是否启用、阈值与采样配置会影响可见性。async-profiler支持多类采样，依赖操作系统、JDK与权限配置；CPU、分配、锁或wall等模式需按所用版本核对，不能假定一个默认文件包含所有证据。
+```text
+orders.handle                       1000
+├── serialize                        600
+│   ├── encode                       400
+│   └── serialize 自身               200
+└── price.compute                    400
+```
 
-JDK21诊断示意：
+serialize 的 inclusive 是 60%，self/exclusive 是 20%，encode 是 40%；三者不能再相加为额外 120%。若只优化 serialize 自身使它快一倍，理想情况下 CPU 消耗减 10%，不是减 30%。若请求在数据库连接池等待 100 ms，而 CPU 工作仅 5 ms，CPU 火焰可能把 serialize 画得很宽，却解释不了大部分响应耗时。先定位延迟发生的线程与等待状态，再选 CPU 或 wall/锁/trace。
 
-~~~bash
-jcmd 12345 help JFR.start
-jcmd 12345 JFR.start name=perf settings=profile duration=60s filename=/tmp/perf.jfr
-jcmd 12345 JFR.check
-jcmd 12345 Thread.print -l
-~~~
+### 4.2 实验：相近的墙钟耗时为什么对应完全不同的 CPU
 
-12345需换成明确目标PID；同机、身份与容器命名空间权限要满足。先查help确认目标JVM能力，profile配置与时长按风险调整。文件可能含敏感路径、方法名和请求相关数据，限制访问与保留，不上传未审查的生产记录。
+下面程序用 Java 21 的 ThreadMXBean 获取当前线程 CPU 时间，分别执行约 200 ms 纯计算和 sleep。还用两个线程复现 monitor 竞争：holder 持有 lock，latch 通知 waiter 开始争用；主线程观察 BLOCKED 后再等约 100 ms，释放 holder；JFR 记录 waiter 等待进入 monitor 的事件。两个 latch 分别表示“锁已经持有”和“可以释放锁”，而不是靠假设线程调度顺序。
 
-剖析本身有成本，短窗口和合适事件降低干扰，但不能承诺零开销。先在预演环境比较开启前后吞吐与延迟，线上采集时控制范围。文件落盘空间、采样频率与CPU权限都需检查，避免排障工具成为新负载。
+```java
+import java.lang.management.ManagementFactory;
+import java.nio.file.*;
+import java.time.Duration;
+import java.util.concurrent.*;
+import jdk.jfr.*;
+import jdk.jfr.consumer.*;
 
-### 4.3 Allocation、GC日志与Heap Dump分工
+class ProfileLab {
+    static volatile long sink;
+    static final Object lock = new Object();
+    public static void main(String[] args) throws Exception {
+        var bean = ManagementFactory.getThreadMXBean();
+        if (!bean.isCurrentThreadCpuTimeSupported()) throw new UnsupportedOperationException();
+        bean.setThreadCpuTimeEnabled(true);
+        long w = System.nanoTime(), c = bean.getCurrentThreadCpuTime();
+        long x = 1;
+        while (System.nanoTime() - w < 200_000_000L) x = x * 31 + 1;
+        sink = x;
+        System.out.printf("busy wall=%.1fms cpu=%.1fms%n",
+          (System.nanoTime()-w)/1e6, (bean.getCurrentThreadCpuTime()-c)/1e6);
+        w = System.nanoTime(); c = bean.getCurrentThreadCpuTime();
+        Thread.sleep(200);
+        System.out.printf("sleep wall=%.1fms cpu=%.1fms%n",
+          (System.nanoTime()-w)/1e6, (bean.getCurrentThreadCpuTime()-c)/1e6);
 
-Allocation Profile（分配剖析）告诉你对象主要在哪里创建，适合“CPU与GC随流量上涨”的问题；Heap Dump（堆转储）展示某时刻保留对象及引用关系，适合查谁让对象不能释放。分配最多不等于泄漏最多，短命大流量和长期少量保留需分开。
+        var entered = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        var waiter = new Thread(() -> { synchronized(lock) { sink++; } }, "lab-waiter");
+        var holder = new Thread(() -> {
+            synchronized(lock) {
+                entered.countDown();
+                try { release.await(); } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+        }, "lab-holder");
+        Path out = Path.of(args[0]);
+        try (var r = new Recording()) {
+            r.enable("jdk.JavaMonitorEnter").withThreshold(Duration.ZERO).withStackTrace();
+            r.start();
+            holder.start();
+            try {
+                if (!entered.await(2, TimeUnit.SECONDS)) throw new AssertionError("holder");
+                waiter.start();
+                long end = System.nanoTime() + 2_000_000_000L;
+                while (waiter.getState() != Thread.State.BLOCKED && System.nanoTime() < end)
+                    Thread.sleep(1);
+                System.out.println("waiter state=" + waiter.getState());
+                if (waiter.getState() != Thread.State.BLOCKED) throw new AssertionError("waiter");
+                Thread.sleep(100);
+            } finally { release.countDown(); }
+            holder.join(); waiter.join();
+            r.stop(); r.dump(out);
+        }
+        boolean found = false;
+        try (var f = new RecordingFile(out)) {
+            while (f.hasMoreEvents()) {
+                var e = f.readEvent();
+                if (e.getEventType().getName().equals("jdk.JavaMonitorEnter")
+                    && e.getThread().getJavaName().equals("lab-waiter")) {
+                    found = true;
+                    System.out.printf("%s %s %.1fms%n", e.getEventType().getName(),
+                      e.getThread().getJavaName(), e.getDuration().toNanos()/1e6);
+                }
+            }
+        }
+        if (!found) throw new AssertionError("monitor event absent");
+    }
+}
+```
 
-GC日志看暂停、频率、分配/回收趋势和失败信号；不能只看到堆使用高就加Xmx。增加堆可能减少频率，也增加占用并改变暂停/回收行为，且容器还需要线程栈、直接内存、Metaspace等空间。
+```bash
+# 保存为 ProfileLab.java，在本机临时目录运行
+java -Xmx64m ProfileLab.java lab.jfr
+```
 
-JDK21可在受控启动中记录：
+本章实际在隔离环境用 OpenJDK 21.0.13.1 源文件启动器运行成功（退出码 0）：
 
-~~~bash
-java -Xlog:gc*:file=/tmp/gc.log:time,uptime,level,tags:filecount=5,filesize=20M -jar app.jar
-~~~
+```text
+busy wall=201.5ms cpu=201.2ms
+sleep wall=200.7ms cpu=0.5ms
+waiter state=BLOCKED
+jdk.JavaMonitorEnter lab-waiter 104.1ms
+```
 
-日志路径、轮转与磁盘预算按部署调整，不能将此参数当通用调优方案。Heap Dump可能暂停或显著干扰进程且文件很大，需先评估堆规模、磁盘与安全；不要在最脆弱节点无准备地采集。转储中的密码、个人信息与业务载荷需严格保护。
+精确毫秒值受机器与调度影响，不是生产 benchmark。若将 sleep 改为计算，wall 时间可能仍相近，但 CPU 时间会上升；若取消 holder 对同一 lock 的占用并移除 BLOCKED 断言，waiter 不再经历这种 monitor 等待。若只把 JFR 的阈值改为 200 ms，在本例约 104 ms 的竞争可能不出现在记录中，末尾 found 断言将失败。**缺少事件不证明竞争不存在**，还要查看事件是否启用、阈值、时间窗口和栈是否采集。
 
-### 4.4 Thread Dump解释阻塞与池耗尽
+### 4.3 选择工具与采集边界
 
-Thread Dump显示线程栈、状态和部分锁信息。连续多个时刻相同线程在相同锁/连接获取点等待，比单张快照更有诊断价值；一张图中WAITING多可能只是空闲工作线程，不直接证明故障。
+| 目标 | 证据来源 | 证据不能独立证明什么 |
+|---|---|---|
+| CPU 高频方法 | JFR ExecutionSample、async-profiler CPU | 不是 API p99 或确切方法调用次数；采样会遗漏短执行 |
+| 等待、同步 | wall profile、JFR JavaMonitorEnter / ThreadPark / SocketRead 等事件，线程栈 | 多线程累计等待不等于一个请求的关键路径 |
+| 分配速率 | JFR ObjectAllocationSample（看权重）、async-profiler alloc | 分配过的对象不一定继续存活，采样次数不等于对象总数 |
+| GC 停顿与活动 | GC log、JFR GC 事件、时间序列 | GC 活动多不必然是 p99 的原因；还需匹配请求时间 |
+| 保留内存与引用链 | Heap dump 的 dominator、retained size、GC Roots | 只覆盖 Java 堆快照；不能直接解释 native RSS |
+| 线程阻塞与死锁 | Thread dump / ThreadMXBean，间隔重复采集 | 一张快照不说明等待持续多久，RUNNABLE 也不证明在占用 CPU |
 
-BLOCKED常与监视器竞争相关，park/WAITING可能是队列、Future、连接或其他同步等待。Java RUNNABLE不保证正在占CPU，也可能处于某些本地I/O路径；应与CPU、系统调度和wall profile一起看。
+JDK 21 的 JFR（Java Flight Recorder）在 JVM 内记录带时间的事件，可配置启动、事件阈值、采样周期、栈、持续时间。JMC（JDK Mission Control）可打开录制文件并按窗口、线程、事件查看。async-profiler 则提供特定的采样模式，在 Linux 等受支持环境中可取得 Java/native 栈，具体可用事件和权限依赖 OS、版本、内核。因此不是二选一：持续记录用于发现某个 30 s 事故窗口，再用针对该问题的短 profile 提高证据分辨率。
 
-线程池耗尽时区分任务在算、在等数据库、等远程、还是互相等待提交到同一池的子任务。增加线程对CPU饱和无益，反而增加调度与内存；对慢依赖也可能放大下游压力。虚拟线程降低某些线程占用成本，也不会创造更多数据库连接或CPU。
+以下 JDK 21 工具及 async-profiler 分析命令是运维用法示意，**未在当前环境执行**（实际实验使用上一节 JFR API；环境没有 jcmd/jfr/asprof CLI）。仅在授权测试 JVM 采集；生产需要独立评估磁盘、采集开销、权限与敏感信息。
 
-### 4.5 Trace与数据库证据连接请求关键路径
+```bash
+# PID 必须是本实验进程；确保输出目录对目标 JVM 可写
+jcmd "$PID" help JFR.start
+jcmd "$PID" JFR.start name=perf settings=profile duration=60s filename=/tmp/perf.jfr
+jcmd "$PID" JFR.check
+jfr summary /tmp/perf.jfr
+jfr print --events jdk.JavaMonitorEnter,jdk.ThreadPark /tmp/perf.jfr
 
-Trace（分布式链路）把一次请求拆成Span，寻找跨服务Critical Path（关键路径）。串行依赖可以相加，平行分支通常由较慢必要分支决定；不能把所有Span时长求和当请求总延迟，也不能把各组件p99相加当严格端到端p99。
+# 使用安装版本自带 help 核对模式；分别运行，而不是同步混合比较
+asprof --help
+asprof -e cpu  -d 30 -f /tmp/cpu.html  "$PID"
+asprof -e wall -d 30 -f /tmp/wall.html "$PID"
+asprof -e alloc -d 30 -f /tmp/alloc.html "$PID"
+asprof -e lock -d 30 -f /tmp/lock.html "$PID"
+```
 
-采样可能漏掉故障，线程/异步上下文丢失会让Span不完整；数据库连接等待、线程排队若未埋点，可能只在“未解释时间”里。把Trace、指标和Profile对齐同一负载窗口，避免用不同时间的数据拼故事。
+使用 default 或 profile JFR 配置时，应检查实际事件配置；profile 通常提供更详细采集且开销更大，不能承诺固定开销。JFR 的 ObjectAllocationSample 是按采样权重估算分配量；具体事件模式取决于 JDK 配置，不能假定所有对象分配都被记录。要验证采集扰动，应对相同负载分别运行未采集与采集版本，比较 CPU、吞吐和 p99。
 
-数据库慢查询与EXPLAIN用于确认扫描、基数、Join、排序与锁。EXPLAIN ANALYZE真的执行，写语句不可在生产随意尝试；锁等待和连接池等待也不一定由一份无竞争计划体现。先证明每个请求SQL次数与返回量，再讨论索引或ORM改造。
+### 4.4 分配热点、GC 与真正的内存保留
+
+设某个 JSON 方法每请求短命分配 100 KiB，每秒 1000 次，理论分配速率约 97.7 MiB/s。即使这些对象均能回收，也可能引起更频繁的年轻代 GC、额外 CPU 和暂停。若另一个 Map 每秒新增 100 个对象、每个可达对象图 10 KiB、不淘汰，假设无共享引用，20 min 后约保留 1172 MiB。两者需要不同证据：
+
+- 前者 allocation profile 中很宽，GC 后 live set 却稳定，先减少临时复制、一次性大对象或重复序列化，再比较每成功请求分配字节、GC 频率和延迟。
+- 后者 heap dump 可看到 Map → Entry → Value 的引用链。浅大小（shallow size）只包含对象自身；retained size 在给定堆图中估计若该对象不可达而可释放的对象大小，不能直接等于所有被它引用的对象大小（共享引用可能仍使子对象可达）。找 GC Roots 到 Map 的路径，验证生命周期和淘汰机制，而不是盲目增大 Xmx。
+- 若 Java heap 回收后稳定而 RSS 增长，排查 direct buffers、线程栈、Metaspace、JIT/native 分配、映射文件；容器 memory limit 可能在 Xmx 尚未达到时被触发。NMT（Native Memory Tracking）用于 HotSpot 自身部分 native 内存分配统计，不能涵盖所有外部库或等同 RSS。
+
+```bash
+# JVM 启动参数（JDK 21，实验用；磁盘路径和保留大小需按环境配置）
+java -Xmx512m -Xlog:gc*:file=gc.log:time,uptime,level,tags:filecount=5,filesize=20M \
+  -XX:NativeMemoryTracking=summary -jar app.jar
+jcmd "$PID" VM.native_memory baseline
+jcmd "$PID" VM.native_memory summary.diff
+# 只在确实需要引用证据且预留足够磁盘、暂停预算时
+jcmd "$PID" GC.heap_dump /tmp/heap.hprof
+```
+
+JDK 21 jcmd 文档将 heap dump 标为高影响操作，默认可能请求 full GC（-all 选项有不同语义）；大堆可能产生很大的文件、停顿和大量 I/O，dump 可能包含凭证、请求数据，不应直接公开。以上命令未执行。具体收集器和 JVM 调参在[GC 与 JVM 调优](../01-Java核心与JVM/05-GC算法、内存泄漏、性能分析与JVM调优.md)展开，这里只从观测证据选择诊断工具。
+
+### 4.5 Thread dump：把状态与时间结合
+
+在 3 次相隔 5 s 的线程快照中，假设 40 个工作线程总有 36 个停在同一连接池获取栈，另有连接池 active=20/max=20，pending=36，数据库查询 p99=1.2 s。合理假设是连接被慢 SQL/长事务占用造成排队，应查连接持有时间、SQL 和数据库锁。把线程池从 40 加到 200 可能只增加 160 个等待者。反过来，如果数据库连接持有很短、查询无慢点，但池大小是 2 且正常并发需求 20，才考虑适量增加池并验证数据库容量。
+
+JDK Thread.State 中 BLOCKED 指等待 Java monitor；WAITING、TIMED_WAITING 包括 join、park、sleep 或 Object.wait 等；Object.wait 会释放该对象的 monitor，而 Thread.sleep 不会主动释放持有的 monitor。RUNNABLE 可能包含正在运行、等待 OS CPU 调度或 native 调用，不等于 CPU 100%。Java deadlock 检测只覆盖相应 JVM monitor/ownable synchronizer，不会自动识别跨服务业务环路。
+
+```bash
+# 示意：本轮未运行 CLI，实际实验已观察 BLOCKED 和 JFR monitor 事件
+jcmd "$PID" Thread.print -l > threads-1.txt
+sleep 5
+jcmd "$PID" Thread.print -l > threads-2.txt
+```
+
+注意快照的线程与监控时间是否同一窗口，锁对象身份、owner、调用栈是否一致。更完整的线程/池/背压实现参见[连接池、线程池、批处理与背压](02-连接池、线程池、批处理与背压.md)。
 
 ## 五、证据驱动的定位循环
 

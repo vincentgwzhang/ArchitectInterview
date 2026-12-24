@@ -3,11 +3,11 @@
   "path": "04-Java后端架构/05-后端性能与可靠性/01-性能基线、压测、Profiling与瓶颈定位.md",
   "base_commit_sha": "66fdb3a3f6571c522e3e1f97b26e710ac12959e5",
   "base_blob_sha": "7cf8ad9e96eacdd09c7ee8391dff0b85a3c6adb0",
-  "draft_blob_sha": "500e71c1a1c7d78817365507d73dc3a08d647bd7",
+  "draft_blob_sha": "a2ae81ec41e6039df5c3c4828bc0c9f884da08f3",
   "run_token": "v2-2026-12-24T08:36:35.388Z-ozpzx55it4g",
   "lease_epoch": 21,
-  "checkpoint_seq": 2,
-  "previous_checkpoint_commit_sha": "75c9570873951092f4ad64b2ac18ea84fb751ce6",
+  "checkpoint_seq": 3,
+  "previous_checkpoint_commit_sha": "453928602579e16972552d33c938203a27fb71eb",
   "knowledge_units": [
     {
       "id": "U1",
@@ -28,14 +28,18 @@
     {
       "id": "U3",
       "title": "Load、Stress、Spike、Soak、Failover 实验设计与 k6",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "五类实验变量、突刺和故障容量缺口、k6 调度与业务校验；k6未安装，静态检查并核对官方文档"
+      ]
     },
     {
       "id": "U4",
       "title": "CPU/wall/alloc/GC/heap/thread JFR与async-profiler机制及实验",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "CPU/wall/alloc/GC/heap/thread工具与证据边界；OpenJDK 21.0.13.1实跑ThreadMXBean和JFR monitor实验成功；CLI仅示意"
+      ]
     },
     {
       "id": "U5",
@@ -57,12 +61,10 @@
     }
   ],
   "pending_issues": [
-    "U3 压测类型与k6",
-    "U4 Profiling",
     "U5 证据链",
     "U6 完整案例",
     "U7 逐节验收"
   ],
-  "next_action": "整改压测类型和JVM诊断",
+  "next_action": "整改 trace、SQL、优化实验及订单案例",
   "final_review": "PENDING"
 }
