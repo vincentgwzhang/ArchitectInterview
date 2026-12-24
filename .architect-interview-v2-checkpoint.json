@@ -3,23 +3,27 @@
   "path": "04-Java后端架构/05-后端性能与可靠性/01-性能基线、压测、Profiling与瓶颈定位.md",
   "base_commit_sha": "66fdb3a3f6571c522e3e1f97b26e710ac12959e5",
   "base_blob_sha": "7cf8ad9e96eacdd09c7ee8391dff0b85a3c6adb0",
-  "draft_blob_sha": "7cf8ad9e96eacdd09c7ee8391dff0b85a3c6adb0",
+  "draft_blob_sha": "500e71c1a1c7d78817365507d73dc3a08d647bd7",
   "run_token": "v2-2026-12-24T08:36:35.388Z-ozpzx55it4g",
   "lease_epoch": 21,
-  "checkpoint_seq": 1,
-  "previous_checkpoint_commit_sha": null,
+  "checkpoint_seq": 2,
+  "previous_checkpoint_commit_sha": "75c9570873951092f4ad64b2ac18ea84fb751ce6",
   "knowledge_units": [
     {
       "id": "U1",
       "title": "可复现性能基线、业务口径、分位与资源度量",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "原位重写基线、统计口径、分位聚合、直方图与资源配额；Python验证分位与聚合"
+      ]
     },
     {
       "id": "U2",
       "title": "开放/闭环负载、协调遗漏、Little定律、饱和和预算",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "开放/闭环、协调遗漏、Little定律、排队、CPU预算与超时；Python验证暂停模型与容量预算"
+      ]
     },
     {
       "id": "U3",
@@ -53,14 +57,12 @@
     }
   ],
   "pending_issues": [
-    "可复现性能基线、业务口径、分位与资源度量",
-    "开放/闭环负载、协调遗漏、Little定律、饱和和预算",
-    "Load、Stress、Spike、Soak、Failover 实验设计与 k6",
-    "CPU/wall/alloc/GC/heap/thread JFR与async-profiler机制及实验",
-    "Trace、SQL计划、指标证据链、单一变更、Amdahl与微基准",
-    "完整订单压测方案、故障定位、报告与回归验证",
-    "面试、扫雷、官方来源与整章验收"
+    "U3 压测类型与k6",
+    "U4 Profiling",
+    "U5 证据链",
+    "U6 完整案例",
+    "U7 逐节验收"
   ],
-  "next_action": "可复现性能基线、业务口径、分位与资源度量",
+  "next_action": "整改压测类型和JVM诊断",
   "final_review": "PENDING"
 }
