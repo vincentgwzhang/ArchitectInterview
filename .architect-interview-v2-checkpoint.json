@@ -3,23 +3,29 @@
   "path": "04-Java后端架构/04-数据与持久化/03-ACID、事务边界、乐观锁与悲观锁.md",
   "base_commit_sha": "4e17699822ea5437e36cfc361bf124c45821e001",
   "base_blob_sha": "c2428b0bbe0be6ef0d2b9158fbe9131385b30cae",
-  "draft_blob_sha": "c2428b0bbe0be6ef0d2b9158fbe9131385b30cae",
+  "draft_blob_sha": "e734b330d434858a95395e4292404dab637c6703",
   "run_token": "v2-2026-12-24T02:32:57.963Z-8riqt4pgm36",
   "lease_epoch": 18,
-  "checkpoint_seq": 1,
-  "previous_checkpoint_commit_sha": null,
+  "checkpoint_seq": 2,
+  "previous_checkpoint_commit_sha": "e244e7767f3decd9119507b34a095b2cb969112f",
   "knowledge_units": [
     {
       "id": "U1",
       "title": "ACID、WAL、约束、savepoint 与隔离边界（第一节）",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "100/50双连接转账原子边界、保存点、延迟FK、跨行不变量、PG隔离场景及WAL LSN/同步配置/RPO，PG17官方核验",
+        "SQLite3.55.0实际局部/全回滚、延迟FK提交失败实验通过，PG机制未实跑"
+      ]
     },
     {
       "id": "U2",
       "title": "事务生命周期、JDBC/Spring/JPA 边界，提交未知与取消（第二、三节）",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "JDBC21物理连接、autoCommit切换、执行/flush/commit/ACK、未知结果分类；Spring6.2代理/REQUIRED/REQUIRES_NEW/NESTED/rollback-only/checked异常、线程与资源边界、deadline场景",
+        "JDBC/Spring/JPA官方规范核验，Java示例静查未集成运行，已核验章节链接"
+      ]
     },
     {
       "id": "U3",
@@ -47,13 +53,11 @@
     }
   ],
   "pending_issues": [
-    "ACID、WAL、约束、savepoint 与隔离边界（第一节）",
-    "事务生命周期、JDBC/Spring/JPA 边界，提交未知与取消（第二、三节）",
-    "乐观/悲观锁 CAS、JPA API、冲突与失效窗口（第四、五节）",
-    "同库双账户转账、幂等与异常恢复（第六节）",
-    "编辑、库存预留、序列与跨资源恢复（第七、八节）",
-    "安全实验、排障、面试追问、自测、全章验收（九至十二节）"
+    "U3 乐观/悲观锁 API、并发交错、JPA version",
+    "U4 同库转账可执行实验及结果未知",
+    "U5 库存预留、序列/跨资源恢复",
+    "U6 全章面试/自测与验收"
   ],
-  "next_action": "先原位整改 ACID，核对 PG WAL 与约束、保存点及隔离；再事务完成边界。",
+  "next_action": "下一步原位重写第四、五节，具体订单版本8/9、批量绕过、锁模式、并发失败和选择。",
   "final_review": "PENDING"
 }
