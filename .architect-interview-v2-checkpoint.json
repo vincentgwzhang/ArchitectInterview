@@ -3,11 +3,11 @@
   "path": "04-Java后端架构/04-数据与持久化/05-SQL、NoSQL、搜索引擎与向量数据库选型.md",
   "base_commit_sha": "2e6765935adff1f6be0197c02dc93354ef5ff4a5",
   "base_blob_sha": "20b78f2a483b14d11646eb60ecc3ba33dc94430d",
-  "draft_blob_sha": "af8c49f058a226a9ee20afafe20551c943333cbd",
+  "draft_blob_sha": "a4bd859e4da4e43f1233942bbca0008d329978ae",
   "run_token": "v2-2026-12-24T06:32:52.630Z-2ply9sbvf9x",
   "lease_epoch": 20,
-  "checkpoint_seq": 3,
-  "previous_checkpoint_commit_sha": "be9feeaa9492c3e7c6c98a7f3199124e63d9cbf5",
+  "checkpoint_seq": 4,
+  "previous_checkpoint_commit_sha": "8768d09de6cba727d7a6dbf9fa79278ec88e1dce",
   "knowledge_units": [
     {
       "id": "U1",
@@ -48,14 +48,21 @@
     {
       "id": "U5",
       "title": "距离、Exact/ANN、过滤、模型版本及评估",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "pgvector v0.8.0 官方README通过GitHub读取，核验距离操作符、HNSW/IVFFlat、SET LOCAL、过滤及iterative_scan边界",
+        "Python 3.12.16验证余弦排序及租户top3/top4过滤反例；未运行实际向量索引",
+        "模型/切分版本、授权、容量、召回/precision/MRR与混合排序机制"
+      ]
     },
     {
       "id": "U6",
       "title": "多存储一致性、重建、选型和TCO",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "Python模拟版本拒旧、删除标记以及重放，验证12,11,12,13删,12不复活；不是分布式集成测试",
+        "双写、outbox/CDC故障、snapshot水位、重建预算、别名切换、TCO及具体验收门槛"
+      ]
     },
     {
       "id": "U7",
@@ -65,10 +72,8 @@
     }
   ],
   "pending_issues": [
-    "U5 向量",
-    "U6 组合选型",
-    "U7 完整验收"
+    "U7 面试、自测、来源和整章验收"
   ],
-  "next_action": "整改向量与组合选型",
+  "next_action": "整章逐节验收，补完整面试与引用",
   "final_review": "PENDING"
 }
