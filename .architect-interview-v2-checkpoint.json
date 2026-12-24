@@ -3,11 +3,11 @@
   "path": "04-Java后端架构/05-后端性能与可靠性/01-性能基线、压测、Profiling与瓶颈定位.md",
   "base_commit_sha": "66fdb3a3f6571c522e3e1f97b26e710ac12959e5",
   "base_blob_sha": "7cf8ad9e96eacdd09c7ee8391dff0b85a3c6adb0",
-  "draft_blob_sha": "a2ae81ec41e6039df5c3c4828bc0c9f884da08f3",
+  "draft_blob_sha": "a0a38a720995cffd3477875db2f6d78ec3b163b6",
   "run_token": "v2-2026-12-24T08:36:35.388Z-ozpzx55it4g",
   "lease_epoch": 21,
-  "checkpoint_seq": 3,
-  "previous_checkpoint_commit_sha": "453928602579e16972552d33c938203a27fb71eb",
+  "checkpoint_seq": 4,
+  "previous_checkpoint_commit_sha": "d8e8c4663da45dfabdd87ed721c9bcfc178a2d5b",
   "knowledge_units": [
     {
       "id": "U1",
@@ -44,14 +44,18 @@
     {
       "id": "U5",
       "title": "Trace、SQL计划、指标证据链、单一变更、Amdahl与微基准",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "并发trace关键路径、N+1、PostgreSQL计划边界；SQLite 3.55.0执行前后索引计划返回结果一致；Amdahl与JMH边界"
+      ]
     },
     {
       "id": "U6",
       "title": "完整订单压测方案、故障定位、报告与回归验证",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "订单1500/s案例完整口径、两轮虚构可证伪实验、CPU单位核对、生成端自证与回归验证"
+      ]
     },
     {
       "id": "U7",
@@ -61,10 +65,8 @@
     }
   ],
   "pending_issues": [
-    "U5 证据链",
-    "U6 完整案例",
-    "U7 逐节验收"
+    "U7 完整面试、自测、来源和整章逐节验收"
   ],
-  "next_action": "整改 trace、SQL、优化实验及订单案例",
+  "next_action": "补齐追问与自测，核对全部示例及版本来源",
   "final_review": "PENDING"
 }
