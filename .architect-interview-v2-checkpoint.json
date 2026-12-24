@@ -3,11 +3,11 @@
   "path": "04-Java后端架构/05-后端性能与可靠性/02-连接池、线程池、批处理与背压.md",
   "base_commit_sha": "599488e411c918ba64da1f59faffedb4e07d707c",
   "base_blob_sha": "8a44f5f3240adff396bcc18d8afe065d9217accc",
-  "draft_blob_sha": "74db18fbfde3f31ffc59aba3cbac196ef42c201e",
+  "draft_blob_sha": "6e5879a0e0656aaa94ff1355e9e5b4c2b6cc591a",
   "run_token": "v2-2026-12-24T10:30:38.134Z-ssb0jopqexp",
   "lease_epoch": 22,
-  "checkpoint_seq": 3,
-  "previous_checkpoint_commit_sha": "0aa357d065aa22e9d4c17f05f791d061a8e06cf4",
+  "checkpoint_seq": 4,
+  "previous_checkpoint_commit_sha": "d3dce6889275a02c546faea9142c955e8246b4e4",
   "knowledge_units": [
     {
       "id": "U1",
@@ -44,14 +44,18 @@
     {
       "id": "U5",
       "title": "限并发与Semaphore生命周期、Reactive Demand、消息积压与反馈",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "Semaphore许可生命周期、公平性与API；PermitLab实测超时/cancel后仍占许可，完成才release；DemandLab实测Flow交付窗口；RS1.0.4及Kafka4.0 pause/poll核验；HTTP反馈与消息lag推演"
+      ]
     },
     {
       "id": "U6",
       "title": "截止时间、端到端过载与恢复、指标排障",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "800ms deadline与阶段预算、50/60 Pod共享连接+活跃查询双约束、慢十倍排队/拒绝、恢复净速率及监控证据链；虚构容量与真实实验区分"
+      ]
     },
     {
       "id": "U7",
@@ -61,10 +65,8 @@
     }
   ],
   "pending_issues": [
-    "U5 背压",
-    "U6 端到端与观测",
-    "U7 逐节验收"
+    "U7 完整面试、逐节验收、来源及最终实测"
   ],
-  "next_action": "整改Semaphore真实生命周期、Reactive Demand和消费者背压",
+  "next_action": "补齐面试追问与扫雷，整章验证并发布",
   "final_review": "PENDING"
 }
