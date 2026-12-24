@@ -536,27 +536,37 @@ SCAN 在一次调用返回 nextCursor 和 keys，直到 cursor=0 才完成一轮
 
 容量估算例：宿主可用8GiB，假设 p95 单对象（含键/元数据）实测约2KiB，计划200万对象约3.81GiB，仅执行容量估算；预留OS、复制/AOF缓冲、客户端、碎片和峰值余量。例如 maxmemory 5GiB，另预留3GiB并通过 INFO memory、used_memory_rss、mem_not_counted_for_evict 与实际复制或重启峰值确认够不够。maxmemory不是整个进程RSS硬上限；部分缓冲不计入淘汰计算，碎片会抬高RSS，还需看宿主或 cgroup OOM。成本上，复制两份存储可能近似双倍数据内存，20实例各500MiB L1 又合计约10GiB，需与省下的 DB CPU/延迟比较，不以最高命中率为唯一目标。
 
-## 七、正确性、安全与锁的失败语义
+## 七、正确性与锁：键范围、租期、所有权、源版本互不替代
 
-### 7.1 键命名、序列化与权限隔离
+### 7.1 缓存键与权限模型
 
-缓存键可采用 app:env:tenant:schema:entity:id，并对会影响结果的语言、权限主体或查询参数作明确规范化。不是所有响应都要把用户写入键：公共数据可共享，个性化字段必须按授权范围隔离。把用户Token放键名会泄密且难治理，不是正确的身份隔离办法。
+假设租户7、8都有 id=42，但名称不同。如果键 product:42，租户7第一次缓存 "Cup"，租户8请求命中返回 "Cup" 而不是自己的商品。这是对象身份冲突，不是靠缩短TTL解决。使用 app:prod:7:s2:product:42（从已认证上下文提取租户，不能信任任意 URL tenant 参数）；如果公共商品基础数据与用户折扣分属不同权限边界，则可缓存基础公共部分，折扣放到受控身份/价目表版本的键或每次独立查证。缓存完整 API 响应时必须包含所有改变语义的维度。例如 locale en 和 zh、相同词但 page=1/page=2、排序列与过滤集合，不规范化参数会让同一含义有多个键或不同含义撞键。对字段规范化、明确顺序/编码和长度上限，必要时将规范化查询哈希化；绝不把 bearer token/敏感明文直接写入 Redis key/日志。即使 key 中含 user ID，也不能省略权限检查。
 
-版本号可用于序列化升级：新旧进程各读自己能解析的schema前缀，迁移窗口后清理旧键。反序列化失败应当作兼容/数据故障指标并走受限miss，不能反复返回500或无限回源。使用受控类型，不从缓存载荷任意恢复可执行对象。
+版本升级：旧应用 v1 只识别 price 字段，新应用 v2 使用 price_minor 与 currency。若共用 K，新应用解码旧值把缺 price_minor 默认0，将出现错误报价。应使用 s1/s2 命名空间和明确定义的 schema 校验，在滚动部署期间维护两个版本的失效或保证旧应用只读取旧格式、对新变更仍按明确预算；需要为共存内存和冷启动限速。解码异常记录兼容故障（不能吞成空结果），受控回源重建；禁用来自缓存的不受控任意 Java 对象反序列化。对于授权撤销，t0 用户A有访问权且缓存授权结果，t1 DB撤权，t2 A访问仍可能命中过去的授权。业务需立即撤权时不能仅凭 300s TTL，必须权威验证或有可证明的撤权版本/一致协议。缓存访问 Redis ACL/网络/TLS 权限应按应用与运维职责最小化，防止把缓存当敏感数据旁路。
 
-缓存不可替代鉴权。即使命中，也要在正确边界校验访问权限；撤权要求高时不能只等一个长TTL。对象租户ID来自可信认证与数据库归属，不能相信客户端随便给tenant参数。日志与运维权限也要防止Redis成为敏感数据旁路。
+### 7.2 Redis 租约获取与释放：随机 owner token 的范围
 
-### 7.2 租约锁：随机持有者标识防误删
-
-Lease（租约）是有期限的占用权。常用获取方式：
+Lease（租约）是带截止时间的临时占用权，不是永久互斥。Redis7.x 获取方式在测试前缀下如下（未真实连接 Redis）：
 
 ~~~text
-SET lock:product:42 unique-owner-token NX PX 3000
+SET lock:{7:42} token-A NX PX 3000
+# OK；NX 表示仅键不存在时设置，PX=3000毫秒
+SET lock:{7:42} token-B NX PX 3000
+# 如果A尚未过期 -> nil
+PTTL lock:{7:42}
+# 剩余毫秒数；-1无TTL，-2不存在
 ~~~
 
-NX表示仅不存在时设置，PX为毫秒租期；unique-owner-token应每次获取生成足够独特的随机值。释放时必须原子比较持有者再删除，不能先GET再DEL，两命令间锁可能到期并被别人获取。
+token-A/B 是讲解占位符；生产每次尝试产生新的高熵随机值（如 UUID.randomUUID），不可重复使用机器名或线程名。SET NX 与 TTL 同一个命令，不能 SETNX 后分开 PEXPIRE，否则进程崩溃可能有永不释放锁。释放错误时序：
 
-兼容常见Redis版本的教学Lua：
+| t(ms) | A | B | 锁 |
+|---:|---|---|---|
+| 0 | SET成功 | | A，到3000过期 |
+| 2990 | GET读A，准备DEL后暂停 | | A |
+| 3001 | | SET成功 | B，到6001过期 |
+| 3002 | A 恢复、DEL→1 | | 空（误删B） |
+
+改为 Lua 原子“比较并删除”：
 
 ~~~lua
 if redis.call("GET", KEYS[1]) == ARGV[1] then
@@ -566,59 +576,133 @@ else
 end
 ~~~
 
-脚本调用示意为 EVAL script 1 lock:product:42 token。返回0可能是锁不存在或不再属于自己，不应继续删除。获取超时也可能结果未知，仍不可无条件删锁。令牌比较只保护不误删新锁，不会阻止旧持有者继续写数据库或旧缓存。
+CLI：`redis-cli --eval release.lua 'lock:{7:42}' , token-A`，或 EVAL script 1 lock:{7:42} token-A。脚本执行时若当前为B，返回0，B锁仍存在；若A仍持有，返回1。释放重复执行第二次返回0。续期同理必须原子比较 owner 后 PEXPIRE，不能直接延长任何已有锁。但自动续期线程可能 GC/调度暂停、网络中断、Redis切换；延长期限不是安全证明。锁获取请求 timeout 可能服务端已执行，调用方不应假设自己获得或没获得；在不确定时不要启动排他工作，保留该尝试的 token 并可做尽力比较删除/等待租约自动结束，绝不能 unconditionally DEL。释放超时也同样结果未知，重试只能带同 token。
 
-### 7.3 Fencing Token：接收端必须能拒绝旧持有者
+### 7.3 租约还不能阻止旧持有者写入；fencing 与源版本不同
 
-假设A取得租约后长GC暂停，锁过期；B取得新租约并完成刷新；A恢复后仍可能把旧数据写回。自动续约也不能证明永不暂停或永不丢网络。
+另一个独立时间线（假设 primary 稳定）：A在t=0拿到3s租约、读 DB v7后停顿；W提交v8，B在t=3001获新锁，读取v8并回填；A在t=4000醒来。A 原子比较删除会失败，但如果先无条件 SET cache v7，再释放失败，仍把 v8 覆盖。若同时使用前述水位协议，可以在同一 Lua 开头加入同槽锁判断：
 
-Fencing Token（栅栏令牌）是单调递增的所有权代次，接收端保存已接受的最高代次，原子拒绝较旧代次。例如B持102，A持101，B写入后A的101必须被存储端拒绝。随机owner token不具备这个大小顺序，也不能只在应用内比较。
-
-令牌生成与持久化本身要满足故障切换不倒退的要求，不能未经分析就拿一个可能丢更新的异步复制计数器证明全系统安全。接收端若没有条件写入/校验代次的能力，仅有令牌没有意义；代次还不等同源数据版本。对于缓存重建，可以选择接受可控重复工作并用源版本防回退；对于扣款与库存不变量，应依赖数据库约束/事务等权威机制，不能把缓存租约当最终保护。
-
-## 八、一份带预算的读取策略
-
-### 8.1 Java服务的控制流应包含所有出口
-
-下面为算法伪代码，不绑定特定Redis客户端：
-
-~~~text
-readProduct(context, id, deadline):
-  validate id; authorize access scope
-  key = makeKey(context.tenant, schemaVersion, id)
-
-  try short GET
-    VALUE and within permitted age -> return
-    NOT_FOUND and valid -> return not-found
-  catch cache error:
-    record error; do not classify as ordinary key-miss
-
-  if a stale local value exists and policy permits:
-    schedule bounded coalesced refresh if resources allow
-    return stale value with appropriate business semantics
-
-  join per-process single-flight(key):
-    recheck shared cache if cache circuit permits
-    optionally obtain bounded rebuild lease
-    acquire backend bulkhead/rate permission before remaining deadline
-      unavailable -> reject/degrade; do not bypass quota
-    load from authoritative source with timeout
-      found -> best-effort bounded cache write with TTL
-      confirmed absent -> optional short negative cache
-      timeout/error -> propagate dependency failure, never cache NOT_FOUND
-    release permissions and owned lease in finally
-    clear single-flight entry after all outcomes
+~~~lua
+-- 作为fill.lua的前置检查，KEYS[3] 是 lock:{7:42}
+-- ARGV[4] 是本租约的随机token，随后继续2.3的floor与版本逻辑
+if redis.call('GET', KEYS[3]) ~= ARGV[4] then return -2 end
 ~~~
 
-伪代码中“尽力回填”仅表示读取已成功时缓存写失败不必将业务读改为失败，不表示写路径失效失败可以不追踪。重建lease失败时是否等待、返回旧值或受限回源必须按业务选定；不要让每个开发者自行决定导致行为失控。
+注意只检查 owner 无法防 A 在有效租期内加载的源快照早于已知版本，也无法与 DB 操作构成原子临界区；只检查版本无法限制两个拥有同一 version 的加载者或副作用。因此在缓存重建中可接受重复工作但对旧数据采用 version 条件，若依赖 owner 则与回填同槽同脚本检查，不在客户端 GET 与 SET 两段间做可竞态判断。Redis failover 异步丢锁：P 接受 tokenA，尚未复制给 R 就崩溃，提升的 R 没锁、B成功，A可能仍处理；即使未到租期也会双持。WAIT 减少概率但不承诺共识互斥。
 
-正常命中无需数据库许可，所有miss、刷新、预热、穿透降级却必须共享可承受的后端预算。后台刷新使用单独上限但仍计入数据库总容量，防止“前台已限流、后台偷偷打满”。取消等待不应误取消其他等待者共享工作，失败完成必须清理状态。
+Fencing Token（栅栏代次）是可排序且不倒退的所有权，例如 A=101，B=102。接收端（权威 DB）在接受新代次时原子拒绝低代次。示例每个 epoch 只允许一次资源写（不是完整多写租期协议），表 resource(id, value, last_fence)，初始 id=42,value=100,last_fence=100：
 
-### 8.2 写入失效要可靠衔接事务
+~~~sql
+UPDATE resource SET value=:value, last_fence=:token
+WHERE id=42 AND last_fence < :token;
+~~~
 
-数据库提交前就删除缓存可能让并发读旧库回填；提交后失效则存在进程崩溃窗口。对于需要可靠最终失效的系统，可在同数据库事务写业务和Outbox失效记录，后台按对象与版本处理。Outbox是待处理事件随业务一起提交的持久发件箱，不是内存回调。
+B携102改value=120成功，last_fence=102；A携101改110时零行，不能覆盖。若A在B首次写之前101成功，锁的过期本身并未使 DB 知道新代次；需要在接管时先通过权威资源推进/安装 epoch，再让新持有者工作，或明确仅将下游接受更高令牌后拒旧作为保证。若同持有者多次写，要设计 token 等于已安装 epoch 的授权协议、每步幂等键/序号及资源并发规则，而不是把上面的严格小于直接套用所有写。令牌分配必须在实际故障模型中单调且持久，普通异步复制 Redis INCR 可能丢已确认递增而倒退；随机 owner token 无大小顺序。源 version（商品变更序号）也不是 fencing（处理者所有权序号）：B可持102却从落后的只读库读v7，仍不能覆盖v8；因此两个检查保护不同条件。资金、库存唯一性等关键不变量要由数据库事务、持久幂等键和约束保证，缓存租约不作为唯一防重复执行措施。
 
-处理重复失效通常可幂等；乱序事件不能把版本水位倒退。TTL作为兜底，但必须把事件积压与旧回填计入陈旧预算。列表查询、聚合页和L1副本也需有失效策略，不能只删详情键就认为所有展示已同步。复杂查询缓存若无法稳定管理依赖，可选择短TTL、版本化命名空间或不缓存。
+状态模型实际执行（离散时序，不执行 Redis/Lua/SQL，不验证真实网络与故障切换）：
+
+~~~python
+lock = 'A'
+observed = lock  # A GET
+lock = 'B'       # A过期后B成功
+assert observed == 'A'
+# 错误释放：
+bad = lock
+bad = None
+assert bad is None
+# 安全释放：
+def release(current, token):
+    return (None, 1) if current == token else (current, 0)
+lock, n = release(lock, 'A')
+assert (lock, n) == ('B', 0)
+lock, n = release(lock, 'B')
+assert (lock, n) == (None, 1)
+last, value = 100, 100
+def write(token, x):
+    global last, value
+    if token <= last: return 0
+    last, value = token, x
+    return 1
+assert write(102,120) == 1
+assert write(101,110) == 0 and value == 120
+print("owner model: late release rejected; fencing: 102 accepted, 101 rejected")
+~~~
+
+## 八、完整读取策略与写入失效的恢复协议
+
+### 8.1 Java 后端端到端状态机：必须为每个等待出口给出答案
+
+使用商品42、one read deadline=200ms、cache timeout≤20ms；single-flight 采用4.2的共享任务，但实际 loader 应确保执行前重查缓存和权威读。下述伪代码不绑定 Jedis/Lettuce 或 Spring Cache；按权限及读级别分组，例如同一商品公共浏览和保证 minimumVersion=8 的读不能盲目复用未承诺v8的任务；可将一致性需求纳入 flight key，或回调后重新检查版本并在剩余预算内权威查询。所有返回都校验授权范围、硬截止和最低版本。
+
+~~~text
+readProduct(auth, id, minVersion, deadline):
+  validate id/authorize scope; normalizedKey = tenant+schema+entity+id
+  if acceptable L1 (including version & age): return it
+  if breaker allows:
+      try GET or versioned read Lua, within min(20ms,remaining)
+      if acceptable VALUE before soft: return
+      if acceptable short NOT_FOUND: return 404 (only if minVersion absent)
+      if VALUE stale but within hard and policy permits:
+          schedule bounded flight refresh if budget/queue permits
+          return stale with age/appropriate contract
+      if wrong type/deserialization/error: record error distinct from nil
+  if Redis failed and acceptable stale local result: return per policy
+  register/join flight(normalizedKey, consistencyClass); each caller waits own deadline
+  leader (bounded worker) uses its own maximum execution budget:
+      ownedLease = none; backendPermit = none
+      try:
+          if shared cache available:
+              recheck acceptable fresh value -> if hit, finish with it
+          if Redis healthy:
+              attempt lease with unique token and finite timeout
+              acquired -> ownedLease = token
+                          recheck fresh value -> if hit, finish with it
+              denied/unknown -> bounded jittered recheck until deadline
+                   if no acceptable result: reject (do not bypass healthy lease)
+          else: continue without Redis lease
+          admit backend using total rate & concurrent work limits
+              refused -> explicit overload (e.g. 503 with retry policy)
+              allowed -> backendPermit = acquired
+          query authoritative DB with remaining duration
+              found -> if within observation deadline, best-effort conditional fill
+              confirmed absent -> optional short negative fill (scope + absolute expiry)
+              timeout/error -> dependency failure, not NOT_FOUND
+      finally (all paths incl. early recheck hit):
+          if backendPermit: release concurrency permit only on actual backend
+                            completion or confirmed cancellation (rate token spent)
+          if ownedLease: release by atomic owner check within bounded time
+          complete shared Future with chosen result/failure; clear registration
+      executor rejection before leader runs -> exceptional completion & clear registration
+  caller validates shared result (minVersion, deadline, age) or chooses allowed fallback
+~~~
+
+所有实际 DB load 共用总预算，包括缓存错误、Bloom 可能存在候选、负结果确认、预热、陈旧刷新与异步恢复。 Backend limiter must still function under Redis outage as 5.2 specified. If background uses semaphore but front reads bypass it, DB admission is not a real bound. Rechecking before load reduces duplicate work; if no acceptable old value and leases fail, the policy explicitly returns unavailable instead of treating miss as not-found. Shared task timeout is bounded by loader configuration; one caller's 200ms timeout does not cancel other callers. A caller requesting an unavailable minVersion cannot receive previously cached stale data just for high availability. Redis SET fill failure is counted independently from successful DB read, while writes invalidate reliably (§8.2). For detailed retry classifications see [超时、重试、熔断、隔离与限流](../05-后端性能与可靠性/03-超时、重试、熔断、隔离与限流.md).
+
+### 8.2 Outbox 事务发件箱：失效意图必须与源版本一起提交
+
+在同库编写以下 PostgreSQL 17 教学事务，product 按第一节模型、cache_outbox(event_id text PRIMARY KEY, tenant_id bigint, product_id bigint, source_version bigint NOT NULL, processed boolean NOT NULL DEFAULT false)。源 version 每次被保护更新递增，使用权威的 UPDATE RETURNING；假设操作已通过权限与业务验证：
+
+~~~sql
+BEGIN;
+UPDATE product SET price_minor=1200, version=version+1
+WHERE tenant_id=7 AND id=42 AND version=7
+RETURNING version;
+-- 应用确认恰好一行且实际返回8，否则回滚。
+INSERT INTO cache_outbox(event_id,tenant_id,product_id,source_version)
+VALUES ('cache:7:42:v8',7,42,8);
+COMMIT;
+~~~
+
+同事务保证 DB v8 与待失效记录一起可见。异步 worker 领取待发事件，按稳定对象键执行重试幂等 DEL 或 2.3 invalidate(8)，确认成功后再标 processed；遇 floor 缺失返回 -1 进入当前 generation 重建/重试流程，不能当普通成功。若 worker 在 Redis 操作成功、数据库标记前崩溃，事件会重复处理：简单 DEL 重复无数据写错但可能误删一个已新鲜回填的 v9，水位条件 invalidate(8) 对 floor9返回0且保留 v9；0表示已知事件不更新，是可确认结果。若 Redis 操作结果未知（连接超时），按同事件重复确认，不能提前标记完成。消费者不能无限阻塞发件箱锁，领取记录/超时接管应该可恢复；详细消息协议在 [Transactional Outbox、CDC 与可靠事件发布](../../05-微服务架构/03-分布式数据一致性/03-Transactional-Outbox、CDC与可靠事件发布.md)。数据库提交后的普通回调若进程崩溃，回调丢失，不能替代持久发件箱。
+
+| 失败位置 | DB状态 | Cache状态/可见后果 | 恢复 |
+|---|---|---|---|
+| UPDATE 后，COMMIT 前 | v7，事件未提交 | 原数据可见 | 本地事务回滚 |
+| COMMIT 成功，尚未失效 | v8，事件未处理 | 可能缓存v7 | worker稍后恢复，TTL/年龄兜底 |
+| Redis确认失效但processed未提交 | v8，未处理 | 数据空或已加载新版 | 重投同ID且按版本处理 |
+| Redis故障切换后 floor/data回退 | v8，可能事件已标处理 | 不应假定已永久失效 | 识别代次变更、权威重建/禁止旧代次，兑现强读需查权威 |
+
+若缓存对象是商品详情、分类列表和首页聚合，W 修改类别导致 A/B两个列表及首页相关条目变化，只删 p:42 仍可能展示旧集合。为有限已知依赖写明确失效集合（不同键/slot分别成功跟踪），或使用查询版本命名空间（版本与相应查询状态一致、旧代次停止使用），不容易跟踪的组合查询可短TTL/不缓存；不能对无限搜索组合进行无界 KEYS/DEL。L1 也有自己的副本，使用事件通知可靠性策略、硬截止、不跨代次延长、写后读权威。TTL 不替代可靠 outbox；outbox 也不消除失效积压期间的陈旧，监控 oldest unprocessed age 与业务硬截止。
 
 ## 九、故障推演与排障
 

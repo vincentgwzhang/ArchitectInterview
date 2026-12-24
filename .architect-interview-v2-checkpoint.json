@@ -3,11 +3,11 @@
   "path": "04-Java后端架构/04-数据与持久化/04-Redis缓存模式、缓存穿透、击穿与雪崩.md",
   "base_commit_sha": "29a2f09e505cd9f918afb65aa7b9872d3823c19d",
   "base_blob_sha": "d7797d36ceceb8c49a265e7b8eff29d40cfc857a",
-  "draft_blob_sha": "dd3dbe635b13c8bcc59f95a8c9470befa9c14740",
+  "draft_blob_sha": "bb20ba5b83430bb48a7195aea2d9333b815ad117",
   "run_token": "v2-2026-12-24T04:27:25.497Z-uese568ju6h",
   "lease_epoch": 19,
-  "checkpoint_seq": 3,
-  "previous_checkpoint_commit_sha": "b9faa9f05a9dec2193c3b7f7f2b56e577611c7c4",
+  "checkpoint_seq": 4,
+  "previous_checkpoint_commit_sha": "bb6ba1fc2edb64533da5bae962b4a65b23e578a1",
   "knowledge_units": [
     {
       "id": "U1",
@@ -48,8 +48,12 @@
     {
       "id": "U5",
       "title": "权限、租约与 fence、有预算的读写和失效（七、八）",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "同ID跨租户、schema版本、权限撤销与可信key范围，SET NX PX、owner原子比较释放/续期、结果未知、failover双持；同槽fill owner/源版本与接收端fence的差异及故障边界",
+        "Python3.12.16迟到释放与fence101/102状态断言通过；Redis/Lua/SQL真实集成未执行",
+        "200ms有界read伪代码含租约失败/异常/执行器拒绝与早命中cleanup、权限/最低版本后验；PG17本地outbox同事务字段/失败表、乱序/副本/列表与L1失效，章节链接已查"
+      ]
     },
     {
       "id": "U6",
@@ -59,9 +63,8 @@
     }
   ],
   "pending_issues": [
-    "U5 权限、租约与fencing、读写一体化",
     "U6 全章面试、自测与验收"
   ],
-  "next_action": "下一步原位重写七、八节，明确安全键与身份、锁丢失、fencing与持久失效以及有预算Java协议。",
+  "next_action": "下一步第九至十二节，诊断命令、实际实验记录、连续面试问题与完整自测、全章验收。",
   "final_review": "PENDING"
 }
