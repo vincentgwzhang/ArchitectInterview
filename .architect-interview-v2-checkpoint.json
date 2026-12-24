@@ -3,11 +3,11 @@
   "path": "04-Java后端架构/04-数据与持久化/04-Redis缓存模式、缓存穿透、击穿与雪崩.md",
   "base_commit_sha": "29a2f09e505cd9f918afb65aa7b9872d3823c19d",
   "base_blob_sha": "d7797d36ceceb8c49a265e7b8eff29d40cfc857a",
-  "draft_blob_sha": "43adac4db54f28b9dbcc46412dff05f6ee04745d",
+  "draft_blob_sha": "dd3dbe635b13c8bcc59f95a8c9470befa9c14740",
   "run_token": "v2-2026-12-24T04:27:25.497Z-uese568ju6h",
   "lease_epoch": 19,
-  "checkpoint_seq": 2,
-  "previous_checkpoint_commit_sha": "992831b3505dc33698098ee70256790f52bcfab1",
+  "checkpoint_seq": 3,
+  "previous_checkpoint_commit_sha": "b9faa9f05a9dec2193c3b7f7f2b56e577611c7c4",
   "knowledge_units": [
     {
       "id": "U1",
@@ -30,14 +30,20 @@
     {
       "id": "U3",
       "title": "击穿、single-flight、互斥、逻辑过期（四）",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "同键1000请求/20实例，map future所有权、等待隔离与失败清理，executor有界/拒绝与停机语义；跨实例double check、租约超时竞争、逻辑过期240/300与后台刷新",
+        "OpenJDK21.0.13.1源文件实际执行，重叠等待视图共享1次加载、取消/超时隔离、拒绝及失败重试通过，未接真实Redis/DB"
+      ]
     },
     {
       "id": "U4",
       "title": "雪崩、容量/热点/大键/淘汰（五、六）",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "60000键TTL抖动仍超预算、预热与schema切换；20实例总800/s和40在途、突发与降级、异步复制/WAIT失败窗口；hash slot、热键分片定量推演、大键API/SCAN/UNLINK/Redis7.x淘汰与RSS",
+        "Python3.12.16离散模型50ms=800/500ms=80，峰值<=40；官方命令与Redis语义核验，真实负载、集群/故障实验未执行"
+      ]
     },
     {
       "id": "U5",
@@ -53,11 +59,9 @@
     }
   ],
   "pending_issues": [
-    "U3 请求合并、租约重建与软硬过期",
-    "U4 雪崩、容量/热点/大键/淘汰",
     "U5 权限、租约与fencing、读写一体化",
     "U6 全章面试、自测与验收"
   ],
-  "next_action": "下一步四节：Java single-flight 最小可运行并发例、互斥和软硬期限状态。",
+  "next_action": "下一步原位重写七、八节，明确安全键与身份、锁丢失、fencing与持久失效以及有预算Java协议。",
   "final_review": "PENDING"
 }

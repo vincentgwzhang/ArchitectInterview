@@ -280,98 +280,261 @@ print(round(m), round(k), "bits / hashes; false positive and unsafe deletion ver
 
 预期 9585058/7（按 round 取整；公式近似），实际运行结果见第九节。监控负命中率、确认无对象的回源比例、过滤器候选通过率、同步延迟和键增长。负缓存保护同键重复，Bloom 过滤多数无效候选，入口限流和后端预算保护总工作量；三者不能互相替代。
 
-## 四、击穿：一个热点过期引发同键重建风暴
+## 四、击穿（Breakdown/Stampede）：热点同键缺失时为何重复重建
 
-### 4.1 Single Flight 合并的是同一个工作
+### 4.1 无协调时同键加载如何放大
 
-缓存击穿（Hot-key Breakdown/Stampede）是热点键缺失时，大批请求同时加载相同数据。Request Coalescing/Single Flight（请求合并）让一个加载者工作，其余等待同一结果，减少重复回源。
+商品42是热点，K 在 t=0 到期；20个实例各收到50个并发请求，总计1000，数据库加载同一商品需50ms（假设）。所有请求先 GET nil 若各自 load，约1000 DB工作可能同时竞争连接；即使先判断 containsKey 再 put，也是在两个操作之间存在竞态。若同进程请求合并（Request Coalescing / Single Flight），同一键只登记一个未完成计算，每个等待者共享结果；这20个实例最理想仍20次 DB，而非全局1次。若每个请求都是不同键，合并无效，因此需要整体预算。
 
-Java 进程内可用“键到共享 Future”的映射：第一个请求创建任务，其他请求复用；成功或失败后都清理映射，防永久泄漏。它只覆盖单进程，100 个实例仍可能有100次加载；还需全局回源预算。等待者必须有各自期限，不能一个请求取消就把所有等待者共用任务误取消。
+实现时分清对象：ConcurrentHashMap<Key, CompletableFuture<Value>> 表示进行中的工作，不是缓存本身；工作已完成后必须清理，正常缓存值另有 TTL。第一个 putIfAbsent 返回 null 的调用获得创建权，其他线程读到已有 future。加载者不是 map.computeIfAbsent 中直接阻塞运行几十/几百毫秒的 lambda；map 的原子登记只负责所有权，真正 IO 放独立的有界 executor。与 [Java 并发专题](../01-Java核心与JVM/02-线程、线程池、锁、CAS与并发容器.md) 的原子复合 API 相同，不能拆为 get+put。独立请求的超时不得作用于共享 future 本身；Java CompletableFuture.orTimeout 是改变调用的那个 future，若直接对共享对象调用会使所有人超时，使用 copy() 或每个等待者自己的 get(timeout) 等期限。
 
-加载者异常要通知所有等待者并释放状态；等待超时后不能让所有等待者同时重新回源。失败退避或短暂故障抑制能减少连锁风暴，但不能把故障伪装成不存在。共享任务执行器也要有界，避免不同键各起一个加载任务耗尽线程。
+### 4.2 最小可运行 Java 21 实验：共享对象、失败传播与过载
 
-### 4.2 互斥重建的完整流程
+以下用字符串替代数据库结果，模拟一个长加载，工作队列仅1格；请求42的三个等待者同时持有尚未完成的 future，线程池工作者已进入 loader，使用 latch 保证时序而非猜 sleep。使用 CompletableFuture.copy()（Java9+）保证取消等待视图不会取消底层工作。代码演示本地并发协议，不包含真实 DB/Redis 网络、重查共享缓存与总限流。
 
-Redis 互斥重建可降低多实例重复加载：
+~~~java
+import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Supplier;
 
-~~~text
-GET 数据键；有效则返回
-在本进程合并同键请求
-尝试获取该键的短租约锁
-  成功：
-    再次 GET，避免前一个加载者刚完成而重复工作
-    若仍缺失：取得数据库回源许可，加载
-    在仍符合版本/所有权协议时回填，设置TTL
-    在 finally 中按持有者身份释放锁
-  失败：
-    有允许陈旧的旧值则按规则返回
-    否则有限等待并重新查缓存
-    仍无结果则快速失败或进入受限回源，不无限自旋
+public class FlightDemo {
+    static final class Flights {
+        private final ConcurrentHashMap<String, CompletableFuture<String>> inFlight =
+            new ConcurrentHashMap<>();
+        private final Executor executor;
+        Flights(Executor executor) { this.executor = executor; }
+
+        CompletableFuture<String> read(String key, Supplier<String> loader) {
+            var mine = new CompletableFuture<String>();
+            var prior = inFlight.putIfAbsent(key, mine);
+            if (prior != null) return prior.copy(); // 独立等待视图
+            try {
+                executor.execute(() -> {
+                    try {
+                        mine.complete(loader.get());
+                    } catch (Throwable ex) {
+                        mine.completeExceptionally(ex);
+                        if (ex instanceof Error fatal) throw fatal;
+                    } finally {
+                        inFlight.remove(key, mine);
+                    }
+                });
+            } catch (RejectedExecutionException ex) {
+                mine.completeExceptionally(ex);
+                inFlight.remove(key, mine);
+            }
+            return mine.copy();
+        }
+    }
+
+    static void expect(boolean ok) {
+        if (!ok) throw new AssertionError();
+    }
+    static void failed(CompletableFuture<String> f, Class<?> type) throws Exception {
+        try {
+            f.get(2, TimeUnit.SECONDS);
+            throw new AssertionError("expected failure");
+        } catch (ExecutionException ex) {
+            expect(type.isInstance(ex.getCause()));
+        }
+    }
+    public static void main(String[] args) throws Exception {
+        var pool = new ThreadPoolExecutor(1,1,0,TimeUnit.SECONDS,
+            new ArrayBlockingQueue<>(1), new ThreadPoolExecutor.AbortPolicy());
+        var flights = new Flights(pool);
+        var loads = new AtomicInteger();
+        var entered = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        try {
+            Supplier<String> load = () -> {
+                loads.incrementAndGet();
+                entered.countDown();
+                try {
+                    if (!release.await(5, TimeUnit.SECONDS))
+                        throw new IllegalStateException("test timeout");
+                } catch (InterruptedException ex) {
+                    Thread.currentThread().interrupt();
+                    throw new CompletionException(ex);
+                }
+                return "v8";
+            };
+            var a = flights.read("42",load);
+            expect(entered.await(2,TimeUnit.SECONDS));
+            var b = flights.read("42",load);
+            var c = flights.read("42",load);
+            expect(c.cancel(false)); // 取消一个等待者，不取消底层任务
+            try {
+                a.get(20,TimeUnit.MILLISECONDS);
+                throw new AssertionError("expected timeout");
+            } catch (TimeoutException expected) { }
+            var queued = flights.read("43", () -> "v1");
+            failed(flights.read("44", () -> "v1"), RejectedExecutionException.class);
+            release.countDown();
+            expect(b.get(2,TimeUnit.SECONDS).equals("v8"));
+            expect(a.get(2,TimeUnit.SECONDS).equals("v8"));
+            expect(queued.get(2,TimeUnit.SECONDS).equals("v1"));
+            pool.submit(() -> {}).get(2,TimeUnit.SECONDS); // worker cleanup 已结束
+            expect(loads.get() == 1 && flights.inFlight.isEmpty());
+            failed(flights.read("42", () -> { throw new IllegalStateException("DB"); }),
+                IllegalStateException.class);
+            pool.submit(() -> {}).get(2,TimeUnit.SECONDS);
+            expect(flights.read("42", () -> "v9").get(2,TimeUnit.SECONDS).equals("v9"));
+            System.out.println("loads=1; one cancellation + timeout isolated; queue rejection; failure retried");
+        } finally {
+            release.countDown();
+            pool.shutdownNow();
+            expect(pool.awaitTermination(5,TimeUnit.SECONDS));
+        }
+    }
+}
 ~~~
 
-再次检查缓存（Double Check）消除“看到 miss 后，真正拿锁前已有人填好”的重复。锁不是数据库容量配额：大量不同键各持一把锁，仍可能同时回源数万次，必须有总并发/速率限制。
+实际 OpenJDK 21.0.13.1 输出：
 
-进程暂停使租约到期后，其他实例可重建；旧持有者恢复时仍可能写入旧结果。防误删锁和防旧结果回填是两件事，后文分别说明。对可丢弃缓存允许少量重复加载可以简化，但不能让这把锁承担唯一扣款保护。
+~~~text
+loads=1; one cancellation + timeout isolated; queue rejection; failure retried
+~~~
 
-### 4.3 逻辑过期、后台刷新与陈旧返回
+状态推演：
 
-逻辑过期（Logical Expiration）把 softExpireAt 存在值中：超过软期限仍保留数据，在业务允许时返回旧值并异步刷新；物理 TTL作为 hardExpireAt 的最终保留边界。这样热点刷新期间不必让所有请求等数据库。
+| 时刻 | inFlight | executor | 结果 |
+|---|---|---|---|
+| A read42 | 42→F | worker处理42，被屏障阻塞 | 返回 F 的独立视图 |
+| B/C read42 | 同一42→F | 不新增任务 | B等待；C取消自己的视图 |
+| A等待20ms超时 | F未完成 | loader仍运行 | A可以结束自身HTTP请求，B不受影响 |
+| read43 | 42→F,43→G | 43入队 | 等待 |
+| read44 | 44临时登记 | 队列满，AbortPolicy拒绝 | 44异常完成并按 identity 移除 |
+| release | F完成v8，清理42，随后43执行 | 释放 | A/B视图可取得v8（实际A请求超时可已离开） |
+| 同键后续失败 | 新 future异常完成并清理 | 业务不将异常改NOT_FOUND | 之后可再次登记 |
 
-它必须限定最大陈旧时间、失败重试与无旧值路径。首次加载、物理淘汰、Redis 重启时仍是冷 miss；软过期不能处理这些情况。刷新失败不能无限延长旧权限或旧价格，超过硬预算应转权威读取、降级或拒绝。
+注意实验并不是同时从三个线程竞争 putIfAbsent，而是在工作未完成时顺序提交三个重叠等待视图，验证共享/取消/有限队列与失败路径。真实竞争时 map 的 putIfAbsent 保证同键只有一个登记者；条件 remove(key,mine) 避免错误删除后来者的 future。异常 catch Throwable 仅为保证等待者得到完成信号；严重 Error 继续抛，不把它当业务失败吞掉。若共享任务强制 shutdownNow 移出队列、从未执行，finally 不会运行；上线必须停止接收新请求、处理被丢任务的异常完成与 map 清理，使用有硬 deadline 的 loader（客户端读超时），避免共享挂死。测试最后所有任务已处理才关闭池。完成回调也不能做重 IO 或阻塞自身 worker；实际服务要避免 caller 使用相同有界线程池阻塞等待自身任务（饥饿死锁）。Executor 采用明确拒绝，不能静默 discard 使 future 永远不完成。
 
-后台刷新适合流量稳定的热点，不适合给所有键永久定时刷新，否则无人访问的数据也持续消耗数据库。热键判定、刷新频率与队列容量需受控；刷新任务饥饿时应告警，而不是只看前台仍有旧值可返回。
+如果所有等待者都超时，是否取消加载？根据其他等待者与后台刷新政策决定；取消单一视图不产生服务端取消，DB 仍可能执行。失败后所有等待者各自重试会造成第二波，使用明确失败分类、有限退避/短故障抑制而非负缓存、共享总回源配额。
 
-## 五、雪崩：大量键失效或整个缓存层故障
+### 4.3 跨实例租约重建：double check 与未拿锁出口
 
-### 5.1 TTL Jitter 和预热只能解决部分问题
+两个实例 A/B 都从 Redis GET K=nil，使用 SET lock:{7:42} token NX PX 3000 尝试短租约：
 
-缓存雪崩（Cache Avalanche）包括大量键集中到期，也包括 Redis 整体不可用导致大规模回源。TTL Jitter（过期时间抖动）在基础期限周围加入随机偏移，分散同批写入的到期点。
+~~~text
+t0 A: SET lock tokenA NX PX 3000 -> OK
+t1 B: SET lock tokenB NX PX 3000 -> nil
+t2 A: 再次 GET K（防止此前其他加载者刚完成）
+t3 A: miss -> 取得全局速率/并发许可 -> DB -> v8
+t4 A: 依据版本和期限回填 K -> 比较 token 后释放
+t5 B: 带抖动短等待后重新 GET K=v8, 返回，不再查DB
+~~~
 
-例如正缓存采用 300 到360秒，而非全部300秒；如果业务最多允许300秒陈旧，就应改用240到300秒，不能为分散过期悄悄扩大承诺。抖动无法缓解一个超热点单键，也不能防止节点故障、FLUSH类误操作或集群网络中断。
+若 t2 已看到可接受 v8，A 立即返回并释放锁，无需 DB 查询。如果 A 的 DB 操作超过租约，B可能拿到新锁，两次 load 并存；旧 A 即便仍持有随机 token 字符串也不能代表 Redis 当前所有权。选择接受少数重复工作，但必须限制 DB，版本协议防旧填充（第七节深入租约失败）。拿锁失败且无可返回旧值时，只在剩余 deadline 内等待+重查，超时就明确拒绝或经共享配额做受限回源，不能所有等待者超时后各自无限重试。锁成功也先获取全局 backend permission；如果数据库并发限额40且已经满，释放锁并失败/降级，不把持租约当配额。不同键各有锁，1000把锁仍可能造成1000个不同 DB load。
 
-分批预热可降低发布或冷启动冲击，但要限速、按实际热点优先，避免把全库扫进 Redis挤走已有热数据。预热失败不应阻止无关业务正常启动；必要数据的启动条件则需单独定义，不能把“预热完成”误当缓存永不会丢。
+### 4.4 逻辑过期（soft expiration）与硬截止（hard expiration）
 
-### 5.2 Redis 不可用时先保护数据库
+缓存对象保存 version、observedAt、softExpireAt、hardExpireAt、payload；例：t=0 主库观察 v7，soft=240s，hard=300s，Redis data 物理到期固定300s（到期、淘汰可能更早）。政策只允许商品说明这类浏览读返回旧值：
 
-Redis 超时必须短于总请求预算，设置有限重试和熔断。Circuit Breaker（熔断器）在持续故障时暂时停止调用，恢复时只放少量探测；避免每个请求都等待长超时后再查库。但熔断 Redis 不等于允许无限查询数据库。
+| t | 状态与操作 | HTTP/后端后果 |
+|---:|---|---|
+| 239 | 有v7且 age<soft | 直接返回 |
+| 241 | soft到期，DB已v8 | 返回v7给容忍旧读，登记一个异步刷新 |
+| 242 | 其他19个请求到达 | 仍回v7；不复制19个后台任务 |
+| 245 | 刷新成功，从t=241权威快照读v8 | 存v8，新的soft=481、hard=541（不过观测期限） |
+| 假若刷新失败，t=299 | 仍v7，未超hard，短退避 | 可明确旧数据 |
+| 假若失败持续，t=300 | 原v7已超hard | 不再提供旧值，受控权威读或拒绝 |
 
-回源 Bulkhead（隔离舱）限制并发工作，Rate Limit限制单位时间入口，Load Shedding（负载卸除）拒绝超出可承受预算的请求。可以优先核心读、给可容忍业务返回有界陈旧本地数据，关闭低价值报表；关键权限或金额不能随意返回旧值或默认零。
+硬截止必须在应用检查（例如L1还留数据），不能靠 Key 物理存在；若缓存本身失效/淘汰，连软旧值都没有，走冷 miss。刷新排队100秒不能用任务完成时间重置旧快照年龄；若副本读有滞后，须计入预算。逻辑过期是 stale-while-revalidate 的业务变体，并非所有 API 都允许旧值，权限/订单最终确认不应采用。只为实际有流量的热点安排后台刷新，并共享 DB 总预算、限制 background queue；否则刷新很多冷键挤占核心读。对“后台已排队但迟迟未完成”要观测刷新延迟和旧值 age，而不是从命中率断言健康。
 
-前述10000次/秒流量而数据库预算800次/秒时，必须让其余请求降级、排队到有限期限或拒绝。每实例配置800若有20实例，实际可能放出16000，不能把本地限制当全局限制。分配预算、实例扩缩容与共享限流器故障都需要设计。
+## 五、雪崩（Avalanche）：很多键同时消失或缓存服务整体失败
 
-### 5.3 多可用区与恢复不能替代容量计划
+### 5.1 到期波峰为什么产生、Jitter 如何选择
 
-Multi-AZ（多可用区）部署与主从切换降低单点故障影响，但不能解决热键、坏命令、错误配置和应用同时回源。Redis 常见复制为异步，副本读可能滞后，故障切换也可能丢失部分已确认状态；缓存丢失可重建，锁或唯一业务状态丢失则有不同后果。
+假设发布时同时预热60000个商品键，每个之后都会被请求，数据库每秒可承受800次回源，日常其他加载为500/s。若一批键全设 EX 300，t=300后同时变成 miss，若1秒内每键重新读一次，候选60000/s；即使所有键各自 single-flight 只合并同键，仍60000种不同工作。TTL Jitter（时间抖动）将原先同一时刻集中失效分到一个区间。若每个键的陈旧预算300秒且最初观测一致，在241..300秒的60个整数槽均匀选 TTL，预期每个槽约1000键（60000/60），仍大于剩余300/s！因此随机抖动不等于容量保障。要在平均剩余预算300/s内重建，需要至少200秒的窗口，或减少需要加载的键数/提前分批刷新、增加容量，但需保留硬截止及实际随机尾峰安全余量。若初始写入非同一时刻，应按各自观测 deadline 计算，不无限推迟。
 
-切换期间客户端拓扑、连接重建和重试会产生额外压力，恢复后别瞬间解除所有限制。逐步增加探测与回源，按热点受限重建，观察 Redis命中、数据库负载和错误率。不能通过全量失效或无界预热“修复缓存”，导致第二次雪崩。
+预热策略：60000项若预热速率限定200/s，至少300s才完成，必须优先近期真实热点（例如前2000项10s），不能同步启动时全量扫描数据库；低价值冷键由按需加载。版本schema升级从 s1→s2 导致旧新 key 共存且 s2 都冷，先部署兼容读/滚动预热/小批切换，将过渡内存和回源预算纳入计划。改为300..360s看似有60秒抖动但若最大陈旧300秒，违反预算；使用不超过硬截止的区间。抖动和预热不解决单热点（四节）、节点中断或所有实例共因失效。
 
-重要系统应演练缓存整个不可用，而不只删除一个键。验收时同时验证拒绝是可预期、核心数据库未被拖垮、恢复时间和陈旧预算满足约定。
+### 5.2 Redis 超时与总预算：容量不是每个实例各自一份
 
-## 六、Hot Key、Big Key 与容量治理
+设前面10000/s候选读，Redis 全部不可达。数据库容量800/s（已预留业务其他写的承载），服务20实例。在稳态可将共享 load admission 配额拆为：
 
-### 6.1 热键：单个分片也可能先于集群饱和
+| 子路径 | 全局速率 | 最大在途 DB 数（示例预算） |
+|---|---:|---:|
+| 核心前台 read | 600/s | 30 |
+| 后台 refresh | 100/s | 5 |
+| 制品切换/预热 | 100/s | 5 |
+| 合计 | 800/s | 40 |
 
-Hot Key（热键）是请求高度集中于某个键，导致单分片 CPU、网络或排队饱和。增加分片数不会自动把一个键拆开；客户端重试还可能继续放大热点。
+若核心 read 每秒10000候选而无旧值与其他保障，至多600个/s获准；其余9400需降级/明确拒绝或受限短队列，并非“让DB都处理，慢点而已”。上述在途和速率是两个独立约束：Bulkhead（隔离舱）用 semaphore.tryAcquire 防大量并发占连接；Rate Limit（令牌桶/漏桶等）限制启动速率。若 DB 50ms变500ms，40个在途意味着理想完成速率仅80/s，速率许可还有也不能超并发。反过来 DB很快，也不能仅以并发限制证明 QPS<=800。令牌桶本身允许突发：rate=40/s,bucket=4，初始满4，t=0最多放4个，25ms后补1个；在任意持续窗口 T 许可上界约4+40T，不能宣称每个1s精确<=40。若分配给20实例，每实例总40/s、burst2，在相同窗口可能额外突发40；DB要留处理余量并以共享总限制/统一授权分配可靠控制实例增减。20实例各配800/s会放到16000/s；40实例仍各40/s又变1600/s。共享 limiter 若也在发生故障的同一 Redis，不能失联时无限放行：使用不依赖本次故障域的限流或预先划定保守本地配额/明确拒绝。
 
-进程内 L1缓存可分担读取，但要限制容量、TTL和身份范围，承担多副本失效与内存成本。只读热点也可在业务允许时副本读取，但要接受滞后；复制多个独立缓存键可分散读，却增加更新失效和一致性治理。
+端到端 deadline=200ms 示例：cache GET最多20ms（包括连接借用/命令等待），否则记录 error；不在每个请求内无限重试，breaker 统计错误达阈值后 OPEN，短时间直接走降级；之后 HALF_OPEN 限少量探测成功率确认再 CLOSE。DB 申请预算在剩余时间内，查询100ms、响应处理空间余80ms；若等待许可已消耗90ms则重新计算剩余，不能继续用100ms固定超时。超时不必然使后端请求停止；在途许可要在 actual backend completion/cancellation 确认后释放，否则客户端大量超时会过早释放，实际并发超限。无有界等待空间时拒绝，公共商品说明可以返回带年龄的合规 L1 旧值，实时权限/报价不能伪造默认值；对低优先级功能卸载（Load Shedding），重要写读预算独立。不要求使用特定熔断库；核心是限制实际工作量，系统级限流熔断在后续可靠性章节进一步讨论。
 
-可拆分的数据如按桶聚合计数，可让多个键承载工作；单一强约束库存不能任意拆成多个独立数字后承诺不会超卖。先确定数据语义能否分片，再谈技术拆键。热点检测应避免把所有原始键都作为指标标签，采样与受控诊断更可持续。
+实际 Python 离散模型，假设所有在途按确定完成时刻释放，仅证明独立速率/并发限制的逻辑：
 
-### 6.2 大键：元素多、值大和命令贵分别处理
+~~~python
+def admitted_with_latency(latency_ms):
+    ends = []
+    accepted = 0
+    # 1秒，均匀来800个许可候选（不含burst），并发上限40
+    for i in range(800):
+        t = i * 1.25
+        ends = [e for e in ends if e > t]
+        if len(ends) < 40:
+            ends.append(t + latency_ms)
+            accepted += 1
+        assert len(ends) <= 40
+    return accepted
+assert admitted_with_latency(50) == 800
+assert admitted_with_latency(500) == 80
+print("one-second model: 50ms -> 800; 500ms -> 80; peak concurrency <=40")
+~~~
 
-Big Key（大键）可能是巨大字符串，也可能是拥有大量元素的 Hash/Set/List等。成本不只在内存，读取巨值占网络与客户端堆，复杂集合命令占执行时间，删除与过期也可能产生延迟。
+这不是生产压测，也没有模拟排队、CPU或真实请求分布；仅验证忽略尾延迟会高估吞吐的原因。
 
-对大集合使用 HSCAN/SSCAN 等增量遍历，对键空间用 SCAN，避免在繁忙生产路径用 KEYS 全扫。SCAN 的 COUNT是工作量提示，不是固定页大小；迭代可能重复，变化集合中的出现情况不等于一致快照，需要容忍重复并明确“扫描期间被改动”的语义。SCAN完整迭代仍有总成本，并非免费。
+### 5.3 高可用、异步复制、故障切换与渐进恢复
 
-UNLINK可将键从键空间移除、让内存释放工作在后台进行，减少某些同步释放停顿，但不消除后台CPU和内存回收压力。它也不是一次读取巨大值的解法。根治通常是值大小上限、分页API、合理拆分和生命周期管理，不能只换删除命令。
+Redis primary P 存 v7；replica R 异步接收命令。t1 P SET v8 OK，R尚为v7；t2 P崩溃，R被提升，此时读可能回到v7/缺键。WAIT n timeout（Redis7.x：阻塞到若干 replica确认此前此连接写入的复制进度或超时，返回实际确认数）能降低丢写概率，但不是共识协议、不是所有副本持久刷盘和后续提升必然包含该写的承诺。副本平时也可能返回旧值，必须纳入读陈旧预算；不能把读副本当写后读权威。Redis Sentinel/Cluster 和托管 Multi-AZ 处理探测与选主，客户端处理拓扑变化及连接恢复；不防共同网络故障、误配置、流量热键和逻辑误删除。可丢缓存重建策略与锁/权威状态失效后果不同（第七节）。
 
-### 6.3 TTL 与 Eviction 是两种离开缓存的原因
+恢复例：故障期间 breaker open，DB核心配额保持600/s；恢复探测10/s，确认命中/延迟稳定后逐步提升缓存使用及后台预热，例如每阶段100→200/s预热，但阶段总负载必须由数据库配额重新分配（不可超800/s），剩余前台优先。恢复失败重新打开 breaker，不在同一瞬间释放所有等待、刷新/重试积压。检测源版本水位丢失时按新 generation 重建或不依赖水位，不能在旧代次下宣布防回退。真实故障演练明确恢复目标、拒绝数量、旧值年龄及 DB 在途上限，不能只演练删除单键。
 
-Expiration（过期）按时间使值不再有效；Eviction（淘汰）在内存压力下按策略移除键。即使 TTL没到，值也可能被淘汰；noeviction则可能拒绝需要更多内存的写入，不意味着内存无限。
+## 六、Hot Key、Big Key 与容量：三个瓶颈不要混为一谈
 
-LRU按近期使用、LFU按访问频率思路淘汰，Redis具体策略有近似采样与适用键范围；volatile类仅从带过期的候选集合中选择，allkeys类范围不同。选策略前要明确实例只存缓存还是还混放不可丢状态，最好避免让可淘汰缓存与可靠队列/锁/去重权威混在同一失效域。
+### 6.1 Redis Cluster 哈希槽与热键
 
-maxmemory不是整个进程RSS硬上限，复制缓冲、客户端和持久化相关开销还需预算。评估内存应包含键名、数据结构、序列化、碎片、复制与峰值，而非只用业务JSON字节数。TTL过长与负缓存垃圾也会挤走真正热点。
+Redis Cluster 划分16384个 hash slots，一个槽在稳定状态由一个主节点负责。通常 slot=CRC16(key) mod16384；若首个有效非空花括号区间则按其中内容算（例如 p:{7:42}:data 与 p:{7:42}:floor 同槽，支持脚本中的多键协调）。不能为了方便脚本把整个租户所有对象都指定同一个 {7}，可能将一个租户集中至一个 slot。不同槽一般不能用同一次多键 Lua/事务保证原子（CROSSSLOT），不能靠 pipeline 把多个节点变成同一事务。普通 key 不会自动跨多个节点分割。
+
+假设3个分片每个能安全处理8000次小读/s（教学假设），总请求18000/s，看似低于24000/s；其中12000只读商品42，其他6000均匀分配2000/s。42 落在第1片，则三片流量14000、2000、2000，第1片超载，集群平均不高。新增第4片只可能迁移整个 slot，hot key仍需要单片承载至少12000/s。选择按语义拆分：
+
+- 可短时陈旧公共数据：在每实例用有界 L1，假设42的 L1 命中90%，12000 小读只剩1200/s打 Redis；每进程容量和硬截止单独控制，L1仍需权限和失效，不分享私有响应。
+- 若允许复制滞后，按实际客户端拓扑读取副本分摊，不能保证读到v8；将只读热点复制为多个物理 key 分流，所有副本失效都要可追踪，不能把独立键当一致的唯一值。
+- 可分解计数：20次独立 +1 可以按4桶分别累加，再读4个桶合并；并发读不一定是一个全局瞬间快照。单个库存不变量不允许任意拆成4份“都可承诺同一库存”；须权威分配/预留协议。
+
+### 6.2 大键与执行代价：拆分比只换命令重要
+
+Big Key 可能是20MB的 String，也可能是含100万小字段的 Hash。两个成本分别是：传输20MB，按1Gb/s有效上界约160ms（忽略协议与排队，实际更慢），即使命令执行很快也可能拖慢网络/客户端反序列化；HGETALL 100万个字段则遍历和构造庞大响应。Redis7.x 核心命令执行通常在主执行线程序列化处理，网络 IO/后台释放线程存在不代表每条大命令可独立并行。避免在请求热路径全遍历。若接口只需要100个商品，缓存分页或单元素而不是整个20MB JSON；Hash 若仅取两个字段，用 HMGET field1 field2，不需要 HGETALL。时间复杂度 O(1) 的 GET 也不代表返回大值的网络/内存开销 O(1)。
+
+以下为受控测试/诊断命令形态，不在生产批量执行：
+
+~~~text
+MEMORY USAGE demo:huge
+HLEN demo:hugehash
+HSCAN demo:hugehash 0 COUNT 100
+SCAN 0 MATCH app:prod:7:s2:* COUNT 100
+~~~
+
+SCAN 在一次调用返回 nextCursor 和 keys，直到 cursor=0 才完成一轮；中间可返回空列表且 nextCursor非零。COUNT 是工作量提示，紧凑编码的小集合可一次全返回，并非恰好100。一次完整遍历对全程一直存在的成员有返回保证，可能重复；迭代期间新增/删除不保证返回，非一致快照；调用侧幂等处理并限速，Cluster 7.x 需按节点扫描，不等于一个节点扫全局。KEYS pattern 一次扫描键空间，容易长时间阻塞执行，不在大生产实例随意使用。大键删除可选 UNLINK（4.0+），键名立即从键空间移除，再将昂贵的内存释放延后/后台执行；DEL 典型同步释放复杂对象（也受 lazyfree 配置影响）。UNLINK 不是解决回收瞬时内存、后台 CPU、复制或大响应的万能办法；需要看 lazyfree_pending_objects、内存及延迟。根治是键值大小上限、分页、按数据生命周期拆分及容量监控；不能用全量清缓存解决一个大键问题。
+
+### 6.3 Expiration（时间过期）与 Eviction（内存淘汰）
+
+假设某纯缓存实例 maxmemory 预算可容纳3个等大小对象 A、B、C（实际内存按字节，三项仅模型），A无TTL，B剩200s，C剩20s。当新 D 写入需腾出一个：
+
+| Redis7.x 策略 | 候选范围与选择理念 | 可能结果/边界 |
+|---|---|---|
+| noeviction | 不通过淘汰腾空间 | 新增内存的写可能 OOM 拒绝，读仍可用；不等于物理内存无限 |
+| allkeys-lru | All keys，近期少访问 | A/B/C 都可能被选，真实 Redis 近似采样非精确 LRU |
+| allkeys-lfu | All keys，较低访问频率 | 长期热点优先存活，计数近似且随时间衰减 |
+| allkeys-random | All keys 随机 | 均匀工作集可考虑，热点也会被淘汰 |
+| volatile-lru / volatile-lfu / volatile-random | 仅有TTL的 B,C | A 无过期不是候选，均无TTL时可能像 noeviction拒绝写 |
+| volatile-ttl | 有TTL且偏向较短剩余时间 | C更可能先出局；不等于严格FIFO或最优命中率 |
+
+策略候选还可能包含其他真实键、近似算法有采样差异，不能从上述小表预言 Redis 实际一定删除哪一个。若 A 是不可丢的业务锁或版本水位，allkeys 会破坏状态假设；volatile 也不保证锁有TTL不被淘汰。不要把可靠业务权威与可淘汰缓存混放同一 maxmemory 失效域；按数据性质拆实例而非只换策略。TTL没到的键仍可能被淘汰，物理过期也不等于 OOM。负键无限增加会挤正键。TTL过短反复回源，过长提高占用和旧值风险。使用 MEMORY USAGE 取样，不以 JSON 字节直接估算总空间。
+
+容量估算例：宿主可用8GiB，假设 p95 单对象（含键/元数据）实测约2KiB，计划200万对象约3.81GiB，仅执行容量估算；预留OS、复制/AOF缓冲、客户端、碎片和峰值余量。例如 maxmemory 5GiB，另预留3GiB并通过 INFO memory、used_memory_rss、mem_not_counted_for_evict 与实际复制或重启峰值确认够不够。maxmemory不是整个进程RSS硬上限；部分缓冲不计入淘汰计算，碎片会抬高RSS，还需看宿主或 cgroup OOM。成本上，复制两份存储可能近似双倍数据内存，20实例各500MiB L1 又合计约10GiB，需与省下的 DB CPU/延迟比较，不以最高命中率为唯一目标。
 
 ## 七、正确性、安全与锁的失败语义
 
