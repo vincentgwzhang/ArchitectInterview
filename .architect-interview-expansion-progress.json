@@ -2562,17 +2562,7 @@
       "10-面试冲刺与检查清单/04-面试前最终检查/04-准备简洁、量化且诚实的项目答案.md",
       "10-面试冲刺与检查清单/04-面试前最终检查/05-保留时间反问架构挑战、团队职责与成功标准.md"
     ],
-    "active": {
-      "path": "04-Java后端架构/04-数据与持久化/04-Redis缓存模式、缓存穿透、击穿与雪崩.md",
-      "base_commit_sha": "29a2f09e505cd9f918afb65aa7b9872d3823c19d",
-      "base_blob_sha": "d7797d36ceceb8c49a265e7b8eff29d40cfc857a",
-      "wip_branch": "architect-interview/v2-wip/5ee371119d946877",
-      "run_token": "v2-2026-12-24T04:27:25.497Z-uese568ju6h",
-      "lease_epoch": 19,
-      "lease_until": "2026-12-24T04:56:37.193Z",
-      "last_checkpoint_commit_sha": "2ab97ee46896a68555faf84d8520f6559d098024",
-      "last_checkpoint_seq": 5
-    },
+    "active": null,
     "lease_epoch": 19,
     "lease_duration_seconds": 900,
     "lease_renew_interval_seconds": 300,
@@ -3148,6 +3138,40 @@
         ],
         "commit_sha": null,
         "checkpoint_commit_sha": "6a9d9849a72b670b75cbdd3abac32490792a4c97"
+      },
+      "04-Java后端架构/04-数据与持久化/04-Redis缓存模式、缓存穿透、击穿与雪崩.md": {
+        "path": "04-Java后端架构/04-数据与持久化/04-Redis缓存模式、缓存穿透、击穿与雪崩.md",
+        "status": "REWRITTEN",
+        "quality_standard_id": "mechanism-scenario-v2",
+        "reviewed_at": "2026-12-24T04:42:18.262Z",
+        "base_blob_sha": "d7797d36ceceb8c49a265e7b8eff29d40cfc857a",
+        "content_blob_sha": "bba39b45153ba5dbe36da1781d7dfcec912ae720",
+        "coverage": [
+          "Redis API、容量/陈旧预算与缓存模式（一、二）",
+          "穿透、负缓存与 Bloom Filter（三）",
+          "击穿、single-flight、互斥、逻辑过期（四）",
+          "雪崩、容量/热点/大键/淘汰（五、六）",
+          "权限、租约与 fence、有预算的读写和失效（七、八）",
+          "排障、面试、自测、实测与整章验收（九至十二）"
+        ],
+        "checks": [
+          "10000/95%/800 回源预算与时间边界；Redis GET/SET/EX/PX/TTL/EXPIRE/DEL、过期、异常/负值区分；4模式与3种双写交错；源版本水位2键Lua、失效/回填/读及代次丢失边界",
+          "Redis7.x官方命令及脚本/集群语义核验，Python3.12.16水位状态模型通过；Lua未连Redis执行",
+          "负缓存时间线、创建和旧回填、容量/不同身份；Bloom 8bit手推假阳性、真成员缺失与删除错误、BF命令模块边界、公式及重建同步",
+          "Python3.12.16位图与容量公式实测9585058/7，RedisBloom未运行",
+          "同键1000请求/20实例，map future所有权、等待隔离与失败清理，executor有界/拒绝与停机语义；跨实例double check、租约超时竞争、逻辑过期240/300与后台刷新",
+          "OpenJDK21.0.13.1真实线程池，重叠等待视图共享1次加载、取消/超时隔离、拒绝及失败重试通过；新增8个并发线程同键barrier竞争实测1次loader，未接真实Redis/DB",
+          "60000键TTL抖动仍超预算、预热与schema切换；20实例总800/s和40在途、突发与降级、异步复制/WAIT失败窗口；hash slot、热键分片定量推演、大键API/SCAN/UNLINK/Redis7.x淘汰与RSS",
+          "Python3.12.16离散模型50ms=800/500ms=80，峰值<=40；官方命令与Redis语义核验，真实负载、集群/故障实验未执行",
+          "同ID跨租户、schema版本、权限撤销与可信key范围，SET NX PX、owner原子比较释放/续期、结果未知、failover双持；同槽fill owner/源版本与接收端fence的差异及故障边界",
+          "Python3.12.16迟到释放与fence101/102状态断言通过；Redis/Lua/SQL真实集成未执行",
+          "200ms有界read伪代码含租约失败/异常/执行器拒绝与早命中cleanup、权限/最低版本后验；PG17本地outbox同事务字段/失败表、乱序/副本/列表与L1失效，章节链接已查",
+          "逐节核对原12节所有正确主题、命令/API/对象、具体状态/参数/并发/失败边界，6组面试练习及18个连续追问，18道含推理的自测，章节边界与选型、诊断及安全实验计划",
+          "最终正文4个Python3.12.16围栏全部重新执行通过（版本水位、Bloom、限速与并发模型、owner/fence）；Java21.0.13.1原完整单文件重新执行，失败/取消/8并发断言通过；Redis/Lua/Bloom/PG真实服务及failover/压测未执行明示",
+          "1一级标题12主节35小节24个围栏全部闭合，4个仓库交叉路径存在，28个一手来源按Redis7.x/Java21/PG17适用版本核验，长段落无完全重复，修订示例健康代次及L1软硬期限"
+        ],
+        "commit_sha": null,
+        "checkpoint_commit_sha": "2ab97ee46896a68555faf84d8520f6559d098024"
       }
     },
     "checkpoint_protocol": {
