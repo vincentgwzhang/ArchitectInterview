@@ -3,11 +3,11 @@
   "path": "04-Java后端架构/04-数据与持久化/02-索引、执行计划、锁、隔离级别与死锁.md",
   "base_commit_sha": "35f2d0bdb35bd51c90f5d1a6b913663b38901f15",
   "base_blob_sha": "feb5f3418ee33c91445b95f21598034311cc5a79",
-  "draft_blob_sha": "5bf9687bc9b001d14a2da0c033845eac7706894d",
+  "draft_blob_sha": "0ca15a8632f3c9458375dacac92b502bfc4351c0",
   "run_token": "v2-2026-12-24T00:36:09.128Z-9k5a25jfr6n",
   "lease_epoch": 17,
-  "checkpoint_seq": 4,
-  "previous_checkpoint_commit_sha": "73cbbbe8b45aaf6c4e3276fe9f2315658fa6d499",
+  "checkpoint_seq": 5,
+  "previous_checkpoint_commit_sha": "e59f559bea755b2934079d97aa70a6d1a735dc41",
   "knowledge_units": [
     {
       "id": "U1",
@@ -66,13 +66,15 @@
     {
       "id": "U7",
       "title": "面试、扫雷、来源、验证及整章逐节验收（九–十二）",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "按 AGENTS 3 核对原12节/全部原主题，逐节机制、初始状态/操作结果、条件变化、失败与取舍复核；3组连续面试追问及12组逐题答案",
+        "正文4个完整Python围栏均重新直接运行成功（医生模型、10万行SQLite、8行索引和两连接WAL/条件扣减）；PG/MySQL实机不可用明示",
+        "1个一级标题、12个主节、37个围栏闭合，3个相对链接与默认分支树匹配，34个来源链接按版本核验，长段落无完全重复；章节边界核查，保留原正文有价值知识"
+      ]
     }
   ],
-  "pending_issues": [
-    "U7 面试/自测、运行证据、来源与章节全量验收"
-  ],
-  "next_action": "下一步完善第九、十、十一、十二节；逐节复核全文及链接/围栏/示例，再提交默认分支。",
-  "final_review": "PENDING"
+  "pending_issues": [],
+  "next_action": "整章通过V2，已核验WIP后按默认分支最新HEAD原子提交正文和进度。",
+  "final_review": "PASSED"
 }
