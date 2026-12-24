@@ -28,7 +28,7 @@
 
 ### 2.1 主键、唯一键、外键、CHECK 各保护什么
 
-以下 SQL 是 PostgreSQL 17 基线（刻意用跨产品常用类型；时间字段生产应根据时区契约使用 timestamptz）。假设已有当前租户身份由认证层提供，而不是信任请求传入的 tenant_id。
+以下 SQL 是 PostgreSQL 17 基线（刻意用跨产品常用类型；例中时间是固定格式且假设同一时区，生产应根据时区契约使用 timestamptz）。假设已有当前租户身份由认证层提供，而不是信任请求传入的 tenant_id。
 
 ~~~sql
 CREATE TABLE purchase (
@@ -54,7 +54,7 @@ id 是系统内全局唯一标识，(tenant_id, external_no) 才是此业务的�
 
 初始表为空，业务创建 101。应用依次执行 BEGIN、INSERT purchase VALUES(101,7,'X1',9,'2026-12-01T10:00:00')、INSERT line VALUES(101,1,'A',2)、INSERT line VALUES(101,2,'B',0)。最后一步违反 CHECK。PostgreSQL 普通事务此时进入失败状态（除非用 savepoint 恢复），应用应 ROLLBACK；表中订单和明细均为 0 行。把最后 qty 改为 3 再从 BEGIN 执行并 COMMIT，结果为 1 个头、2 条明细。
 
-两个请求 T1/T2 都创建业务号 X1，id 分别 101、102：
+两个请求 T1/T2 在另一次重置为空表的实验中都创建业务号 X1，id 分别 101、102：
 
 | 时序 | T1 | T2 | 结果（PG 默认 READ COMMITTED，立即唯一约束） |
 |---|---|---|---|
@@ -248,7 +248,7 @@ Wide-column 与列式 OLAP（Columnar Storage）区分：前者重点是分布�
 
 时序点可以看作 (seriesKey,timestamp,value)，seriesKey 由 metric name 与标签组合确定。假设 1000 台设备、每秒产生一个温度点，24 小时 8640 万点；原始每点 24 byte 粗估 2.0736 GB/天，不含索引、压缩、复制、元数据。如果按天分块，查询最近 15 分钟通常只访问一个或跨午夜两个时间块，而不是遍历全部保留天数。时间块可用 min/max、时间索引等裁剪；有序点可用时间差压缩与数值压缩（具体实现不同）。
 
-以下是普通 SQL 说明聚合和保留语义，不是专用引擎 API 保证。设 D1：
+以下使用时间窗数据说明聚合和保留语义，不是专用引擎 API 保证。设 D1：
 
 | ts（同一小时） | temp | 到达时机 |
 |---|---:|---|
@@ -375,7 +375,9 @@ Embedding 将对象映射为固定维数的实数向量，索引保存数值和�
 这是 PG17 + pgvector 0.8.0 的三维教学数据，非真实模型输出。原例扩为五条以证明租户过滤不足的问题。
 
 ~~~sql
-CREATE EXTENSION IF NOT EXISTS vector;
+CREATE EXTENSION IF NOT EXISTS vector VERSION '0.8.0';
+-- IF NOT EXISTS 不会升级/降级已存在的扩展，先检查实际版本
+SELECT extversion FROM pg_extension WHERE extname='vector';
 CREATE TABLE document_chunk (
   id bigint PRIMARY KEY,
   tenant_id bigint NOT NULL,
@@ -471,7 +473,7 @@ Outbox（事务性发件箱）将业务变更和待发事件同一个本地事�
 | 4 | (P7,13,DELETE) | v12=80 | 写 v13 tombstone，搜索不返回 |
 | 5 | (P7,12,price=80) | v13 tombstone | 忽略，禁止复活 |
 
-如果两个消费者同时读取 v11，一个写 v13 一个写 v12，非原子 check-then-write 仍可回退。可用引擎的原子文档条件更新（例如 ES Update script 检查 source version，冲突重试必须重新求值），或将完整版本化 payload 写入支持 external version 的索引 API、对版本冲突按过期/重复处理。逻辑删除标记仍需保留到已证明不会有旧事件的水位，并限制所有搜索过滤 active=true；直接物理删除且忘记 version 高水位会让旧事件复活。若要求隐私删除，保留最小非敏感版本标记，清除正文、向量、缓存和备份生命周期。更复杂的局部增量事件不能直接丢掉乱序旧版本（可能包含其他未应用字段），需 per-key 有序消费或由源重读完整状态；上述推演基于完整快照事件。
+如果两个消费者同时读取 v11，一个写 v13 一个写 v12，非原子 check-then-write 仍可回退。可用引擎的原子文档条件更新（例如 ES Update script 检查 source version，冲突重试必须重新求值），或将完整版本化 payload 写入支持 external version 的索引 API、对版本冲突按过期/重复处理。例如在映射包含 active(boolean)、price(long) 的独立投影索引上，PUT projection/_doc/P7?version=12&version_type=external，body 为 {"active":true,"price":80}；接着 PUT 同一 ID?version=13&version_type=external，body 为 {"active":false}（完整替换，去掉价格等正文）。再次 PUT version=12 返回 HTTP 409；version=13 重复也返回 409。需确认冲突确为旧版本/同一事件而非其他写错误，不要将所有失败吞掉。逻辑删除标记仍需保留到已证明不会有旧事件的水位，并限制所有搜索过滤 active=true；直接物理删除且忘记 version 高水位会让旧事件复活。若要求隐私删除，保留最小非敏感版本标记，清除正文、向量、缓存和备份生命周期。更复杂的局部增量事件不能直接丢掉乱序旧版本（可能包含其他未应用字段），需 per-key 有序消费或由源重读完整状态；上述推演基于完整快照事件。
 
 故障：主库不可用不能确认订单，返回明确失败/未知并持幂等键查询；索引不可用可按精确 ID 查源、提示关键词结果暂不可用；向量失败可退关键词但仍必须授权。不能一律返回空数组伪装无数据。监测源提交到索引可见的 end-to-end lag、未处理事件年龄、失败 item、重试/backlog、源/索引不一致数，而不是只看消息消费成功率。
 
@@ -481,7 +483,17 @@ Outbox（事务性发件箱）将业务变更和待发事件同一个本地事�
 
 回填及同步验证：两百万文档，写入能力假设 2000 doc/s，增量每秒 500 且每条与回填同等开销，余 1500 doc/s，理想下界约 1333s≈22.2 分钟（未计查询、合并、失败重试）；若写入能力仅 400/s < 增量 500/s，积压持续增大，无法追平。用实际压测规划 worker 限速、CDC 保留期与数据库扫描预算。验证 count 不能代替按 ID+版本+delete 标记对账、授权样本、搜索质量与水位完整。
 
-切换步骤：保持 v1/v2 同步，到目标水位后检查索引状态、查询语义、权限和错误率；Elasticsearch 支持一次 _aliases 请求原子交换别名，例如 remove catalog_read -> catalog_v1，add catalog_read -> catalog_v2，避免读路由中间不存在的窗口；写路由应明确消费者写哪个版本，不把 alias 原子性误认成数据库+两个索引事务。观察回滚窗口，保留 v1 增量同步，否则回滚会读陈旧数据；之后清理旧索引、版本、配置和不必要存储。若社会/合规要求撤权马上生效，则最终返回必须查询权威 ACL 或有足够强的权限更新保证，不能等待回填/refresh。
+切换步骤：保持 v1/v2 同步，到目标水位后检查索引状态、查询语义、权限和错误率；Elasticsearch 支持一次 _aliases 请求原子交换别名，例如以下操作（先确认旧 alias 确实指向 v1，must_exist 防止旧 alias 缺失时仅完成 add；检查响应及实际 alias）：
+
+~~~http
+POST /_aliases
+{"actions":[
+  {"remove":{"index":"catalog_v1","alias":"catalog_read","must_exist":true}},
+  {"add":{"index":"catalog_v2","alias":"catalog_read"}}
+]}
+~~~
+
+成功时避免读路由中间不存在的窗口；写路由应明确消费者写哪个版本，不把 alias 原子性误认成数据库+两个索引事务。观察回滚窗口，保留 v1 增量同步，否则回滚会读陈旧数据；之后清理旧索引、版本、配置和不必要存储。若社会/合规要求撤权马上生效，则最终返回必须查询权威 ACL 或有足够强的权限更新保证，不能等待回填/refresh。
 
 ## 八、案例：从最少可行引擎开始，依据实际瓶颈增加能力
 
@@ -498,84 +510,149 @@ Outbox（事务性发件箱）将业务变更和待发事件同一个本地事�
 
 决策记录列：硬约束及候选淘汰原因、查询/负载分布、实验版本/输入/结果、未满足指标、失效/回退路径。影子读对比后按租户灰度、出现错误回旧路径；影子写只写派生模型或隔离环境，不能复制真实支付。重新评估的触发条件是具体指标（例如 5s lag 持续超标且测得瓶颈在索引容量，而不是缺事件）；增加容量不能修复缺 CDC、非原子版本检查或失效 ACL。业务负载改变则重新评估，不提前预支未来十年的复杂度。
 
-## 九、面试完整回答与追问
+## 九、面试练习：每题带推理及连续追问（非公司官方真题）
 
-### 9.1 “SQL还是NoSQL？”
+### 9.1 SQL 与 NoSQL：存储边界必须覆盖不变量
 
-回答示例：“我先列不变量和访问方式。需要关系约束、跨记录本地事务和变化较多的查询时，我通常从PostgreSQL/MySQL开始，并先验证索引与容量。按明确键访问、访问模式稳定且有可证明的分区收益时，再考虑键值或文档/宽列模型，同时设计热分区、跨分区查询和版本演进。NoSQL不是统一的事务或一致性级别，必须按具体产品与配置说明。”
+**题：** 订单及明细必须一起创建、租户内 externalNo 唯一，字段每月变化，选择关系库还是文档库？
 
-追问：“SQL以后会不会扩不了？”答：“先量化写热点、存储与查询瓶颈，利用适用的索引、归档、复制或分区；真正需要分片时，也要承担跨片事务和路由成本。不能以未来可能增长证明现在必须换库。”
+**答：** 先确认订单和明细的事务范围。如果还需关联客户、库存、账单且经常临时查询，PG/MySQL 的约束与多表本地事务是最直接起点：唯一键 (tenant,externalNo) 仲裁并发，不依赖应用先查。同时可以将不参与核心约束的动态字段用 JSON/JSONB 管理，不必因字段变化新增引擎。若明细严格有界且总与头一起读写，MongoDB 嵌入能单文档原子写；跨文档库存仍需适用事务或不同业务协议。不能用“SQL 慢/NoSQL 快”作结论。
 
-### 9.2 “为什么搜索不直接做订单真相？”
+- 追问：并行两事务先 SELECT 都查不到 X1，是否保证两次 insert 成功？不；唯一索引执行冲突检查，在立即约束下另一事务等待先事务结局，先提交后冲突、先回滚时可继续。若没有 UNIQUE，两次写可都成功。
+- 再追问：同一月份分区加唯一索引是否确保不同月份不能重复？不。PG17 分区表唯一/主键约束要求包含分区键；按时间分区的复合唯一不保证只由业务号定义的全局唯一，要另设相应的权威键约束/路由方案。
 
-回答示例：“这里订单的关键是原子状态和唯一性，搜索的关键是分词、相关性与分面。搜索索引可异步落后，写入受理不等于可搜索，我会用交易库作权威、可靠同步和版本拒旧，支持重建。订单确认查权威来源，搜索失败返回明确降级，不把空结果当不存在。”
+### 9.2 Key-value：Query、Filter 与热点
 
-追问：“用户刚创建却搜不到？”答：“可显示创建结果或按ID查权威资源，同时告知搜索同步中；若产品要求同步可见，就必须把管道与刷新纳入预算和失败契约，而不是只调整一个refresh参数。”
+**题：** 用 DynamoDB 3.1 表查 tenant7 customer9 的 12 月 1 日 PAID 订单，KeyCondition 与 Filter 各做什么？
 
-### 9.3 “向量数据库怎样选？”
+**答：** 定位 PK=T7#C9 再 SK 前缀/范围，读出 102、101；Filter PAID 去掉 102，仅返回 101，不降低已读项目的计费。当前 page 为空但 LastEvaluatedKey 存在时仍需继续。若要跨所有客户按价格查，原 PK 访问路径不合适。
 
-回答示例：“先验证语义检索相对关键词的收益，再比较过滤后Recall、尾延迟、新鲜度、权限与成本。数据和负载允许时复用PostgreSQL扩展或现有搜索引擎；独立向量服务必须有额外收益。模型、切分和源版本一起管理，用精确基线评估ANN损失，并测试稀疏租户过滤与删除传播。”
+- 追问：切成每设备每日 4 个桶，最近 7 天查询要访问几个逻辑键范围？28；每个桶内可排序，全局用多路归并，某桶失败不能证明完整。
+- 再追问：GSI 加 ConsistentRead=true 能否解决新订单查不到？不能，GSI 不支持强一致读；按完整主表键强读或按产品约定显示同步中，不能以 GSI 空结果重建订单。
 
-追问：“ANN更快为何不全用？”答：“它用质量与索引维护换工作量，过滤后还可能候选不足。小集合精确计算可能更简单，最终按业务评估和负载选，不是索引越多越好。”
+### 9.3 Document：单文档原子性是否等于业务原子性
 
-## 十、扫雷自测与完整答案
+**题：** 两次 updateOne 都过滤 version=1 并 $inc version，能否两次都 matchedCount=1？
 
-### 10.1 NoSQL是否没有Schema、没有事务？
+**答：** 在 3.3 初始同一文档状态 NEW/v1、无其他状态重置的假设下不能。先完成条件更新的写变成 PAID/v2，后面的条件不再满足。因此它可做文档 CAS；但另外一个支付 HTTP 请求可能已经发出，并不受单文档原子性保护。
 
-**不是。** 文档仍有字段和语义契约，实际产品可能提供单项、多文档或跨分区事务。必须查范围、隔离、限制与成本，不能由类别名推导保证。
+- 追问：将用户当前地址复制在全部旧订单中是否一定错误？若代表成交时快照，应该保持旧地址；若语义为当前地址，则需要同步全部复制、容忍滞后或改为引用。区分业务含义才知道该更新什么。
+- 再追问：MongoDB 支持分布式事务，是否可随意拆分所有文档？不；跨文档增加协调、锁/冲突、网络往返成本，嵌入有界一对多仍可能更合理。高频共享字段或无界评论则应引用。
 
-### 10.2 一百万个分区键是否必然没有热点？
+### 9.4 Cassandra 与时间序列：写入、删除和窗口
 
-**不是。** 访问可能集中在一个键，键数量多不等于流量均匀。需要真实分布、热点测试和合适拆桶；拆桶后还要计算读取扇出与跨桶约束。
+**题：** Cassandra 的 K=20@100、K=30@200、DELETE@300 存在三个 SSTable 时，读为什么不返回最早值？
 
-### 10.3 Wide-column与列式分析库是同一种东西吗？
+**答：** SSTable 不就地更新；读合并包含该 key 的内存/磁盘版本，根据时间戳和删除语义，t=300 的 tombstone 覆盖更早值。读多个文件、压实和磁盘空间都要预算。若提前清 tombstone 又让仍持有旧版本的离线副本参与修复，可能复活；repair 窗口与保留期要匹配。
 
-**不是。** 前者常围绕分区与查询组织记录，后者按列压缩和扫描服务大规模分析。要看具体布局、查询和事务语义，不按名字选。
+- 追问：为何不把整个 7 天所有设备定义在同一分区？会集中到少量副本，大分区造成写/读热点；以设备+日建模、按时间窗取是有目标的裁剪，改变访问方式再调整。
+- 再追问：两个窗口 avg=25(2点)、100(1点)，整段 avg 是多少？(25×2+100×1)/3=50，不能平均两个平均值。迟到 40 进入首窗后整体 190/4=47.5，必须更新旧聚合；过了保留期不能凭旧平均数重算任意指标。
 
-### 10.4 搜索写入成功是否保证立即在查询里出现？
+### 9.5 搜索：用倒排索引解释返回集合和排序
 
-**不保证。** 受刷新和上游同步积压影响。需要明确Index Lag、读写后体验和权威查证路径；典型刷新周期不是端到端最坏延迟保证。
+**题：** 5.1 中 tenant=7 的查询 match("Java BOOK",and) 与 or 分别返回哪些文档？如果 term("Java BOOK") 呢？
 
-### 10.5 先全库ANN取100条再过滤租户是否能保证返回10条？
+**答：** analyzer 给出 java/book，AND 取 posting 交集后按 tenant 过滤只剩 1，OR 返回 1/2/3；term 不做普通全文分词，索引中不存在单个 "Java BOOK" 词项。品牌分面 OR 为 A=1、B=2，排序还需相关性统计，不从 membership 推断准确 score。SKU 用 keyword 精确过滤。
 
-**不能。** 100个候选可能几乎全属其他租户，该租户相关文档还在候选之外。应验证过滤策略、候选扩展、分区或精确路径，不能为补足结果解除权限过滤。
+- 追问：商品的 A 报价 100、B 报价 10，查 A 且价格<20 为什么 object 有假阳性？扁平多值字段失去同元素配对关系。nested query 两条件必须在同一个隐藏 nested document 中成立，不会匹配。
+- 再追问：新增品牌聚合、每页只 10 条是否只有 10 条开销？聚合处理全部候选，from 分页各 shard 维护前 from+size；需限定复杂度，并按排序游标/PIT 取得稳定视图。
 
-### 10.6 相同维度的新旧Embedding能直接混搜吗？
+### 9.6 写入确认与读后可搜索
 
-**不能据维度相同作保证。** 不同模型空间未必可比较，切分变化也改变语义。应版本隔离、重新编码与评估，查询和文档使用兼容模型。
+**题：** PG 在 t0 写 v2，CDC 等 3s，然后索引 refresh 等 0.7s。设置 refresh=true 能否保证 PG 提交后 1s 搜到？
 
-### 10.7 Recall@10高是否说明答案事实正确？
+**答：** 不能。该参数只在索引 API 写入发生后控制 searcher 可见性；t=3s 之前 v2 还未抵达索引，刷新旧数据无效。refresh 也不是持久化 commit。若请求要立即确认事实，返回 PG 提交结果并从权威 ID 读。若业务硬要求新搜索能看到，就设置端到端同步和超时失败契约，不能承诺某默认 refresh 数值。
 
-**不是。** 它只在指定相关性/近邻基准下衡量召回，还需排序、授权、时效与下游答案忠实性评估。检索相似文本不等于验证其事实。
+- 追问：索引 PUT 已成功，按 ID GET 能看到，但 _search 仍否，矛盾吗？不；ES 的实时 GET 和近实时 Search 是不同路径，直到 refresh 搜索视图可能还在旧版本。
+- 再追问：每条写 refresh=true 为什么吞吐可能下降？小 segments 多，创建、搜索、merge 工作都增加。批量索引+wait_for 在确有同步可见要求时比较吞吐与等待，不能解决 CDC lag。
 
-### 10.8 有CDC就不需要重建和对账吗？
+### 9.7 向量：Exact、ANN、过滤和指标
 
-**仍需要。** 初始水位、重复乱序、删除、结构变化与消费失败都可能造成差异。索引必须可按权威源重建并接续增量，版本和对账负责发现回退与缺口。
+**题：** 6.2 全库 top3 为 [1(7),3(8),5(8)]，查询 tenant7 LIMIT 2，能否保证两个结果？
 
-### 10.9 选择托管服务是否可以忽略恢复？
+**答：** 先 top3 后过滤只剩 [1]，而精确租户 top2=[1,4]，即 Recall@2=1/2。先过滤再精确排序得到正确集合；若用近似索引可增候选/迭代，隔离范围并测上限，不能解除过滤。若另一个请求精确排序采用内积而非余弦，未归一化向量会使长向量偏置，模型与索引操作符要对应。
 
-**不能。** 托管减少部分基础设施工作，但应用仍需验证备份可恢复、数据与索引水位一致、权限/删除和故障降级成立。RPO/RTO是业务要求，不是“托管”自动给出的统一值。
+- 追问：pgvector SET LOCAL hnsw.ef_search=100 是否保证返回精确 top100？不是；这是动态图检索候选规模参数，不是 LIMIT/查询精度保证；严格排序也只确定返回集合的顺序。
+- 再追问：相同维度的 v2 模型能复用 v1 index 吗？只能在证明空间兼容的情况下，否则新建/重编码，同版本查询，按授权及业务样本 eval。
+- 再追问：Recall@5=100% 是否能保证最终回答真实？基准可能只是真近邻，不代表内容正确、实际相关、授权或模型忠实。分别验向量召回、人工相关性、版本/权限及答案。
 
-### 10.10 最简单的存储是否永远是单库？
+### 9.8 多存储恢复：消息重复和删除
 
-**不是机械结论。** 最简单是满足全部硬约束且总复杂度最低的方案。单库强行承担无法达到的全文或海量时序负载也会复杂；新增专用引擎须以明确收益覆盖同步与运营代价。
+**题：** 源写与搜索双写分别成功，进程在中间死掉如何保证最终正确？
 
-## 十一、速记与验证边界
+**答：** 写入主库事务同时记录待发事件，提交后可靠转发，或读取已提交 CDC。不能保证消息只传一次，要设计幂等投影和重放：完整快照事件 (12,11,12,13删,12) 经原子版本检查最后必须保留删标 v13。不能用非原子 SELECT version 后无条件更新。
 
-- 先不变量、查询、分布、延迟、一致性、保留和运营，再产品。
-- SQL保护关系与适用事务；键值定位清晰；文档按有界聚合；宽列按查询分区；时序看窗口和标签。
-- 搜索做文本相关性与分面，向量做相似候选；两者都要评估质量、新鲜度和权限。
-- ANN不等于精确，过滤不等于自动高召回，同维度不等于兼容模型。
-- 每份派生数据要有权威来源、版本、同步、删除、重建和对账。
-- TCO包括人力、值班、恢复与退出，不只是机器账单。
+- 追问：重建时 v11 快照晚于 v12 增量到达？同一版本检查拒绝 v11；快照水位 w 和 >w 日志必须关联，不可在扫描完才订阅。
+- 再追问：重新导入 200 万条，能力 2000/s，业务 500/s，至少多久？净 1500/s，约 1333s；若增量 2100/s，永远追不上，先提高有效消费能力/降低负载/调整回填窗口。
+- 再追问：别名切换后旧索引不再更新，可以立即切回吗？可以改路由却不能保证新鲜读；回滚窗口要维持旧索引同步或明确先追平。恢复过程中不能允许已撤权文档再次展示。
 
-SQL与三维向量为教学示例，未在PostgreSQL/pgvector、搜索或NoSQL服务执行，未运行真实ANN索引或性能基准；不能宣称容量与召回目标已验证。已按原主题检查所有正文小节、自测答案、字段与距离语义；独立算术验证只证明样例计算，不能代替实际引擎行为。
+## 十、扫雷自测（逐题答案与理由）
 
-## 十二、一手来源与适用范围
+| 自测 | 答案与推理 |
+|---|---|
+| CHECK(qty>0) 能否阻止 NULL？ | 单独不能可靠拒绝 SQL UNKNOWN；加 NOT NULL。CHECK/外键也不自动保证明细数正好为 2。 |
+| 第一页 LIMIT 1 最后时间 11:00，只按 created_at<11:00 取第二页？ | 丢 id102；必须含唯一 tie-break 的完整排序键。 |
+| NoSQL 是否没有 schema 和事务？ | 类别不决定能力。MongoDB 单文档原子/多文档事务，DynamoDB 条件写/事务；旧新字段仍要兼容和验证。 |
+| 高频 1 个键加百万冷键是否一定分布均匀？ | 不。热点取决于访问流量。拆 bucket 增加读扇出，若约束跨桶还增加协调成本。 |
+| 一个 DynamoDB Query 的 filtered Items 为空即可停止吗？ | 否，需要查看 LastEvaluatedKey；服务端先获取页，后过滤。 |
+| Cassandra 的 wide-column 是否等价于按列扫描的 OLAP？ | 否。前者按 partition/clustering 组织访问，后者扫描聚合所需列。 |
+| 时序平均值 25 和 100 两窗平均 62.5 合法吗？ | 只有有效样本权重相同才可；本例 2 与 1，正确 50。 |
+| term("Java BOOK") 搜 text 与 match 等价？ | 不等价，text 已变成 java/book，term 查单词项；match 先分析查询。 |
+| refresh 强制让上游 CDC 到达、并保证磁盘落盘吗？ | 否，refresh 管搜索可见性，不负责上游传播，也不是 Lucene commit。 |
+| 同模型 q=[1,0]，x=[1,0]、y=[2,2]，余弦和内积最近项是否相同？ | 不同：余弦 x=1、y≈0.707；内积 x=1、y=2。单位归一化时才有相应排序等价条件。 |
+| top3 过滤只剩 1 条可把另一租户数据发送给模型填满吗？ | 绝不能。授权是硬约束，增加有界候选或返回不足，不能用 ANN 质量交换泄露。 |
+| CDC 保证不存在重放/乱序，因此无需对账吗？ | 否，需恢复位置、幂等、版本、删除与源对账；日志有保留窗口，水位失效时需新快照。 |
+| 选托管就无须验证恢复/删除？ | 否。恢复必须核对源与索引水位、重放、权限恢复及 RTO/RPO；备份仍可能含已撤回数据。 |
+| 单库是否一定最简单？ | 只有满足要求且总体成本低才成立。不能达到全文质量/尾延迟或污染交易负载时，专用引擎可能降低整体复杂度。 |
 
-- [PostgreSQL 17 Constraints](https://www.postgresql.org/docs/17/ddl-constraints.html)：关系约束的实际能力与边界。
-- [DynamoDB分区键设计](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/bp-partition-key-design.html)：访问分布、分区与索引容量；具体配额以部署时文档为准，本文不提供统一吞吐承诺。
-- [MongoDB Data Modeling](https://www.mongodb.com/docs/manual/data-modeling/)：嵌入、引用与灵活Schema治理，事务能力需按所用版本核验。
-- [Cassandra查询驱动建模](https://cassandra.apache.org/doc/latest/cassandra/developing/data-modeling/intro.html)：分区与预先设计查询；不把其模型当所有NoSQL的统一特征。
-- [Elasticsearch 8.19 Near real-time](https://www.elastic.co/guide/en/elasticsearch/reference/8.19/near-real-time.html)：索引可搜索与持久提交的区别，不将典型刷新时间当硬保证。
-- [pgvector官方说明](https://github.com/pgvector/pgvector)：vector、距离、精确/近似索引与过滤行为；安装时锁定扩展版本，再验证支持的维度、操作符与索引配置。
+## 十一、速记、实验与验证边界
+
+- SQL：主键标识、UNIQUE 仲裁、外键引用、CHECK+NOT NULL、事务覆盖边界；索引匹配访问顺序，分区≠自动分片。
+- KV：完整键路由、条件写；Filter ≠ KeyCondition，GSI ≠ 强读，分桶写分散与读取归并。
+- Document：有界聚合嵌入、共享/无界数据引用，单文档原子性不自动覆盖外部调用；版本 schema。
+- Wide-column：partition key + clustering，CommitLog/Memtable/SSTable/Compaction，tombstone 不是即刻物理删除。
+- 时序：半开时间窗、sum/count、迟到修正、标签基数、保留先聚合。
+- Search：Analyzer → postings → bool/filter → score/aggregation；mapping/nested；PIT 分页；refresh 与持久性/上游 lag 分离。
+- Vector：同模型/距离，先精确基线，HNSW 图/IVF list，过滤可能减召回，权限不让步。
+- 多存储：权威 → 可重建索引；本地事务 Outbox/CDC；原子版本拒旧、删除标记、snapshot + 增量；TCO 包括人力、同步和恢复。
+
+**实际验证（隔离环境）**
+
+| 实验 | 工具/版本 | 具体输入及实际结果 |
+|---|---|---|
+| 关系约束、分页 | Python 3.12.16 / SQLite 3.55.0 in-memory，PRAGMA foreign_keys=ON | §2: 101、A×2、B×0；CHECK 失败后 ROLLBACK 得头/明细数量 (0,0)；B×3 成功，重复 (7,X1) 拒绝；第一页 [103,102]，下一页 [101]；EXPLAIN QUERY PLAN 显示 ix_customer covering index。SQLite 事务失败状态、执行计划不是 PG 并发语义证据。 |
+| 词项交集/并集和品牌分面 | SQLite FTS5，unicode61 analyzer | §5 四文档，过滤 tenant=7："java AND book" → [1]，"java OR book" → [1,2,3]，"java"→[1,2]；OR 品牌分面 A=1、B=2。不等价于 Lucene 的实际 analyzer/score/refresh。 |
+| 向量距离、预期候选 | Python math | §6 五向量按 (distance,id) 排序 [1,3,5,4,2]；id5 的余弦距离≈0.005063；租户精确 top2 [1,4]，post-filter top3=[1]、top4=[1,4]。 |
+| 重放版本逻辑和算术 | Python 3.12.16 简化顺序模型 | §7 输入 12,11,12,13删,12；动作 apply/ignore/ignore/apply/ignore，最终 (13,None)。聚合 190/4=47.5，4×7=28 范围，2M/(2000−500)=1333.33s。仅验证推演，不是网络/并发故障注入。 |
+
+读者可用下列独立最小代码复现词项与向量推演；不访问外部服务（FTS5 需 SQLite 编译支持）。与上表实验等价的合并版：
+
+~~~python
+import sqlite3, math
+c = sqlite3.connect(":memory:")
+c.execute('CREATE VIRTUAL TABLE catalog USING fts5(title, tenant UNINDEXED, brand UNINDEXED, tokenize="unicode61")')
+c.executemany("INSERT INTO catalog(rowid,title,tenant,brand) VALUES(?,?,?,?)", [
+    (1,"Java book",7,"B"), (2,"Java Java guide",7,"A"),
+    (3,"SQL book",7,"B"), (4,"Java book",8,"B")])
+for q in ["java AND book", "java OR book", "java"]:
+    print(q, c.execute("SELECT rowid FROM catalog WHERE catalog MATCH ? AND tenant=7 ORDER BY rowid",(q,)).fetchall())
+q=(1,0,0)
+vs={1:(7,(1,0,0)), 2:(7,(0,1,0)), 3:(8,(1,0,0)),
+    4:(7,(.8,.6,0)), 5:(8,(.99,.1,0))}
+def cosine_dist(a,b):
+    return 1-sum(x*y for x,y in zip(a,b))/(math.sqrt(sum(x*x for x in a))*math.sqrt(sum(y*y for y in b)))
+ordered=sorted((cosine_dist(q,v),i,t) for i,(t,v) in vs.items())
+print([i for d,i,t in ordered if t==7][:2])
+print([i for d,i,t in ordered[:3] if t==7])
+~~~
+
+其余 PostgreSQL 并发、MongoDB、DynamoDB、Cassandra、Elasticsearch 8.19、pgvector 0.8.0 SQL/索引和跨系统时序为按官方行为推演的教学配置，本轮无实际服务环境，未运行集群、真实 LLM/embedding、ANN 或延迟/吞吐 benchmark。实际采用前须按环境做验证；这里的数字只表达机制与预算，不能用作生产性能保证。范围内已核查所有原主题：访问契约、SQL/NoSQL 各类型、Schema、分面/索引/重建、向量与评估、Polyglot/TCO/案例、面试和自测，并核对相邻章节（事务、缓存、性能，以及后续 RAG/AWS/CDC）不重复展开。
+
+## 十二、一手来源与版本边界
+
+- PostgreSQL 17：[Constraints](https://www.postgresql.org/docs/17/ddl-constraints.html)、[唯一索引检查](https://www.postgresql.org/docs/17/index-unique-checks.html)、[索引与 ORDER BY](https://www.postgresql.org/docs/17/indexes-ordering.html)、[分区表](https://www.postgresql.org/docs/17/ddl-partitioning.html)、[JSON 类型与索引](https://www.postgresql.org/docs/17/datatype-json.html)。
+- DynamoDB Developer Guide（单区域表；服务持续演进）：[分区键设计](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/bp-partition-key-design.html)、[KeyCondition](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/Query.KeyConditionExpressions.html)、[FilterExpression](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/Query.FilterExpression.html)、[条件写](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/Expressions.ConditionExpressions.html)、[读一致性](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/HowItWorks.ReadConsistency.html)、[事务 API](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/transaction-apis.html)。
+- MongoDB 8.0：[Embedding](https://www.mongodb.com/docs/v8.0/data-modeling/embedding/)、[Reference](https://www.mongodb.com/docs/v8.0/data-modeling/referencing/)、[Schema 与建模建议](https://www.mongodb.com/docs/v8.0/data-modeling/best-practices/)、[原子性与事务](https://www.mongodb.com/docs/v8.0/core/write-operations-atomicity/)。
+- Cassandra： [查询驱动建模](https://cassandra.apache.org/doc/stable/cassandra/developing/data-modeling/intro.html)、[存储引擎](https://cassandra.apache.org/doc/stable/cassandra/architecture/storage-engine.html)、[Tombstones](https://cassandra.apache.org/doc/stable/cassandra/managing/operating/compaction/tombstones.html)、[5.0 架构与一致性](https://cassandra.apache.org/doc/stable/cassandra/architecture/dynamo.html)。stable 链接本次核验页面标为 5.0；本文使用 5.0 常见模型，不承诺所有压实、复制、TTL 默认配置一致。
+- Elasticsearch 8.19（固定版本）：[match](https://www.elastic.co/guide/en/elasticsearch/reference/8.19/query-dsl-match-query.html)、[全文检索](https://www.elastic.co/guide/en/elasticsearch/reference/8.19/full-text-queries.html)、[nested](https://www.elastic.co/guide/en/elasticsearch/reference/8.19/nested.html)、[terms aggregation](https://www.elastic.co/guide/en/elasticsearch/reference/8.19/search-aggregations-bucket-terms-aggregation.html)、[分页](https://www.elastic.co/guide/en/elasticsearch/reference/8.19/paginate-search-results.html)、[Near real-time](https://www.elastic.co/guide/en/elasticsearch/reference/8.19/near-real-time.html)、[refresh](https://www.elastic.co/guide/en/elasticsearch/reference/8.19/docs-refresh.html)、[translog](https://www.elastic.co/guide/en/elasticsearch/reference/8.19/index-modules-translog.html)、[GET realtime](https://www.elastic.co/guide/en/elasticsearch/reference/8.19/docs-get.html)、[Index API/version](https://www.elastic.co/guide/en/elasticsearch/reference/8.19/docs-index_.html)、[Aliases](https://www.elastic.co/guide/en/elasticsearch/reference/8.19/aliases.html)。
+- [pgvector v0.8.0 官方 README](https://github.com/pgvector/pgvector/blob/v0.8.0/README.md)：距离操作符、HNSW、IVFFlat、元数据过滤和 iterative scan。实际部署固定扩展版本并核对配置、托管安装能力及默认参数；不将后续版本变更当成本例语义。
