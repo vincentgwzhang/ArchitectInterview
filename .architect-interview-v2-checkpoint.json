@@ -1,0 +1,59 @@
+{
+  "quality_standard_id": "mechanism-scenario-v2",
+  "path": "04-Java后端架构/04-数据与持久化/04-Redis缓存模式、缓存穿透、击穿与雪崩.md",
+  "base_commit_sha": "29a2f09e505cd9f918afb65aa7b9872d3823c19d",
+  "base_blob_sha": "d7797d36ceceb8c49a265e7b8eff29d40cfc857a",
+  "draft_blob_sha": "d7797d36ceceb8c49a265e7b8eff29d40cfc857a",
+  "run_token": "v2-2026-12-24T04:27:25.497Z-uese568ju6h",
+  "lease_epoch": 19,
+  "checkpoint_seq": 1,
+  "previous_checkpoint_commit_sha": null,
+  "knowledge_units": [
+    {
+      "id": "U1",
+      "title": "Redis API、容量/陈旧预算与缓存模式（一、二）",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U2",
+      "title": "穿透、负缓存与 Bloom Filter（三）",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U3",
+      "title": "击穿、single-flight、互斥、逻辑过期（四）",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U4",
+      "title": "雪崩、容量/热点/大键/淘汰（五、六）",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U5",
+      "title": "权限、租约与 fence、有预算的读写和失效（七、八）",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U6",
+      "title": "排障、面试、自测、实测与整章验收（九至十二）",
+      "status": "PENDING",
+      "checks": []
+    }
+  ],
+  "pending_issues": [
+    "Redis API、容量/陈旧预算与缓存模式（一、二）",
+    "穿透、负缓存与 Bloom Filter（三）",
+    "击穿、single-flight、互斥、逻辑过期（四）",
+    "雪崩、容量/热点/大键/淘汰（五、六）",
+    "权限、租约与 fence、有预算的读写和失效（七、八）",
+    "排障、面试、自测、实测与整章验收（九至十二）"
+  ],
+  "next_action": "先原位重写一、二节，Redis返回值/TTL、模式和并发旧回填与版本",
+  "final_review": "PENDING"
+}
