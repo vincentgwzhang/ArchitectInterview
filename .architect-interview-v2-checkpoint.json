@@ -3,23 +3,27 @@
   "path": "04-Java后端架构/05-后端性能与可靠性/05-日志、指标、链路追踪与线上问题诊断.md",
   "base_commit_sha": "9388b207bffc7d881bbe6a5b433d3b78668cd7d7",
   "base_blob_sha": "5fd5dd57676f9792f258b904a2187b8584546c5d",
-  "draft_blob_sha": "5fd5dd57676f9792f258b904a2187b8584546c5d",
+  "draft_blob_sha": "493f8d2c2caadde362a60491e7e6f56b9ea2a552",
   "run_token": "v2-2026-12-26T16:28:29.621Z-ft434e0sc8",
   "lease_epoch": 26,
-  "checkpoint_seq": 1,
-  "previous_checkpoint_commit_sha": null,
+  "checkpoint_seq": 2,
+  "previous_checkpoint_commit_sha": "50ff32431e4911e6c72c49c61ec73a735a0e5f82",
   "knowledge_units": [
     {
       "id": "U1",
       "title": "信号选择、关联字段与结构化日志管道",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "同操作的多入口与后台Trace、日志发出边界、低成本安全字段、按条数与字节估算日志管道溢出；Python计算通过"
+      ]
     },
     {
       "id": "U2",
       "title": "RED/USE、PromQL、分布与标签成本",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "RED/USE分母与分段、Counter重启、经典桶插值、时序基数、Exemplar；Python模拟通过，PromQL未执行"
+      ]
     },
     {
       "id": "U3",
@@ -47,13 +51,11 @@
     }
   ],
   "pending_issues": [
-    "信号选择、关联字段与结构化日志管道",
-    "RED/USE、PromQL、分布与标签成本",
     "Java 上下文、跨服务追踪与采样",
     "SDK/Collector 可靠性和安全边界",
     "诊断、SLO告警与恢复",
     "面试、运行实验与全文验收"
   ],
-  "next_action": "原位整改日志和指标单元",
+  "next_action": "核验追踪传播、采样与 Collector 恢复边界",
   "final_review": "PENDING"
 }
