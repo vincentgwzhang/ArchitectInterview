@@ -2562,17 +2562,7 @@
       "10-面试冲刺与检查清单/04-面试前最终检查/04-准备简洁、量化且诚实的项目答案.md",
       "10-面试冲刺与检查清单/04-面试前最终检查/05-保留时间反问架构挑战、团队职责与成功标准.md"
     ],
-    "active": {
-      "path": "04-Java后端架构/06-Java架构面试题/01-设计一个高并发订单服务.md",
-      "base_commit_sha": "d0ff0219f6c8d254750310b325cc4aeb180f1cb4",
-      "base_blob_sha": "8b23bcbe8008c5e82466d2d7fcea157c895e2a45",
-      "wip_branch": "architect-interview/v2-wip/c217ea1cbd79b701",
-      "run_token": "v2-2026-12-26T21:29:27.109Z-48j85l40rdz",
-      "lease_epoch": 27,
-      "lease_until": "2026-12-26T21:48:00.917Z",
-      "last_checkpoint_commit_sha": "96c3ef0d466007862b7c39e9d8627c19a3e026da",
-      "last_checkpoint_seq": 4
-    },
+    "active": null,
     "lease_epoch": 27,
     "lease_duration_seconds": 900,
     "lease_renew_interval_seconds": 300,
@@ -3355,6 +3345,32 @@
         ],
         "commit_sha": null,
         "checkpoint_commit_sha": "d74c2fa367a7c1deb574dcbd34fd370ab2056f04"
+      },
+      "04-Java后端架构/06-Java架构面试题/01-设计一个高并发订单服务.md": {
+        "path": "04-Java后端架构/06-Java架构面试题/01-设计一个高并发订单服务.md",
+        "status": "REWRITTEN",
+        "quality_standard_id": "mechanism-scenario-v2",
+        "reviewed_at": "2026-12-26T21:33:32.256Z",
+        "base_blob_sha": "8b23bcbe8008c5e82466d2d7fcea157c895e2a45",
+        "content_blob_sha": "614b354500d1c0dd022022efccc91bfba416ffde",
+        "coverage": [
+          "需求、容量与架构边界",
+          "创建、价格与数据库事务",
+          "库存并发、生命周期与热点",
+          "支付持久步骤与 Outbox",
+          "过载、恢复和验证",
+          "面试与全文验收"
+        ],
+        "checks": [
+          "推演接受和终局SLO、连接持有放大、AZ容量、队列，以及跨区额度；Python算术通过",
+          "贯穿报价、同键重放及冲突授权、PostgreSQL RC可见性与路由；报价算术通过，SQL推演",
+          "PostgreSQL条件扣减竞争、到期与确认时钟边界、单热点吞吐；SQLite回滚、重复、终态条件验证",
+          "授权、承诺、扣款、UNKNOWN、取消与退款；用O7状态表、Kafka进度、Outbox与履约重放推演",
+          "供应商配额、库存缓存回源、客户端轮询与恢复净吞吐、RPO及故障矩阵；三组实验通过",
+          "保留原十四节，核对6组面试、13条自测、Markdown与相对链接；核验PG17、Kafka4.1、HTTP与Stripe官方资料，说明真实集成未执行"
+        ],
+        "commit_sha": null,
+        "checkpoint_commit_sha": "96c3ef0d466007862b7c39e9d8627c19a3e026da"
       }
     },
     "checkpoint_protocol": {
