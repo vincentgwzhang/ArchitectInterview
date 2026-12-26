@@ -4,10 +4,10 @@
   "base_commit_sha": "599488e411c918ba64da1f59faffedb4e07d707c",
   "base_blob_sha": "8a44f5f3240adff396bcc18d8afe065d9217accc",
   "draft_blob_sha": "6e5879a0e0656aaa94ff1355e9e5b4c2b6cc591a",
-  "run_token": "v2-2026-12-24T10:30:38.134Z-ssb0jopqexp",
-  "lease_epoch": 22,
-  "checkpoint_seq": 4,
-  "previous_checkpoint_commit_sha": "d3dce6889275a02c546faea9142c955e8246b4e4",
+  "run_token": "v2-2026-12-26T01:32:49.144Z-svsoa8pqbno",
+  "lease_epoch": 23,
+  "checkpoint_seq": 5,
+  "previous_checkpoint_commit_sha": "9dab48dd074b8832dbd0c4424d8dcc13afb90b6a",
   "knowledge_units": [
     {
       "id": "U1",
