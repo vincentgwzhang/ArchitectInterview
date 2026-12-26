@@ -3,11 +3,11 @@
   "path": "04-Java后端架构/06-Java架构面试题/01-设计一个高并发订单服务.md",
   "base_commit_sha": "d0ff0219f6c8d254750310b325cc4aeb180f1cb4",
   "base_blob_sha": "8b23bcbe8008c5e82466d2d7fcea157c895e2a45",
-  "draft_blob_sha": "6ae1af8226a28c7d39fbb0a8e07cd314e0f6dc11",
+  "draft_blob_sha": "11d2085eafd868069b3ad1b1e0ec05971d61c677",
   "run_token": "v2-2026-12-26T21:29:27.109Z-48j85l40rdz",
   "lease_epoch": 27,
-  "checkpoint_seq": 2,
-  "previous_checkpoint_commit_sha": "336c941e4f68b1a88de657055117545fe8858319",
+  "checkpoint_seq": 3,
+  "previous_checkpoint_commit_sha": "96a8f3e5c870c434d74bf5b60b0a96faad2b68ef",
   "knowledge_units": [
     {
       "id": "U1",
@@ -28,14 +28,18 @@
     {
       "id": "U3",
       "title": "库存并发、生命周期与热点",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "PostgreSQL条件扣减竞争、到期与确认时钟边界、单热点吞吐；SQLite回滚、重复、终态条件验证"
+      ]
     },
     {
       "id": "U4",
       "title": "支付持久步骤与 Outbox",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "授权、承诺、扣款、UNKNOWN、取消与退款；用O7状态表、Kafka进度、Outbox与履约重放推演"
+      ]
     },
     {
       "id": "U5",
@@ -51,11 +55,9 @@
     }
   ],
   "pending_issues": [
-    "库存并发、生命周期与热点",
-    "支付持久步骤与 Outbox",
     "过载、恢复和验证",
     "面试与全文验收"
   ],
-  "next_action": "完成库存并发、支付步骤和发布恢复",
+  "next_action": "完成隔离、恢复、故障实验及面试总结",
   "final_review": "PENDING"
 }
