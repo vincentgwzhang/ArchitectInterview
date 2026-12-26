@@ -3,23 +3,27 @@
   "path": "04-Java后端架构/06-Java架构面试题/01-设计一个高并发订单服务.md",
   "base_commit_sha": "d0ff0219f6c8d254750310b325cc4aeb180f1cb4",
   "base_blob_sha": "8b23bcbe8008c5e82466d2d7fcea157c895e2a45",
-  "draft_blob_sha": "8b23bcbe8008c5e82466d2d7fcea157c895e2a45",
+  "draft_blob_sha": "6ae1af8226a28c7d39fbb0a8e07cd314e0f6dc11",
   "run_token": "v2-2026-12-26T21:29:27.109Z-48j85l40rdz",
   "lease_epoch": 27,
-  "checkpoint_seq": 1,
-  "previous_checkpoint_commit_sha": null,
+  "checkpoint_seq": 2,
+  "previous_checkpoint_commit_sha": "336c941e4f68b1a88de657055117545fe8858319",
   "knowledge_units": [
     {
       "id": "U1",
       "title": "需求、容量与架构边界",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "推演接受和终局SLO、连接持有放大、AZ容量、队列，以及跨区额度；Python算术通过"
+      ]
     },
     {
       "id": "U2",
       "title": "创建、价格与数据库事务",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "贯穿报价、同键重放及冲突授权、PostgreSQL RC可见性与路由；报价算术通过，SQL推演"
+      ]
     },
     {
       "id": "U3",
@@ -47,13 +51,11 @@
     }
   ],
   "pending_issues": [
-    "需求、容量与架构边界",
-    "创建、价格与数据库事务",
     "库存并发、生命周期与热点",
     "支付持久步骤与 Outbox",
     "过载、恢复和验证",
     "面试与全文验收"
   ],
-  "next_action": "原位整改容量、服务边界与创建契约",
+  "next_action": "完成库存并发、支付步骤和发布恢复",
   "final_review": "PENDING"
 }
