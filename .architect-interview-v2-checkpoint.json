@@ -3,11 +3,11 @@
   "path": "04-Java后端架构/05-后端性能与可靠性/04-幂等、去重、补偿与最终一致性.md",
   "base_commit_sha": "78134d8dd58cb73afa756d2c9c41484793f1899d",
   "base_blob_sha": "5598a68c1ac3d31eb7a71b32d01cc337c8a997ea",
-  "draft_blob_sha": "1aebc60df27e91eb9be369bcf47605e2e952955f",
+  "draft_blob_sha": "0a6de275e3e4ea1a0e35948ec0b2bdc6975e3758",
   "run_token": "v2-2026-12-26T11:28:22.196Z-7fumu8ymd5n",
   "lease_epoch": 25,
-  "checkpoint_seq": 3,
-  "previous_checkpoint_commit_sha": "08912f4207b495fda60e980f18b6d066991aa45e",
+  "checkpoint_seq": 4,
+  "previous_checkpoint_commit_sha": "fe4852feb0ee5dee695a1aed37042060d52a8d03",
   "knowledge_units": [
     {
       "id": "U1",
@@ -44,20 +44,21 @@
     {
       "id": "U5",
       "title": "最终一致性、故障矩阵与观测",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "一致快照/CDC水位、v13墓碑与v11迟到、读己之写策略、30秒分母和净排空；Python断言及对账恢复矩阵"
+      ]
     },
     {
       "id": "U6",
       "title": "面试、运行实验与全文验收",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "核对原有十二节与范围，7组连续面试、13条自测；从最终正文提取3个实验，通过围栏、标题与2个相对链接检查；PostgreSQL 17、Kafka 4.1、SQS、Outbox/Saga 文档核验，外部集成未执行"
+      ]
     }
   ],
-  "pending_issues": [
-    "最终一致性、故障矩阵与观测",
-    "面试、运行实验与全文验收"
-  ],
-  "next_action": "核验投影收敛、读己之写与故障矩阵，补全问答和实验说明",
-  "final_review": "PENDING"
+  "pending_issues": [],
+  "next_action": "核验 WIP 和默认分支最新进度后，原子发布并清空 active",
+  "final_review": "PASSED"
 }
