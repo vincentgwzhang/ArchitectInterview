@@ -3,11 +3,11 @@
   "path": "04-Java后端架构/05-后端性能与可靠性/03-超时、重试、熔断、隔离与限流.md",
   "base_commit_sha": "cd1f800aa0222e3942e12fbf92d2bddd3e627864",
   "base_blob_sha": "7bdb77043dd88c2116049ecc028d5023a6a3a578",
-  "draft_blob_sha": "9a5350c8564cf61f453959296af727c8a66472fc",
+  "draft_blob_sha": "745fcce6dcaf15ca60a6ba7f4481dd6d27962f98",
   "run_token": "v2-2026-12-26T06:28:04.018Z-89aze86g9s",
   "lease_epoch": 24,
-  "checkpoint_seq": 3,
-  "previous_checkpoint_commit_sha": "418ab3ebe723c0acfdaf12f8166c33c2686228ba",
+  "checkpoint_seq": 4,
+  "previous_checkpoint_commit_sha": "7a2d7c325234c16f08d2acc7344bb8105ef5590b",
   "knowledge_units": [
     {
       "id": "U1",
@@ -44,20 +44,21 @@
     {
       "id": "U5",
       "title": "降级、组合顺序及端到端故障演练",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "用订单/推荐/P-42和权限撤销推演 fallback，比较两种装饰器顺序及真实耗时口径；对冲与恢复纳入共享额度；Python断言通过"
+      ]
     },
     {
       "id": "U6",
       "title": "面试与答案、官方版本、实测与整章验收",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "十一组机制章节和来源逐节核对，保留原主题；7组面试练习、13条自测；从最终正文提取3个Python实验运行通过，验证围栏、标题和3个仓库内相对链接；Java网络、gRPC、Resilience4j、Redis和支付真实集成未执行"
+      ]
     }
   ],
-  "pending_issues": [
-    "降级、组合顺序及端到端故障演练",
-    "面试与答案、官方版本、实测与整章验收"
-  ],
-  "next_action": "重写 fallback、装饰器顺序和故障演练，再补面试与整章验收",
-  "final_review": "PENDING"
+  "pending_issues": [],
+  "next_action": "核验 WIP 和默认分支最新进度后，原子发布并清空 active",
+  "final_review": "PASSED"
 }
