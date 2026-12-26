@@ -3,23 +3,27 @@
   "path": "04-Java后端架构/05-后端性能与可靠性/03-超时、重试、熔断、隔离与限流.md",
   "base_commit_sha": "cd1f800aa0222e3942e12fbf92d2bddd3e627864",
   "base_blob_sha": "7bdb77043dd88c2116049ecc028d5023a6a3a578",
-  "draft_blob_sha": "7bdb77043dd88c2116049ecc028d5023a6a3a578",
+  "draft_blob_sha": "6e557449b3a791fe8bcd30c628a209d4f3b3b1dc",
   "run_token": "v2-2026-12-26T06:28:04.018Z-89aze86g9s",
   "lease_epoch": 24,
-  "checkpoint_seq": 1,
-  "previous_checkpoint_commit_sha": null,
+  "checkpoint_seq": 2,
+  "previous_checkpoint_commit_sha": "91264c5023bfcbdcef57545deeb61a8bfc882d88",
   "knowledge_units": [
     {
       "id": "U1",
       "title": "超时阶段、传播 deadline 与取消生命周期",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "阶段计时表、慢速读取反例、800ms时间线、gRPC deadline 传播与支付取消的资源状态；Python虚拟时钟断言通过"
+      ]
     },
     {
       "id": "U2",
       "title": "重试资格、幂等不确定性、退避与重试预算",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "异常分类、稳定支付操作号、额外重试令牌、Retry-After 与多层放大；Python实际验证预算和重复扣款反例"
+      ]
     },
     {
       "id": "U3",
@@ -47,13 +51,11 @@
     }
   ],
   "pending_issues": [
-    "超时阶段、传播 deadline 与取消生命周期",
-    "重试资格、幂等不确定性、退避与重试预算",
     "熔断统计、半开恢复与隔离",
     "限流算法、分布式额度与故障策略",
     "降级、组合顺序及端到端故障演练",
     "面试与答案、官方版本、实测与整章验收"
   ],
-  "next_action": "原位整改超时和重试，建立可复现实验",
+  "next_action": "重写熔断、隔离与限流协议，补确定性实验",
   "final_review": "PENDING"
 }
