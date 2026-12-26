@@ -3,11 +3,11 @@
   "path": "04-Java后端架构/05-后端性能与可靠性/05-日志、指标、链路追踪与线上问题诊断.md",
   "base_commit_sha": "9388b207bffc7d881bbe6a5b433d3b78668cd7d7",
   "base_blob_sha": "5fd5dd57676f9792f258b904a2187b8584546c5d",
-  "draft_blob_sha": "7323f64bf001dac1616700182a93e6ecac82f76f",
+  "draft_blob_sha": "b91cede0b7d6aa98786a725676b0fe9af58995a0",
   "run_token": "v2-2026-12-26T16:28:29.621Z-ft434e0sc8",
   "lease_epoch": 26,
-  "checkpoint_seq": 3,
-  "previous_checkpoint_commit_sha": "ab73e937d7e67c758523b67bfff17d11d29fae59",
+  "checkpoint_seq": 4,
+  "previous_checkpoint_commit_sha": "95c4eac025971e5fedb0c422902c18963c95ab51",
   "knowledge_units": [
     {
       "id": "U1",
@@ -44,20 +44,21 @@
     {
       "id": "U5",
       "title": "诊断、SLO告警与恢复",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "分版本与区定位、800ms关键路径、线程/事务证据、兼容回滚与支付待确认；双窗口燃烧和无数据模型实跑"
+      ]
     },
     {
       "id": "U6",
       "title": "面试、运行实验与全文验收",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "保留原十二节主题，核对7组连续面试和13条自测、Markdown围栏、JSON与仓库相对路径；最终正文提取运行2个Python和1个Java实验；Prometheus 3.5、Java SE 21、OTel固定版本及W3C核验，外部组件及诊断命令未运行"
+      ]
     }
   ],
-  "pending_issues": [
-    "诊断、SLO告警与恢复",
-    "面试、运行实验与全文验收"
-  ],
-  "next_action": "完成线上诊断、燃烧率告警、问答与验证",
-  "final_review": "PENDING"
+  "pending_issues": [],
+  "next_action": "核验 WIP 和默认分支最新进度后，原子发布并清空 active",
+  "final_review": "PASSED"
 }
