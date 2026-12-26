@@ -3,11 +3,11 @@
   "path": "04-Java后端架构/05-后端性能与可靠性/04-幂等、去重、补偿与最终一致性.md",
   "base_commit_sha": "78134d8dd58cb73afa756d2c9c41484793f1899d",
   "base_blob_sha": "5598a68c1ac3d31eb7a71b32d01cc337c8a997ea",
-  "draft_blob_sha": "fbbf3724dce6bbe2240da312e9344c60489616d7",
+  "draft_blob_sha": "1aebc60df27e91eb9be369bcf47605e2e952955f",
   "run_token": "v2-2026-12-26T11:28:22.196Z-7fumu8ymd5n",
   "lease_epoch": 25,
-  "checkpoint_seq": 2,
-  "previous_checkpoint_commit_sha": "80205b1a7f7f38e26e4c1449d453e947ef340441",
+  "checkpoint_seq": 3,
+  "previous_checkpoint_commit_sha": "08912f4207b495fda60e980f18b6d066991aa45e",
   "knowledge_units": [
     {
       "id": "U1",
@@ -28,14 +28,18 @@
     {
       "id": "U3",
       "title": "Transactional Outbox、租约与发布时序",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "PostgreSQL 17 SKIP LOCKED 文档；短事务批领取、双写窗口、ack 后重投、代次与实体顺序；确定性模型通过"
+      ]
     },
     {
       "id": "U4",
       "title": "Saga、未知结果及对账",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "迟到扣款走补偿状态机，退款上限、稳定补偿号、分页重叠与人工冲突；迟到与重复状态断言通过"
+      ]
     },
     {
       "id": "U5",
@@ -51,11 +55,9 @@
     }
   ],
   "pending_issues": [
-    "Transactional Outbox、租约与发布时序",
-    "Saga、未知结果及对账",
     "最终一致性、故障矩阵与观测",
     "面试、运行实验与全文验收"
   ],
-  "next_action": "完善 Outbox 发布与 Saga 恢复、对账",
+  "next_action": "核验投影收敛、读己之写与故障矩阵，补全问答和实验说明",
   "final_review": "PENDING"
 }
