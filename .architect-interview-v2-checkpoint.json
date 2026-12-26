@@ -3,11 +3,11 @@
   "path": "04-Java后端架构/05-后端性能与可靠性/02-连接池、线程池、批处理与背压.md",
   "base_commit_sha": "599488e411c918ba64da1f59faffedb4e07d707c",
   "base_blob_sha": "8a44f5f3240adff396bcc18d8afe065d9217accc",
-  "draft_blob_sha": "6e5879a0e0656aaa94ff1355e9e5b4c2b6cc591a",
+  "draft_blob_sha": "eafbc96bde8f0a669dcb8e745b2fdb35f7914ed4",
   "run_token": "v2-2026-12-26T01:32:49.144Z-svsoa8pqbno",
   "lease_epoch": 23,
-  "checkpoint_seq": 5,
-  "previous_checkpoint_commit_sha": "9dab48dd074b8832dbd0c4424d8dcc13afb90b6a",
+  "checkpoint_seq": 6,
+  "previous_checkpoint_commit_sha": "0b06ff2cb7c8739b23317d7b3199f26da3f2e51e",
   "knowledge_units": [
     {
       "id": "U1",
@@ -60,13 +60,15 @@
     {
       "id": "U7",
       "title": "完整面试与答案、官方版本、实测与整章验收",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "逐节核对原有十二节的知识点与当前知识链，补六组面试推演、多层追问、十六条有推理的自测",
+        "核对 JDK21、HikariCP 5.1.0 配置及源码、Spring Boot 3.3、Kafka 4.0、Reactive Streams 1.0.4 与 HTTP RFC 版本来源",
+        "从正文实际复跑4个Java与2个Python实验；校验算术、标题、Markdown 围栏及4条仓库内相对链接；标明未运行的环境依赖及压测"
+      ]
     }
   ],
-  "pending_issues": [
-    "U7 完整面试、逐节验收、来源及最终实测"
-  ],
-  "next_action": "补齐面试追问与扫雷，整章验证并发布",
-  "final_review": "PENDING"
+  "pending_issues": [],
+  "next_action": "复核默认分支最新 HEAD、适用规则、租约与原 blob，原子发布正文与进度并清 active",
+  "final_review": "PASSED"
 }
