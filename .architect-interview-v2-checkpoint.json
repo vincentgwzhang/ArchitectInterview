@@ -3,11 +3,11 @@
   "path": "04-Java后端架构/06-Java架构面试题/01-设计一个高并发订单服务.md",
   "base_commit_sha": "d0ff0219f6c8d254750310b325cc4aeb180f1cb4",
   "base_blob_sha": "8b23bcbe8008c5e82466d2d7fcea157c895e2a45",
-  "draft_blob_sha": "11d2085eafd868069b3ad1b1e0ec05971d61c677",
+  "draft_blob_sha": "614b354500d1c0dd022022efccc91bfba416ffde",
   "run_token": "v2-2026-12-26T21:29:27.109Z-48j85l40rdz",
   "lease_epoch": 27,
-  "checkpoint_seq": 3,
-  "previous_checkpoint_commit_sha": "96a8f3e5c870c434d74bf5b60b0a96faad2b68ef",
+  "checkpoint_seq": 4,
+  "previous_checkpoint_commit_sha": "602328a9759afc8a371965fd30af0b2aa7101d83",
   "knowledge_units": [
     {
       "id": "U1",
@@ -44,20 +44,21 @@
     {
       "id": "U5",
       "title": "过载、恢复和验证",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "供应商配额、库存缓存回源、客户端轮询与恢复净吞吐、RPO及故障矩阵；三组实验通过"
+      ]
     },
     {
       "id": "U6",
       "title": "面试与全文验收",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "保留原十四节，核对6组面试、13条自测、Markdown与相对链接；核验PG17、Kafka4.1、HTTP与Stripe官方资料，说明真实集成未执行"
+      ]
     }
   ],
-  "pending_issues": [
-    "过载、恢复和验证",
-    "面试与全文验收"
-  ],
-  "next_action": "完成隔离、恢复、故障实验及面试总结",
-  "final_review": "PENDING"
+  "pending_issues": [],
+  "next_action": "核验 WIP 和默认分支最新进度后，原子发布并清空 active",
+  "final_review": "PASSED"
 }
