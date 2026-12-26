@@ -3,11 +3,11 @@
   "path": "04-Java后端架构/05-后端性能与可靠性/05-日志、指标、链路追踪与线上问题诊断.md",
   "base_commit_sha": "9388b207bffc7d881bbe6a5b433d3b78668cd7d7",
   "base_blob_sha": "5fd5dd57676f9792f258b904a2187b8584546c5d",
-  "draft_blob_sha": "493f8d2c2caadde362a60491e7e6f56b9ea2a552",
+  "draft_blob_sha": "7323f64bf001dac1616700182a93e6ecac82f76f",
   "run_token": "v2-2026-12-26T16:28:29.621Z-ft434e0sc8",
   "lease_epoch": 26,
-  "checkpoint_seq": 2,
-  "previous_checkpoint_commit_sha": "50ff32431e4911e6c72c49c61ec73a735a0e5f82",
+  "checkpoint_seq": 3,
+  "previous_checkpoint_commit_sha": "ab73e937d7e67c758523b67bfff17d11d29fae59",
   "knowledge_units": [
     {
       "id": "U1",
@@ -28,14 +28,18 @@
     {
       "id": "U3",
       "title": "Java 上下文、跨服务追踪与采样",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "800ms时序与并行关键路径；W3C traceparent验证与Link；Java 21 单工作线程复现泄漏、捕获、异常清理，未运行OTel SDK"
+      ]
     },
     {
       "id": "U4",
       "title": "SDK/Collector 可靠性和安全边界",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "用 head/tail 选择偏差、decision_wait内存估算和跨节点晚到、Collector出口队列与持久窗口推演；官方资料，未部署Collector"
+      ]
     },
     {
       "id": "U5",
@@ -51,11 +55,9 @@
     }
   ],
   "pending_issues": [
-    "Java 上下文、跨服务追踪与采样",
-    "SDK/Collector 可靠性和安全边界",
     "诊断、SLO告警与恢复",
     "面试、运行实验与全文验收"
   ],
-  "next_action": "核验追踪传播、采样与 Collector 恢复边界",
+  "next_action": "完成线上诊断、燃烧率告警、问答与验证",
   "final_review": "PENDING"
 }
