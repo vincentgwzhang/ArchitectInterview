@@ -1,0 +1,59 @@
+{
+  "quality_standard_id": "mechanism-scenario-v2",
+  "path": "04-Java后端架构/06-Java架构面试题/01-设计一个高并发订单服务.md",
+  "base_commit_sha": "d0ff0219f6c8d254750310b325cc4aeb180f1cb4",
+  "base_blob_sha": "8b23bcbe8008c5e82466d2d7fcea157c895e2a45",
+  "draft_blob_sha": "8b23bcbe8008c5e82466d2d7fcea157c895e2a45",
+  "run_token": "v2-2026-12-26T21:29:27.109Z-48j85l40rdz",
+  "lease_epoch": 27,
+  "checkpoint_seq": 1,
+  "previous_checkpoint_commit_sha": null,
+  "knowledge_units": [
+    {
+      "id": "U1",
+      "title": "需求、容量与架构边界",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U2",
+      "title": "创建、价格与数据库事务",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U3",
+      "title": "库存并发、生命周期与热点",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U4",
+      "title": "支付持久步骤与 Outbox",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U5",
+      "title": "过载、恢复和验证",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U6",
+      "title": "面试与全文验收",
+      "status": "PENDING",
+      "checks": []
+    }
+  ],
+  "pending_issues": [
+    "需求、容量与架构边界",
+    "创建、价格与数据库事务",
+    "库存并发、生命周期与热点",
+    "支付持久步骤与 Outbox",
+    "过载、恢复和验证",
+    "面试与全文验收"
+  ],
+  "next_action": "原位整改容量、服务边界与创建契约",
+  "final_review": "PENDING"
+}
