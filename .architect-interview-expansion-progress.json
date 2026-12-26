@@ -2562,8 +2562,16 @@
       "10-面试冲刺与检查清单/04-面试前最终检查/04-准备简洁、量化且诚实的项目答案.md",
       "10-面试冲刺与检查清单/04-面试前最终检查/05-保留时间反问架构挑战、团队职责与成功标准.md"
     ],
-    "active": null,
-    "lease_epoch": 24,
+    "active": {
+      "path": "04-Java后端架构/05-后端性能与可靠性/04-幂等、去重、补偿与最终一致性.md",
+      "base_commit_sha": "78134d8dd58cb73afa756d2c9c41484793f1899d",
+      "base_blob_sha": "5598a68c1ac3d31eb7a71b32d01cc337c8a997ea",
+      "wip_branch": "architect-interview/v2-wip/418146bc2de82dc6",
+      "run_token": "v2-2026-12-26T11:28:22.196Z-7fumu8ymd5n",
+      "lease_epoch": 25,
+      "lease_until": "2026-12-26T11:43:22.196Z"
+    },
+    "lease_epoch": 25,
     "lease_duration_seconds": 900,
     "lease_renew_interval_seconds": 300,
     "reviews": {
