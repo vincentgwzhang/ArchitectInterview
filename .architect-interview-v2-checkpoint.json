@@ -1,0 +1,59 @@
+{
+  "quality_standard_id": "mechanism-scenario-v2",
+  "path": "04-Java后端架构/05-后端性能与可靠性/04-幂等、去重、补偿与最终一致性.md",
+  "base_commit_sha": "78134d8dd58cb73afa756d2c9c41484793f1899d",
+  "base_blob_sha": "5598a68c1ac3d31eb7a71b32d01cc337c8a997ea",
+  "draft_blob_sha": "5598a68c1ac3d31eb7a71b32d01cc337c8a997ea",
+  "run_token": "v2-2026-12-26T11:28:22.196Z-7fumu8ymd5n",
+  "lease_epoch": 25,
+  "checkpoint_seq": 1,
+  "previous_checkpoint_commit_sha": null,
+  "knowledge_units": [
+    {
+      "id": "U1",
+      "title": "请求身份、并发唯一键、结果重放与恢复租约",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U2",
+      "title": "Inbox、offset、版本与业务去重",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U3",
+      "title": "Transactional Outbox、租约与发布时序",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U4",
+      "title": "Saga、未知结果及对账",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U5",
+      "title": "最终一致性、故障矩阵与观测",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U6",
+      "title": "面试、运行实验与全文验收",
+      "status": "PENDING",
+      "checks": []
+    }
+  ],
+  "pending_issues": [
+    "请求身份、并发唯一键、结果重放与恢复租约",
+    "Inbox、offset、版本与业务去重",
+    "Transactional Outbox、租约与发布时序",
+    "Saga、未知结果及对账",
+    "最终一致性、故障矩阵与观测",
+    "面试、运行实验与全文验收"
+  ],
+  "next_action": "重写请求幂等与消息去重，验证并发和故障语义",
+  "final_review": "PENDING"
+}
