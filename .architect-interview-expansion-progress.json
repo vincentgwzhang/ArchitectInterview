@@ -2562,17 +2562,7 @@
       "10-面试冲刺与检查清单/04-面试前最终检查/04-准备简洁、量化且诚实的项目答案.md",
       "10-面试冲刺与检查清单/04-面试前最终检查/05-保留时间反问架构挑战、团队职责与成功标准.md"
     ],
-    "active": {
-      "path": "04-Java后端架构/05-后端性能与可靠性/02-连接池、线程池、批处理与背压.md",
-      "base_commit_sha": "599488e411c918ba64da1f59faffedb4e07d707c",
-      "base_blob_sha": "8a44f5f3240adff396bcc18d8afe065d9217accc",
-      "wip_branch": "architect-interview/v2-wip/ee8680eaeaa0f478",
-      "run_token": "v2-2026-12-26T01:32:49.144Z-svsoa8pqbno",
-      "lease_epoch": 23,
-      "lease_until": "2026-12-26T01:51:42.078Z",
-      "last_checkpoint_commit_sha": "f9a42c8558bfd355e4f0c2bf5067d05913d0c32c",
-      "last_checkpoint_seq": 6
-    },
+    "active": null,
     "lease_epoch": 23,
     "lease_duration_seconds": 900,
     "lease_renew_interval_seconds": 300,
@@ -3247,6 +3237,36 @@
         ],
         "commit_sha": null,
         "checkpoint_commit_sha": "742b3e3309036a6ded8ac3ac8848c0ef6a0a44f3"
+      },
+      "04-Java后端架构/05-后端性能与可靠性/02-连接池、线程池、批处理与背压.md": {
+        "path": "04-Java后端架构/05-后端性能与可靠性/02-连接池、线程池、批处理与背压.md",
+        "status": "REWRITTEN",
+        "quality_standard_id": "mechanism-scenario-v2",
+        "reviewed_at": "2026-12-26T01:37:26.881Z",
+        "base_blob_sha": "8a44f5f3240adff396bcc18d8afe065d9217accc",
+        "content_blob_sha": "eafbc96bde8f0a669dcb8e745b2fdb35f7914ed4",
+        "coverage": [
+          "有界资源、Little与排队时间/字节预算",
+          "JDBC/Hikari/HTTP连接池、申请持有归还、事务饥饿及集群预算",
+          "线程池准入、拒绝及Future生命周期、饥饿与停机",
+          "批次形成与流控、JDBC失败语义、Kafka聚合与可恢复进度",
+          "限并发与Semaphore生命周期、Reactive Demand、消息积压与反馈",
+          "截止时间、端到端过载与恢复、指标排障",
+          "完整面试与答案、官方版本、实测与整章验收"
+        ],
+        "checks": [
+          "用统一边界推导Little、净积压、内存字节与队列时限；Python算术实测",
+          "连接状态与HikariCP 5.1.0 README/ProxyConnection源码核验，JDBC 21 API，具体池时序、嵌套事务饥饿、滚动发布和HTTP连接/流边界；未连接真实池",
+          "JDK21 execute顺序、Worker/队列/future/拒绝语义；PoolLab逐步断言三队列、RejectLab四策略实跑通过，含静默丢弃Future RUNNING反例；饥饿及关停",
+          "固定成本定量、按数量/字节/第一条等待/发送槽状态机；Python批次模拟实测；SQLite事务回滚、逐条提交与重放验证；JDBC21 updateCounts、Kafka4.0配置和offset恢复官方核验；未实际运行JDBC/Kafka",
+          "Semaphore许可生命周期、公平性与API；PermitLab实测超时/cancel后仍占许可，完成才release；DemandLab实测Flow交付窗口；RS1.0.4及Kafka4.0 pause/poll核验；HTTP反馈与消息lag推演",
+          "800ms deadline与阶段预算、50/60 Pod共享连接+活跃查询双约束、慢十倍排队/拒绝、恢复净速率及监控证据链；虚构容量与真实实验区分",
+          "逐节核对原有十二节的知识点与当前知识链，补六组面试推演、多层追问、十六条有推理的自测",
+          "核对 JDK21、HikariCP 5.1.0 配置及源码、Spring Boot 3.3、Kafka 4.0、Reactive Streams 1.0.4 与 HTTP RFC 版本来源",
+          "从正文实际复跑4个Java与2个Python实验；校验算术、标题、Markdown 围栏及4条仓库内相对链接；标明未运行的环境依赖及压测"
+        ],
+        "commit_sha": null,
+        "checkpoint_commit_sha": "f9a42c8558bfd355e4f0c2bf5067d05913d0c32c"
       }
     },
     "checkpoint_protocol": {
