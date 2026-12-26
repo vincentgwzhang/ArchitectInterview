@@ -2562,17 +2562,7 @@
       "10-面试冲刺与检查清单/04-面试前最终检查/04-准备简洁、量化且诚实的项目答案.md",
       "10-面试冲刺与检查清单/04-面试前最终检查/05-保留时间反问架构挑战、团队职责与成功标准.md"
     ],
-    "active": {
-      "path": "04-Java后端架构/05-后端性能与可靠性/05-日志、指标、链路追踪与线上问题诊断.md",
-      "base_commit_sha": "9388b207bffc7d881bbe6a5b433d3b78668cd7d7",
-      "base_blob_sha": "5fd5dd57676f9792f258b904a2187b8584546c5d",
-      "wip_branch": "architect-interview/v2-wip/86c9f10da6558199",
-      "run_token": "v2-2026-12-26T16:28:29.621Z-ft434e0sc8",
-      "lease_epoch": 26,
-      "lease_until": "2026-12-26T16:47:28.856Z",
-      "last_checkpoint_commit_sha": "d74c2fa367a7c1deb574dcbd34fd370ab2056f04",
-      "last_checkpoint_seq": 4
-    },
+    "active": null,
     "lease_epoch": 26,
     "lease_duration_seconds": 900,
     "lease_renew_interval_seconds": 300,
@@ -3329,6 +3319,32 @@
         ],
         "commit_sha": null,
         "checkpoint_commit_sha": "e6c60146b1993707d4f780cd80abbfe1c689014e"
+      },
+      "04-Java后端架构/05-后端性能与可靠性/05-日志、指标、链路追踪与线上问题诊断.md": {
+        "path": "04-Java后端架构/05-后端性能与可靠性/05-日志、指标、链路追踪与线上问题诊断.md",
+        "status": "REWRITTEN",
+        "quality_standard_id": "mechanism-scenario-v2",
+        "reviewed_at": "2026-12-26T16:33:10.337Z",
+        "base_blob_sha": "5fd5dd57676f9792f258b904a2187b8584546c5d",
+        "content_blob_sha": "b91cede0b7d6aa98786a725676b0fe9af58995a0",
+        "coverage": [
+          "信号选择、关联字段与结构化日志管道",
+          "RED/USE、PromQL、分布与标签成本",
+          "Java 上下文、跨服务追踪与采样",
+          "SDK/Collector 可靠性和安全边界",
+          "诊断、SLO告警与恢复",
+          "面试、运行实验与全文验收"
+        ],
+        "checks": [
+          "同操作的多入口与后台Trace、日志发出边界、低成本安全字段、按条数与字节估算日志管道溢出；Python计算通过",
+          "RED/USE分母与分段、Counter重启、经典桶插值、时序基数、Exemplar；Python模拟通过，PromQL未执行",
+          "800ms时序与并行关键路径；W3C traceparent验证与Link；Java 21 单工作线程复现泄漏、捕获、异常清理，未运行OTel SDK",
+          "用 head/tail 选择偏差、decision_wait内存估算和跨节点晚到、Collector出口队列与持久窗口推演；官方资料，未部署Collector",
+          "分版本与区定位、800ms关键路径、线程/事务证据、兼容回滚与支付待确认；双窗口燃烧和无数据模型实跑",
+          "保留原十二节主题，核对7组连续面试和13条自测、Markdown围栏、JSON与仓库相对路径；最终正文提取运行2个Python和1个Java实验；Prometheus 3.5、Java SE 21、OTel固定版本及W3C核验，外部组件及诊断命令未运行"
+        ],
+        "commit_sha": null,
+        "checkpoint_commit_sha": "d74c2fa367a7c1deb574dcbd34fd370ab2056f04"
       }
     },
     "checkpoint_protocol": {
