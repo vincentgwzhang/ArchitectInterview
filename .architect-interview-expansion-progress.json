@@ -2562,17 +2562,7 @@
       "10-面试冲刺与检查清单/04-面试前最终检查/04-准备简洁、量化且诚实的项目答案.md",
       "10-面试冲刺与检查清单/04-面试前最终检查/05-保留时间反问架构挑战、团队职责与成功标准.md"
     ],
-    "active": {
-      "path": "04-Java后端架构/06-Java架构面试题/03-如何保证接口幂等与数据一致性.md",
-      "base_commit_sha": "c7c95285ab9d8a43bcc5bbaf1724574f82425f95",
-      "base_blob_sha": "9a3f593e91abfdc17502d1be6c95873110557c62",
-      "wip_branch": "architect-interview/v2-wip/af6d04e1314a2b30",
-      "run_token": "v2-2026-12-27T07:28:54.835Z-9vo5ktntigr",
-      "lease_epoch": 29,
-      "lease_until": "2026-12-27T07:47:14.171Z",
-      "last_checkpoint_commit_sha": "7db236c5574d754478fe61d27d587339181b2835",
-      "last_checkpoint_seq": 3
-    },
+    "active": null,
     "lease_epoch": 29,
     "lease_duration_seconds": 900,
     "lease_renew_interval_seconds": 300,
@@ -3407,6 +3397,28 @@
         ],
         "commit_sha": null,
         "checkpoint_commit_sha": "b84b10562e2a2ee9be0f9bc29ef7d9477fb8e0de"
+      },
+      "04-Java后端架构/06-Java架构面试题/03-如何保证接口幂等与数据一致性.md": {
+        "path": "04-Java后端架构/06-Java架构面试题/03-如何保证接口幂等与数据一致性.md",
+        "status": "REWRITTEN",
+        "quality_standard_id": "mechanism-scenario-v2",
+        "reviewed_at": "2026-12-27T07:32:58.333Z",
+        "base_blob_sha": "9a3f593e91abfdc17502d1be6c95873110557c62",
+        "content_blob_sha": "122555510c28193d010670b50aec6112fcfba77e",
+        "coverage": [
+          "接口身份、本地事务、提交不确定性",
+          "异步操作、条件更新与账本不变量",
+          "消息、Saga、补偿与对账",
+          "一致性、保留、灾备和全文验收"
+        ],
+        "checks": [
+          "同键指纹与授权、双会话提交/回滚/等待、提交未知重连查证及PostgreSQL 17 RC",
+          "栅栏代次与外部副作用、If-Match与原结果回执、余额守卫与借贷同事务；SQLite实跑",
+          "Outbox崩溃重发、Kafka连续前缀、版本缺口、退款和权威对账；确定性模型通过",
+          "读己之写、恢复水位和保留期限；核对原十三节、六组练习十三道自测、Markdown围栏及相对链接；两组 Python 实测通过，PostgreSQL/Kafka及HTTP与支付集成未执行"
+        ],
+        "commit_sha": null,
+        "checkpoint_commit_sha": "7db236c5574d754478fe61d27d587339181b2835"
       }
     },
     "checkpoint_protocol": {
