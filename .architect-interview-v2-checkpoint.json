@@ -3,11 +3,11 @@
   "path": "04-Java后端架构/06-Java架构面试题/02-如何排查Java服务CPU或内存异常.md",
   "base_commit_sha": "ed5b84413019ff22761f45fde9903e0f77344903",
   "base_blob_sha": "1c2e0c3fd5102ca7e5fff4be5671719d37513691",
-  "draft_blob_sha": "f71de80413bdf6b8102b5508426ae197739d465a",
+  "draft_blob_sha": "11b86b8ffadb21e70fb512cdec720f1ebc0ed4a8",
   "run_token": "v2-2026-12-27T02:35:31.272Z-i1q9c8tbmhm",
   "lease_epoch": 28,
-  "checkpoint_seq": 2,
-  "previous_checkpoint_commit_sha": "a4f5643fd1bd84f7d68d78275cce165214b79ed1",
+  "checkpoint_seq": 3,
+  "previous_checkpoint_commit_sha": "67092bbeb35e02e8774bad1ec956bdad13ed261f",
   "knowledge_units": [
     {
       "id": "U1",
@@ -28,14 +28,18 @@
     {
       "id": "U3",
       "title": "Heap、RSS、容器 OOM 与分配保留",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "比较cgroup、RSS、heap及oom证据，区分分配压力与保留；OpenJDK 21实跑Direct Buffer容量实验"
+      ]
     },
     {
       "id": "U4",
       "title": "Dump 对象图、NMT 与堆外责任",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "对象图共享路径、Dominator、Heap Dump风险、NMT差分盲区；核验JDK21和MAT文档"
+      ]
     },
     {
       "id": "U5",
@@ -51,11 +55,9 @@
     }
   ],
   "pending_issues": [
-    "Heap、RSS、容器 OOM 与分配保留",
-    "Dump 对象图、NMT 与堆外责任",
     "事故缓解、容量复测与实验",
     "面试与全文验收"
   ],
-  "next_action": "完善堆、容器 OOM、对象图和 NMT",
+  "next_action": "核验两起事故、面试答案、来源和完整实验",
   "final_review": "PENDING"
 }

@@ -176,6 +176,8 @@ Reserved是保留虚拟地址空间，Committed是已承诺可用的区域，两
 
 容器limit=2GiB、Xmx=1.5GiB，只剩约512MiB留给所有其他计费来源与余量。若Direct峰值256MiB、Metaspace160MiB、线程实际驻留等又增加，就可能在堆未满时被杀。这是教学预算，不是简单相加就能精确预测RSS，应结合实际峰值、共享页和计费口径验证。
 
+容器计费实例（教学样本）：同一 cgroup limit=2,048MiB，5 分钟内 `memory.current` 从1,400→1,980MiB，进程 RSS 从1,200→1,760MiB，Java heap used 回收后仍约650MiB。这个差分提示增量大多在堆外或进程其他驻留页，不能拿 RSS－Heap Used 直接当 native。先按 `memory.stat` 的 `anon/file/kernel` 大类取增量，再与 Direct Buffer 指标、线程数、类加载、进程 `smaps_rollup`、父组计费对齐。proc 文件与 cgroup 指标采用不同采样方法，内核统计字段也可能是包含关系（例如某些细分类属于 file），不能全部相加来「对平」单一数字。RSS 共享页可多次计入进程，PSS 按共享比例分摊，二者仍不保证等于容器记账。
+
 ### 4.2 Heap Leak与Allocation Pressure
 
 堆泄漏（Heap Leak）指本不应继续存活的对象仍从GC Root可达，回收器不能释放。稳定可比负载下，经过有效回收周期后的存活基线持续上涨，是强线索；但业务缓存预热或数据规模增长也会抬高基线，需要证明对象生命周期不合理。
@@ -184,6 +186,16 @@ Reserved是保留虚拟地址空间，Committed是已承诺可用的区域，两
 
 “Full GC后仍上涨”是传统诊断表述，不应要求所有收集器都先做手工Full GC。不同GC的并发周期、代际和统计不同，应以实际收集器的有效回收后存活数据比较；强制GC本身可能长停顿并改变现场。高GC CPU既可能是压力，也可能是存活集接近容量，必须看趋势和机制。
 
+用三个等量负载、同收集器的有效回收点区分：
+
+| 观察 | 分配率 / 回收后存活 | 初步假设 | 反证或补证 |
+| --- | --- | --- | --- |
+| A | 100→900MiB/s，基线都在500～530MiB | 高频短命对象推动收集 | 对比采样栈与请求体，降低分配后观察 GC CPU 与吞吐 |
+| B | 分配率约100MiB/s，基线500→700→900MiB | 长期保留或正常存活集增长 | 对齐队列深度、缓存基数和同类对象引用路径；停止生产并排空后复测 |
+| C | 基线保持500MiB，容器记账却持续增长 | 优先查堆外和内核计费 | 检查线程/Direct/类、NMT 与 file/anon；不能由 A/B 的堆工具替代 |
+
+分配采样给出产生位置以及采样口径下的量，比对象数更相关的是字节与持续时间。保留证据需要可达性或生命周期；「JSON 分配量最大」与「它保留了最多存活对象」可能同时一真一假。
+
 ### 4.3 Native、Direct、Metaspace和线程栈
 
 Heap稳定而RSS增长时，检查Direct Buffer池、线程数量、类加载与卸载、JNI库、内存映射及分配器行为。Direct Buffer Java包装对象虽在Heap，实际大块数据在堆外，单看byte[]直方图可能漏掉。Cleaner回收时机和库自己的引用计数也会影响释放，不能把“调用System.gc”当生产修复。
@@ -191,6 +203,33 @@ Heap稳定而RSS增长时，检查Direct Buffer池、线程数量、类加载与
 Metaspace增长可能来自正常动态类加载，也可能是ClassLoader被旧线程、静态注册表、ThreadLocal或缓存引用而无法卸载。看类/加载器数量、部署周期和保留路径；仅提高MaxMetaspaceSize会延迟复发，限制过低又可能制造新的OOM。
 
 大量平台线程会占用栈地址空间和实际驻留页，线程创建还受进程/系统限制。线程数乘Xss可作为栈保留量数量级，不能直接当实际RSS；虚拟线程栈存储方式不同，不能按每个虚拟线程固定Xss套用。修复无界线程创建、未关闭执行器和过高并发比单改栈大小更可靠。
+
+Java SE 21 可用 `ManagementFactory.getPlatformMXBeans(BufferPoolMXBean.class)` 按名称查看 `direct` 和映射池。 `getCount()` 是估计数，`getTotalCapacity()` 是容量，`getMemoryUsed()` 是 JVM 报告的估计用量，可能因对齐或实现而不同，也可返回 -1。它覆盖 JVM 可报告的缓冲池，无法代替 JNI、第三方分配器和所有资源的统计。
+
+~~~java
+import java.lang.management.BufferPoolMXBean;
+import java.lang.management.ManagementFactory;
+import java.lang.ref.Reference;
+import java.nio.ByteBuffer;
+import java.util.ArrayList;
+
+class DirectPoolLab {
+    public static void main(String[] args) {
+        BufferPoolMXBean direct = ManagementFactory.getPlatformMXBeans(BufferPoolMXBean.class)
+            .stream().filter(p -> p.getName().equals("direct")).findFirst().orElseThrow();
+        long first = direct.getTotalCapacity();
+        int cap = 1024 * 1024;
+        var retained = new ArrayList<ByteBuffer>();
+        for (int i = 0; i < 8; i++) retained.add(ByteBuffer.allocateDirect(cap));
+        long delta = direct.getTotalCapacity() - first;
+        if (delta < 8L * cap) throw new AssertionError("direct capacity " + delta);
+        Reference.reachabilityFence(retained);
+        System.out.println("direct buffer capacity increased by at least 8 MiB");
+    }
+}
+~~~
+
+以 `java DirectPoolLab.java` 执行。模型保留8个缓冲区，只断言 JVM 可见的 Direct 容量增量，不断言 RSS 恰好增加8MiB，也不要求清引用后立刻归零。测试 RSS 是否复位还要确认 Buffer 包装对象可回收、引用计数/显式关闭契约、页驻留和分配器是否将地址返还给系统。
 
 ## 五、Memory排查流程与Heap证据解释
 
@@ -201,6 +240,8 @@ Metaspace增长可能来自正常动态类加载，也可能是ClassLoader被旧
 先识别错误类型：Java heap space说明堆分配失败，Direct buffer memory指向相关堆外限制，Metaspace说明元数据空间问题，unable to create native thread还可能是线程或系统资源限制。Container OOMKill是外部内存治理终止，JVM可能来不及抛Java OOM和生成dump。exit code 137仅表明常见SIGKILL退出编码，不能单凭它证明内存超限，还需容器终止原因及cgroup/节点证据。
 
 cgroup v2的memory.events可提供oom、oom_kill等计数，memory.stat帮助分解匿名页、文件页等。先定位该进程真实cgroup路径，不假设所有环境固定挂载位置；v1文件名和统计不同，不能混用。应用重启会使某些指标归零，容器/Pod生命周期也影响计数，要保存前后事件。
+
+对齐退出证据示例：容器前一轮 limit=2,048MiB，临退出曲线接近上限、`memory.events.local` 的 `oom_kill` 由0→1且运行时终止原因 OOMKilled，支持该组发生外部内存杀死；仍需结合时间、父组和节点事件确认受害进程和压力来源。`memory.events` 默认涉及层级计数，混用父子组会将邻居的事件误归给 Java。反过来，若 JVM 日志有 `OutOfMemoryError: Java heap space`、堆逼近 Xmx，容器 `oom_kill` 无增量，优先按 JVM 内部失败取证。只有 exit137 时分类仍不确定。用上一次容器的终止原因，别看重启后的新进程内存低就排除旧故障。
 
 ### 5.2 安全生成Heap Dump
 
@@ -222,6 +263,8 @@ Shallow Size是对象自身占用，不包含其引用的其他对象；Retained
 支配（Dominator）关系表示从GC Roots到对象Y的所有路径都经过X，X支配Y；Dominator Tree帮助找到“谁控制着大块存活集”。Retainer Path或Path to GC Roots则解释对象为什么仍可达，例如静态Map→Entry→订单DTO→大byte[]。两者结合才能从“占用很多”追到“不该持有的生命周期”。
 
 大Retained对象可能是合理缓存，根因需要与容量上限、业务规模和时间比较；共享对象的Retained Size也不能任意相加。分析软/弱引用时说明工具是否排除这些路径，不应把所有可达路径都等价视为强保留。比较两份dump也要考虑负载和采集GC行为差异。
+
+对象图小例（虚构，忽略包装开销）。Root R→静态 Map M→数组 A(100MiB)，同时 R→活跃任务 T→A。此时 M 的 shallow 体积很小，它不支配 A，因为还存在 R→T→A。T 完成并消除强引用后，若 R→M→A 是唯一强路径，M 才支配 A，清缓存有机会释放100MiB。第二份堆快照若拍在500个请求仍在途，不能与第一份空闲快照直接比较。MAT 可先用 Dominator Tree 缩小范围，再用 Path to GC Roots 检查例如线程工人、静态 map 或监听器持有的强路径。对多个共享对象的 retained size 求和前确认集合关系，父支配者与子支配者相加会重复计算。
 
 ### 5.4 五类高频保留源及工程修复
 
@@ -249,6 +292,8 @@ jcmd 4242 VM.native_memory summary.diff scale=MB
 先保存基线，隔相同负载窗口再看diff，定位Thread、Class、Code、GC或其他类别增长。只看一次总数难以区分启动预热和持续增长。summary不足且需要调用点时，后续受控部署评估detail模式，而非在全量实例盲目增加追踪。
 
 NMT不覆盖所有第三方native库分配，也不等于进程RSS或容器完整计费。若RSS涨而NMT无明显增长，检查本地库、映射、文件缓存、分配器保留/碎片以及统计口径，结合/proc中映射和系统工具；不能直接宣称“肯定是JVM bug”。Direct、JNI和库资源要用对应指标和释放契约验证。
+
+NMT 推演：先保存冷启动后的基线，20分钟后 summary.diff 给出 Thread committed +120MiB、Class committed +10MiB，而容器记账增加300MiB。Thread 项增长应与平台线程数、栈用途和线程池配置交叉；同一时间 file +100MiB 时要核对日志/映射，但不能将 NMT committed 的130MiB 和 cgroup file100MiB 相加后称「已归因230MiB」。两者统计层不同。NMT未报增长也不排除JNI malloc、JDK以外本地库或页已提交但首次驻留。若线程数不增而 NMT Class 持续增长，用类加载器分布和 heap root 路径查是否过去的 class loader 被线程、注册表等持有；释放阻塞引用后复测类卸载与 RSS，两个指标不必同时立刻回落。
 
 ## 七、两个完整事故推演
 
