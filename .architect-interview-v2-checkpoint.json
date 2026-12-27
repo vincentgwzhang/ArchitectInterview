@@ -3,11 +3,11 @@
   "path": "04-Java后端架构/06-Java架构面试题/02-如何排查Java服务CPU或内存异常.md",
   "base_commit_sha": "ed5b84413019ff22761f45fde9903e0f77344903",
   "base_blob_sha": "1c2e0c3fd5102ca7e5fff4be5671719d37513691",
-  "draft_blob_sha": "11b86b8ffadb21e70fb512cdec720f1ebc0ed4a8",
+  "draft_blob_sha": "3e6089f77f0bd41b65bbc4d83599b7b85b91bd98",
   "run_token": "v2-2026-12-27T02:35:31.272Z-i1q9c8tbmhm",
   "lease_epoch": 28,
-  "checkpoint_seq": 3,
-  "previous_checkpoint_commit_sha": "67092bbeb35e02e8774bad1ec956bdad13ed261f",
+  "checkpoint_seq": 4,
+  "previous_checkpoint_commit_sha": "b1f7c5f5e3a3d6ac0e0c03fc6bd3c0630c35a2cf",
   "knowledge_units": [
     {
       "id": "U1",
@@ -44,20 +44,21 @@
     {
       "id": "U5",
       "title": "事故缓解、容量复测与实验",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "两起事故的控制变量、回滚、净排空、证据反例和容量复测；Python算术通过"
+      ]
     },
     {
       "id": "U6",
       "title": "面试与全文验收",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "保留原十一节，验收7组面试及13条自测、Markdown和相对链接；全文实验提取执行2个Java和1个Python，JDK21/cgroup v2/MAT来源核对；外部attach与生产故障未运行"
+      ]
     }
   ],
-  "pending_issues": [
-    "事故缓解、容量复测与实验",
-    "面试与全文验收"
-  ],
-  "next_action": "核验两起事故、面试答案、来源和完整实验",
-  "final_review": "PENDING"
+  "pending_issues": [],
+  "next_action": "检查最终 WIP 及默认分支，原子发布并清空 active",
+  "final_review": "PASSED"
 }

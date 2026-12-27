@@ -305,6 +305,8 @@ NMT 推演：先保存冷启动后的基线，20分钟后 summary.diff 给出 Th
 
 扩容可能暂时分摊CPU，却将更多尝试压到支付端，甚至扩大费用和故障。应把依赖总尝试和成功业务请求分开计量，防止表面吞吐提升来自重复工作。
 
+做一个可回滚的控制变量试验：同版本、相同200入口/s、2核限额、同一组可恢复支付故障。A 窗口重试500/s、成功150/s、CPU1.8核，则 CPU/成功请求约12ms；B 窗口只打开有限重试和退避，200入口/s、成功180/s、CPU1.08核，CPU/成功请求6ms。这些是推演中的假想结果。支持假设还要看到 Profile 中热重试栈和异常分配下降、真实依赖尝试收敛、支付 UNKNOWN 都有后续处置。若 CPU 降但成功也降至80/s，可能只因崩溃或拒绝减少工作，不能认定修复。若节流下降而依赖实际尝试不减，应排查配额变化或 worker 调度。
+
 ### 7.2 内存高：慢下游与无界队列
 
 虚构场景：订单Heap回收后基线由600MiB逐步到1.4GiB，队列从几百涨到两万，入队率1,000/s、完成800/s。Dump显示Queue支配大量请求上下文，每个约32KiB；两万项仅载荷就约625MiB，额外包装和执行中任务另计。
@@ -312,6 +314,8 @@ NMT 推演：先保存冷启动后的基线，20分钟后 summary.diff 给出 Th
 这是持续积压导致保留，不必先假设集合库泄漏。每秒净增200项，空队列约100秒就可增长到两万；扩大内存只能延迟失败。先限流、暂停非关键生产、恢复下游，避免把所有积压同时释放；再给队列任务数/字节/年龄设上限和拒绝契约，业务必须可靠接受时改用有容量治理的持久任务系统。
 
 若CPU和Heap恢复但容器仍接近limit，继续检查Direct和线程，而不是把第一个发现当作全部根因。最终验收包括业务恢复、积压排空、回收后基线稳定、堆外余量及再次故障时资源有界。
+
+若初始积压20,000项，暂停非关键生产把入队降到400/s，安全完成仍为800/s，理想50秒清空。归零后堆有效回收基线应回到接近原值，若仍在1.4GiB且相同数据规模，就回到 Dump 检查缓存或泄漏。若为同时控制任务年龄，将内存队列设为2,000项且受最大单项字节限制，依赖还能持续800/s时，队尾仅排队理论约2.5秒。上游 deadline 是1秒时，2,000仍太大，入队前不能靠「物理还有空间」接受；优先拒绝或对允许异步的任务转到有界持久队列，区分可撤销请求与已承诺业务。
 
 ## 八、缓解、复测与架构演进
 
@@ -321,7 +325,28 @@ NMT 推演：先保存冷启动后的基线，20分钟后 summary.diff 给出 Th
 
 把检查前移：版本基线、有限资源、慢依赖/大输入/长时间Soak测试、持续轻量记录、受控dump路径和可执行Runbook。线上诊断权限按最小范围配置，不暴露未认证JMX等管理入口。采样与数据保留也有成本，选择能稳定运行的方案而不是长期全量采集一切。
 
-## 九、面试完整回答与追问
+### 8.1 可以直接拿到面试里解释的验收
+
+事故影响按入口成功结果和尾延迟判定。开一次有限窗口 profile，不能断言所有周期都相同。修复后用同版本采集口径比较 `实际完成量、拒绝、CPU/有效请求、GC CPU、Direct、RSS、cgroup 留白、最老待办`。以旧版/新版同流量和故障作对照，再运行至少覆盖缓存过期和队列缓慢伸长的长压测。若 CPU/请求下降但 P99 抖动加重，查执行路径是否换成锁等待或过重回收；若内存隔离修复后 JVM 内部 OOM 消失但容器仍 OOMKill，应另证实父组或文件计费是否超限。生产中的具体阈值与压测持续时间由流量和故障时限作基线。使用[生产可观测性诊断](../05-后端性能与可靠性/05-日志、指标、链路追踪与线上问题诊断.md)校验入口和依赖尝试分母。
+
+~~~python
+cpu_seconds, window, quota, host = 18, 10, 2, 8
+cores = cpu_seconds / window
+assert cores == 1.8 and round(100 * cores / quota) == 90
+assert 100 * cores / host == 22.5 and format(2671, "x") == "a6f"
+assert 45 / 100 == 0.45
+assert 20_000 * 32 / 1024 == 625
+assert 20_000 / (1000 - 800) == 100
+assert 20_000 / (800 - 400) == 50
+assert 2000 / 800 == 2.5
+assert round(1.8 / 150 * 1000, 1) == 12
+assert round(1.08 / 180 * 1000, 1) == 6
+print("quota, queue, retained payload and CPU-per-success model passed")
+~~~
+
+## 九、面试练习与连续追问
+
+以下题目用于练习技术推演。先明确用户受损，再解释诊断证据能否推翻假设。
 
 ### 9.1 “CPU 100%怎么查？”
 
@@ -346,6 +371,18 @@ NMT 推演：先保存冷启动后的基线，20分钟后 summary.diff 给出 Th
 回答：若业务正常存活集增长，扩容可以是合理容量调整；但泄漏、无界队列或Direct资源未释放只会延迟复发，并增加GC、成本和dump难度。我会先保留最小证据和限制影响，确认增长来源，再选择加内存、减少保留或修队列等方案，并验证容器总余量和长期稳定性。
 
 追问“必须先找到根因才能重启吗？”答：不必，用户损失严重时先按Runbook止损，尽量保留轻量证据并逐实例恢复；重启是缓解，不代表诊断已经完成。
+
+### 9.5 节流周期比45%，是不是说明浪费了45%的CPU？
+
+10秒100个带宽周期里45个发生过节流，不能知道这些周期各自被限制了多久，也不等于45% CPU时长或请求损失。相同窗口 `usage_usec` 增18s，实际1.8核。若平均较低但 p99 和细粒度节流一起升高，可能有短时多线程突发提前耗尽配额。改变配额或限制此类并发后测实际CPU/success、吞吐和p99。追问「改成4核还能节流？」要核对祖先配额及竞争/可调度核，子组的数值不是最终有效带宽。
+
+### 9.6 Heap 不高、RSS 增长、NMT 也平，到底先看哪儿？
+
+先确认同一 PID/容器、同采样窗口和 `memory.current/events`。若 file 升而 anon 平，审查日志/映射与容器其他进程；若 RSS 和 anon 同升，结合 BufferPool、线程/类及对应第三方分配器。NMT committed 与驻留是不同维度，也不覆盖所有原生分配。若只见137，先查终止和事件证据；没有 dump 不能排除外部 OOM。追问「Direct 容量涨8MiB，能减去8MiB求其它？」不能用容量替代物理驻留。继续看同一时间有无 mmap、JNI 或计费修正因素。
+
+### 9.7 一条最大 retained 的数组到底是谁留住的？
+
+沿 GC Root 画强路径。若 Map 与任务同时引用数组，清 Map 时任务路径还在，Map 此时不支配数组。等任务退场再对比，一旦 Map 成为唯一保留源，该关联才解释大 retained size。看到 2万任务积压时先用排空实验，生产放缓后若基线回复，说明队列里的数据本来是可释放的等待工作；若队列清空后仍增长，要找另一个长期持有者。追问「该先导出 heap dump 吗？」临近容器或磁盘极限先降低影响，再针对一台有余量的实例留证据；先采曲线和低影响样本。
 
 ## 十、扫雷自测与推理答案
 
@@ -389,12 +426,28 @@ NMT 推演：先保存冷启动后的基线，20分钟后 summary.diff 给出 Th
 
 不是，-all改变是否包括不可达对象及默认请求Full GC等行为，不保证无停顿或低成本。采集仍可能高影响、耗大量磁盘并包含敏感数据，要先按目标JDK帮助和运维条件评估。
 
+### 10.11 JVM 回收后堆仍保持已提交1.5GiB，是否要把它当泄漏？
+
+看 Heap Used 的有效回收后基线、真实存活对象及容器是否有压力。Committed 是 JVM已承诺使用的空间，Collector 在负载变低后未必立即归还所有页。单一固定值无法证明对象长期增长。
+
+### 10.12 存在100个 RUNNABLE 线程，为什么两张 dump 仍不足以定位高 CPU？
+
+线程状态不是 CPU 计量，两张栈也可能都打到同一个本地阻塞读。用同 TID 时间增量和真实 CPU/JFR 样本核查，再与 cgroup 节流及负载对齐。虚拟线程身份不能用载体 TID 长期绑定。
+
+### 10.13 将线程池 Xss 乘以线程总数得到的是什么？
+
+如果仅统计使用该 Xss 的平台线程，得到栈保留量的数量级，不是 RSS，且还有 guard、实际驻留、其他线程和 JVM 细节。虚拟线程不能按该方式计算。线程创建失败时也查 PID/线程数量限制和资源余量。
+
 ## 十一、速记、来源与验证边界
 
 CPU先问分母，再分业务/GC/节流/宿主；用正确事件找热点，线程栈只是瞬时证据。内存先分Heap与进程/容器口径，再用分配看创建、对象图看保留、NMT看HotSpot原生类别。先恢复服务，证据验证机制，最后以长期和故障负载复测，避免“重启”“加Heap”成为最终答案。
 
-本次未在真实Java进程或容器执行jcmd、JFR、async-profiler、Heap Dump与NMT，也未做负载实验；命令为JDK21/Linux教学操作，需替换PID、目录并核验权限、磁盘与目标帮助。本地Python仅复核CPU、线程ID和队列内存算术，不能证明真实诊断结果。来源核验于2026-11-16。
+本轮从正文提取运行 OpenJDK 21.0.13.1 的两个独立进程：验证真实 JFR ThreadPark 事件、墙钟与 CPU 时钟的差别，以及 Direct Buffer 容量增量。Python 3.12.16 验证配额、线程ID、队列载荷、排空和 CPU/成功请求的算术。隔离环境没有 jcmd 命令行程序，未执行 PID 附加、Heap Dump、NMT、async-profiler、实际 cgroup 故障或生产负载。JFR 实验通过 Java API 在同一个测试进程内启动记录，两个事故数字均是教学假设。
 
+- [Java SE 21 ThreadMXBean](https://docs.oracle.com/en/java/javase/21/docs/api/java.management/java/lang/management/ThreadMXBean.html) · [BufferPoolMXBean](https://docs.oracle.com/en/java/javase/21/docs/api/java.management/java/lang/management/BufferPoolMXBean.html)：线程 CPU 时钟与缓冲池用量的可见性。
+- [HotSpot 21 Native Memory Tracking](https://docs.oracle.com/en/java/javase/21/vm/native-memory-tracking.html) · [Eclipse MAT Dominator Tree](https://help.eclipse.org/latest/topic/org.eclipse.mat.ui.help/concepts/dominatortree.html)：NMT追踪范围及对象图术语。
+
+- [Java SE 21 JFR Recording](https://docs.oracle.com/en/java/javase/21/docs/api/jdk.jfr/jdk/jfr/Recording.html)：本地实验配置阈值、启停记录及转储。
 - [JDK21 jcmd手册](https://docs.oracle.com/en/java/javase/21/docs/specs/man/jcmd.html)：命令语法、影响与Heap Dump行为。
 - [JDK21 Diagnostic Tools](https://docs.oracle.com/en/java/javase/21/troubleshoot/diagnostic-tools.html)：JFR、NMT及诊断边界；HotSpot选项不是Java语言统一保证。
 - [async-profiler官方项目](https://github.com/async-profiler/async-profiler)：事件、平台与工具说明，部署时锁定已验证发行版。
