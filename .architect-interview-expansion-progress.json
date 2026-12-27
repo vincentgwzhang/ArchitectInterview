@@ -2562,16 +2562,7 @@
       "10-面试冲刺与检查清单/04-面试前最终检查/04-准备简洁、量化且诚实的项目答案.md",
       "10-面试冲刺与检查清单/04-面试前最终检查/05-保留时间反问架构挑战、团队职责与成功标准.md"
     ],
-    "active": {
-      "path": "04-Java后端架构/06-Java架构面试题/05-如何设计兼容旧客户端的API演进策略.md",
-      "base_commit_sha": "26f45248becc5ba94b830eab2c38080d40edffc1",
-      "base_blob_sha": "9d24d0d24904a7d8fc54e77ff852aec7f49ae660",
-      "wip_branch": "architect-interview/v2-wip/de783aacbe0e2ce6",
-      "run_token": "api-1798392610249-xcdvnjvlg3",
-      "lease_epoch": 31,
-      "lease_until": "2026-12-27T17:49:29.195Z",
-      "last_checkpoint_commit_sha": "ebf2268f5329fde68682aaa0daaf77a8ece396b6"
-    },
+    "active": null,
     "lease_epoch": 31,
     "lease_duration_seconds": 900,
     "lease_renew_interval_seconds": 300,
@@ -3450,6 +3441,30 @@
         ],
         "commit_sha": null,
         "checkpoint_commit_sha": "263bbd03b7167b6d044c8caa499f7229c62c8769"
+      },
+      "04-Java后端架构/06-Java架构面试题/05-如何设计兼容旧客户端的API演进策略.md": {
+        "path": "04-Java后端架构/06-Java架构面试题/05-如何设计兼容旧客户端的API演进策略.md",
+        "status": "REWRITTEN",
+        "quality_standard_id": "mechanism-scenario-v2",
+        "reviewed_at": "2026-12-27T17:34:47.461Z",
+        "base_blob_sha": "9d24d0d24904a7d8fc54e77ff852aec7f49ae660",
+        "content_blob_sha": "73791b247ca87913acfc3dcfbc90d8658302c7d1",
+        "coverage": [
+          "已部署消费者与请求/响应契约",
+          "版本选择、能力、缓存与路由",
+          "边界适配、金额状态与跨版幂等",
+          "数据扩展回填、写者兼容与回滚",
+          "弃用观测、发布验证、追问自测"
+        ],
+        "checks": [
+          "旧 App/SDK 严格解析、滚动节点、缺席/null、分页漂移及月度旧消费者推演",
+          "能力依赖与权限、Vary 缓存匹配与旧缓存清理、按路由分版选择",
+          "保留精确金额适配，补充状态/币种投影边界、跨版本并发与超时矩阵；运行 Python 金额和投影测试",
+          "回填并发条件、迟到写者、按阶段回退，SQLite 验证条件更新保护，PostgreSQL 17 机制依据官方文档",
+          "补齐月结下线、灰度分版本指标与持续追问；10 节逐节复审，7 组练习、12 道自测；核对 Markdown、相对链接和版本来源，Python/SQLite 及 Java 21 实验通过；未执行真实集成"
+        ],
+        "commit_sha": null,
+        "checkpoint_commit_sha": "ebf2268f5329fde68682aaa0daaf77a8ece396b6"
       }
     },
     "checkpoint_protocol": {
