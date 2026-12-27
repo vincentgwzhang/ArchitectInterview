@@ -3,23 +3,27 @@
   "path": "04-Java后端架构/06-Java架构面试题/02-如何排查Java服务CPU或内存异常.md",
   "base_commit_sha": "ed5b84413019ff22761f45fde9903e0f77344903",
   "base_blob_sha": "1c2e0c3fd5102ca7e5fff4be5671719d37513691",
-  "draft_blob_sha": "1c2e0c3fd5102ca7e5fff4be5671719d37513691",
+  "draft_blob_sha": "f71de80413bdf6b8102b5508426ae197739d465a",
   "run_token": "v2-2026-12-27T02:35:31.272Z-i1q9c8tbmhm",
   "lease_epoch": 28,
-  "checkpoint_seq": 1,
-  "previous_checkpoint_commit_sha": null,
+  "checkpoint_seq": 2,
+  "previous_checkpoint_commit_sha": "a4f5643fd1bd84f7d68d78275cce165214b79ed1",
   "knowledge_units": [
     {
       "id": "U1",
       "title": "事故分流与 cgroup CPU 计量",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "同负载与按成功吞吐比较；cgroup v2用量、配额和节流周期推演；Linux内核文档"
+      ]
     },
     {
       "id": "U2",
       "title": "线程、JFR 与 CPU 证据链",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "TID/nid和Profiler事件边界；OpenJDK 21 实跑 CPU time 与 JFR ThreadPark，外部Attach未运行"
+      ]
     },
     {
       "id": "U3",
@@ -47,13 +51,11 @@
     }
   ],
   "pending_issues": [
-    "事故分流与 cgroup CPU 计量",
-    "线程、JFR 与 CPU 证据链",
     "Heap、RSS、容器 OOM 与分配保留",
     "Dump 对象图、NMT 与堆外责任",
     "事故缓解、容量复测与实验",
     "面试与全文验收"
   ],
-  "next_action": "原位整改 CPU 分流与可复现实验",
+  "next_action": "完善堆、容器 OOM、对象图和 NMT",
   "final_review": "PENDING"
 }

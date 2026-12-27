@@ -2,6 +2,8 @@
 
 > 本章按“用户影响→资源分类→低影响证据→验证假设→缓解与复测”推演。命令以Linux、HotSpot JDK 21为基线，cgroup文件限定v2；实际JDK发行版、容器命名空间、权限和Profiler版本要先核对。案例及数值均为虚构教学假设，不是用户经历或实测结论。
 
+本篇以 Linux 容器中的订单服务为例。先定位缺的是执行时间、可运行机会，还是内存余量，再决定采样方向。[性能基线与 Profiling](../05-后端性能与可靠性/01-性能基线、压测、Profiling与瓶颈定位.md)展开压测方法，[GC 与 JVM 调优](../01-Java核心与JVM/05-GC算法、内存泄漏、性能分析与JVM调优.md)解释各收集器内部机制。
+
 ## 一、先确认影响：异常数值不是根因
 
 ### 1.1 建立症状与变更时间线
@@ -12,6 +14,8 @@
 
 先明确故障风险：是否濒临容器OOM、是否有持续数据损坏、是否影响支付结果。可先限流、暂停非关键任务、隔离或逐实例回滚，让剩余实例承载安全流量，再采集证据。重启可以止损，但会销毁现场，不能作为最终解释。
 
+把证据按同一 10 秒窗口对齐（教学样本）：v2 和 v1 同负载，单实例 200 请求/s。v2 成功吞吐从198降到150/s，入口 p99 120→900ms，重试尝试 20→500/s。失效域先圈到 v2、受影响路由及 AZ。若 CPU 上升而成功吞吐同比上升，应该先比较 `消耗的 CPU 秒 / 完成的有效请求` 与 p99；若成功吞吐下降而 CPU 秒/成功请求翻倍，才进入无效工作或资源约束假设。比较两版要匹配 SKU/输入大小、CPU quota 和失败类型，否则请求组合偏移会制造回归假象。
+
 ### 1.2 CPU、Load与配额的口径
 
 CPU占用表示某段时间消耗的处理器时间，可能按单核100%或整机总容量归一化。假设进程10秒内累计消耗18秒CPU，平均使用1.8核；在2核配额下约90%，在8核整机视角只有22.5%。没有分母就无法比较看板和top。
@@ -19,6 +23,10 @@ CPU占用表示某段时间消耗的处理器时间，可能按单核100%或整�
 Linux Load Average不等于CPU百分比，包含可运行及某些不可中断等待任务的平均数量；I/O堵塞时Load高也可能CPU不高。线程数同样不等于可运行线程数，几千个等待线程与几千个忙循环线程的影响不同。
 
 容器CPU带宽限制（Throttling）意味着有可运行工作却暂时不能被调度。cgroup v2的cpu.max若为200000 100000，表示每100ms最多可用200ms CPU时间，约等于2核带宽；并不是固定绑在两颗物理核。检查cpu.stat在相同窗口的usage、nr_periods、nr_throttled与throttled_usec增量，并看祖先限制、CPU压力和尾延迟；节流周期比例不能直接等同“损失的CPU百分比”。
+
+本地 cgroup v2 例：`cpu.max = 200000 100000`。10s 内 `usage_usec` 增18,000,000，`nr_periods` 增100，`nr_throttled` 增45，得平均1.8核、占配额90%、45%周期发生过节流。这三个值口径不同。若四个线程都在跑，理想情况下可在约50ms花完一个周期的200ms CPU 时间，剩余时间等待下个周期，尾延迟受损，即使一分钟均值平缓。若将 quota 改为400000、工作量及有效可用核数不变，平均占比下降但实际 CPU 秒未必下降。还要查看父 cgroup 与 cpuset，否则子层显示400000仍可能被父层或可用核限制。
+
+在已经确认对应命名空间的实验环境，可先读 `/proc/PID/cgroup` 的 `0::path` 并结合 `/proc/PID/mountinfo` 找 cgroup2 挂载。容器内层的路径可能是相对 cgroup namespace 根的 `/`。确认映射后两次读取同一个目录的 `cpu.max`、`cpu.stat`、`cpu.pressure`，并检查父层预算。PSI 是因资源竞争造成的等待时间线索，throttling 表示带宽限额，两者不必同时升高。不要用开始/结束的累计计数差替代分母，更不要把 `throttled_usec` 当作丢掉的 CPU 时间。
 
 ## 二、先用什么证据：由低影响到高影响
 
@@ -44,6 +52,8 @@ CPU采样回答“线程实际在CPU上运行时主要执行什么”；Wall-clo
 
 JFR（Java Flight Recorder）结合多类事件、栈与时间，可在JDK Mission Control等工具分析；async-profiler可采集不同事件及原生栈，但权限、内核perf限制、平台和版本会影响可用事件。先使用已验证版本及有限时长/文件大小，不能宣称“Profiler永远无停顿且开销固定1%”。
 
+先选能推翻当前假设的观测。若高 CPU 发生在最老请求增加但 QPS 不变时，CPU profile 找业务帧或 GC/JIT native 线程；若 CPU 低且 800ms 请求有600ms空白，用 wall/锁/连接池等待指标看阻塞，不能拿没有热点的 CPU 栈排除慢依赖。若配置没有启用相应 JFR 事件、阈值高于实际耗时或采样窗口太短，则零条事件只代表没有记录。报告时记下事件类型、阈值、时长、版本、采集进程、请求负载。
+
 ## 三、CPU排查：把高占用分成可推翻的假设
 
 ### 3.1 从进程到高CPU线程
@@ -61,6 +71,8 @@ pidstat来自相应系统工具包，镜像未安装时不应误认为服务异�
 nid映射适用于相关HotSpot平台线程表示，不是所有线程模型的通用身份。虚拟线程会在载体线程上调度，不能把高CPU载体与某一个固定虚拟线程永久绑定；传统线程dump也未必提供需要的完整虚拟线程视图。JDK 21可先查Thread.dump_to_file帮助，再选择其支持的格式与工具，不跨版本照抄。
 
 RUNNABLE不等于正在吃CPU，Java线程处在本地socket读取等情况也可能显示RUNNABLE。必须结合线程CPU增量、采样栈与依赖耗时判断。线程dump只是某一时刻状态，一张图不足以证明循环或死锁持续存在。
+
+平台线程定位例：在采样窗口内 TID2671 增 0.9 CPU 秒，TID2690 增 0.01 CPU 秒，两者 dump 都显示 RUNNABLE。优先看 2671（`printf '%x\n' 2671` 得 a6f）在多个采样点的栈。若2671持续在 `retryPayment`、2690 接近 socket read，前者值得做 CPU profile，后者需查 wall 或依赖。确认相同 PID 命名空间与线程存活，系统 TID 不等于 Java `Thread.threadId()`。若观测到事件循环的工作线程一直等待连接、CPU 很低，增大线程数反而可能扩大池的等待者和排队内存。
 
 ### 3.2 采集JFR并正确读火焰图
 
@@ -97,6 +109,62 @@ profile设置通常提供较丰富事件，但比轻量持续记录可能有更�
 若服务CPU接近配额、节流增量高、尾延迟同步上升，可能是配额不足或短时突发；先确认应用是否无效耗CPU，再按成本与集群容量调整配额/并发。即使一分钟平均CPU不高，短周期内突发也可能触发带宽限额，需查看更细时间与节流数据。
 
 若同版同流量只有某宿主实例异常，且CPU调度压力、I/O等待或虚拟化steal等宿主指标异常，考虑邻居负载与节点问题。可受控迁移单实例验证，但迁移后好转只是支持该假设，仍应保存节点证据。不要用Host Noise一词替代具体调度或资源争用机制。
+
+### 3.5 可运行实验：真实 JFR ThreadPark 与线程 CPU 时钟
+
+在本地 OpenJDK 21 运行 `java CpuWaitLab.java`，使用平台线程，输出为定性验证，无生产测量。JFR 记录本线程的一次定时 park，以及同线程 CPU 时钟与墙钟的变化。纳秒计数必须是该 JVM 支持且已启用的线程 CPU 时间。
+
+~~~java
+import java.lang.management.ManagementFactory;
+import java.nio.file.Files;
+import java.time.Duration;
+import java.util.concurrent.locks.LockSupport;
+import jdk.jfr.Recording;
+import jdk.jfr.consumer.RecordingFile;
+
+class CpuWaitLab {
+    static volatile long sink;
+    public static void main(String[] args) throws Exception {
+        var bean = ManagementFactory.getThreadMXBean();
+        if (!bean.isCurrentThreadCpuTimeSupported()) {
+            throw new IllegalStateException("current thread CPU time unavailable");
+        }
+        if (!bean.isThreadCpuTimeEnabled()) bean.setThreadCpuTimeEnabled(true);
+
+        long cpuStart = bean.getCurrentThreadCpuTime();
+        long sum = 0;
+        for (int i = 0; i < 2_000_000; i++) sum = (sum * 31) ^ i;
+        sink = sum;
+        if (bean.getCurrentThreadCpuTime() <= cpuStart) throw new AssertionError();
+
+        var file = Files.createTempFile("cpu-wait-lab-", ".jfr");
+        try (var recording = new Recording()) {
+            recording.enable("jdk.ThreadPark").withThreshold(Duration.ofMillis(5));
+            recording.start();
+            long waitDeadline = System.nanoTime() + 150_000_000L;
+            long wallStart = System.nanoTime();
+            cpuStart = bean.getCurrentThreadCpuTime();
+            long left;
+            while ((left = waitDeadline - System.nanoTime()) > 0) {
+                LockSupport.parkNanos(left);
+            }
+            long wall = System.nanoTime() - wallStart;
+            long cpu = bean.getCurrentThreadCpuTime() - cpuStart;
+            recording.stop();
+            recording.dump(file);
+            boolean measuredPark = RecordingFile.readAllEvents(file).stream().anyMatch(e ->
+                "jdk.ThreadPark".equals(e.getEventType().getName())
+                    && e.getThread().getJavaThreadId() == Thread.currentThread().threadId());
+            if (!measuredPark || wall <= cpu) throw new AssertionError();
+            System.out.println("CPU clock and JFR ThreadPark verified; wall time exceeds CPU time");
+        } finally {
+            Files.deleteIfExists(file);
+        }
+    }
+}
+~~~
+
+ThreadPark 由等待达到事件阈值的 park 产生；如果事件改成 CPU 采样，等待阶段不会以等同墙钟的权重出现。若平台限制线程 CPU 时间、模块不可用或 park 过短，验证应报告该限制。这里用 JFR API 启动记录，线上 PID 命令、工具 Attach 与 async-profiler 未在该实验运行。
 
 ## 四、Memory分类：Heap、RSS和容器内存不是同一个数
 
