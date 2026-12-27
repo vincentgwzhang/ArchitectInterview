@@ -2525,16 +2525,7 @@
       "07-AWS云架构/08-成本优化与FinOps/04-Spot、Savings-Plans、Reserved-Instances的组合策略.md",
       "07-AWS云架构/08-成本优化与FinOps/05-单位经济成本、成本异常检测与FinOps文化.md"
     ],
-    "active": {
-      "path": "05-微服务架构/01-服务拆分与领域建模/01-单体、模块化单体与微服务的适用场景.md",
-      "base_commit_sha": "178c7b25167370cc2d8c7eb7e28b94b9637ab0c3",
-      "base_blob_sha": "43ff2ea84482f6c5d54cd724088330e437d78435",
-      "wip_branch": "architect-interview/v2-wip/c548b1212796af813",
-      "run_token": "monolith-1798410554302-0ymrcxxp8wh",
-      "lease_epoch": 32,
-      "lease_until": "2026-12-27T22:53:16.180Z",
-      "last_checkpoint_commit_sha": "86bd0298e27c25e2353c9aa5e7efb4060903b19a"
-    },
+    "active": null,
     "lease_epoch": 32,
     "lease_duration_seconds": 900,
     "lease_renew_interval_seconds": 300,
@@ -3437,6 +3428,34 @@
         ],
         "commit_sha": null,
         "checkpoint_commit_sha": "ebf2268f5329fde68682aaa0daaf77a8ece396b6"
+      },
+      "05-微服务架构/01-服务拆分与领域建模/01-单体、模块化单体与微服务的适用场景.md": {
+        "path": "05-微服务架构/01-服务拆分与领域建模/01-单体、模块化单体与微服务的适用场景.md",
+        "status": "REWRITTEN",
+        "quality_standard_id": "mechanism-scenario-v2",
+        "reviewed_at": "2026-12-27T22:38:58.036Z",
+        "base_blob_sha": "43ff2ea84482f6c5d54cd724088330e437d78435",
+        "content_blob_sha": "28ff74e0db0817e81a57f8e638cf97336191eb76",
+        "coverage": [
+          "部署、代码、数据边界与单体的运行机制（1–3）",
+          "模块化单体：接口、结构约束、事务与可靠事件（4）",
+          "微服务收益的可计算条件：交付、扩容、隔离（5）",
+          "网络、数据一致性、契约与运维代价（6）",
+          "分布式单体诊断及三类选型（7–8）",
+          "演进迁移、数据权威与回退（9）",
+          "完整面试、自测、速记、来源及全章复核（10–12）"
+        ],
+        "checks": [
+          "统一 O1/A 输入和运行、数据、部署边界；副本锁与滚动版本反例；结账实际指标与行锁、线程池/连接池隔离条件推演",
+          "接口状态和幂等数据写入；Spring Modulith 结构规则由官方核验；Python 3.12.16/SQLite 3.55.0 实测同库回滚、提交与独立库部分提交；同步、内存异步、Outbox崩溃表",
+          "兼容发布 v1/v2 具体请求、资源容量及 TCO 计算和变体、故障传播及安全身份反例",
+          "退款未知结果三时序、重试 3×3 和 deadline、Saga 部分提交与补偿状态表",
+          "六次变更矩阵、逐条/批量 RPC 延迟、三类选型及原题覆盖",
+          "租户切换 v100–v102、单写者 fencing、水位/反向同步和回滚条件",
+          "整章12个正文大节逐节核对原知识点及V2自足性；8组练习15道含答案自测；核验 Spring Modulith 2.2.0、SQLite、AWS官方文档；从最终正文提取Python实验重新执行通过；7个相对链接存在、标题不重复、围栏配对。未部署真实服务/框架/CDC。"
+        ],
+        "commit_sha": null,
+        "checkpoint_commit_sha": "86bd0298e27c25e2353c9aa5e7efb4060903b19a"
       }
     },
     "checkpoint_protocol": {
