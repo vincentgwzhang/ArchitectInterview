@@ -1,0 +1,45 @@
+{
+  "quality_standard_id": "mechanism-scenario-v2",
+  "path": "04-Java后端架构/06-Java架构面试题/03-如何保证接口幂等与数据一致性.md",
+  "base_commit_sha": "c7c95285ab9d8a43bcc5bbaf1724574f82425f95",
+  "base_blob_sha": "9a3f593e91abfdc17502d1be6c95873110557c62",
+  "draft_blob_sha": "9a3f593e91abfdc17502d1be6c95873110557c62",
+  "run_token": "v2-2026-12-27T07:28:54.835Z-9vo5ktntigr",
+  "lease_epoch": 29,
+  "checkpoint_seq": 1,
+  "previous_checkpoint_commit_sha": null,
+  "knowledge_units": [
+    {
+      "id": "U1",
+      "title": "接口身份、本地事务、提交不确定性",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U2",
+      "title": "异步操作、条件更新与账本不变量",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U3",
+      "title": "消息、Saga、补偿与对账",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U4",
+      "title": "一致性、保留、灾备和全文验收",
+      "status": "PENDING",
+      "checks": []
+    }
+  ],
+  "pending_issues": [
+    "接口身份、本地事务、提交不确定性",
+    "异步操作、条件更新与账本不变量",
+    "消息、Saga、补偿与对账",
+    "一致性、保留、灾备和全文验收"
+  ],
+  "next_action": "补接口事务和更新机制的面试推演",
+  "final_review": "PENDING"
+}
