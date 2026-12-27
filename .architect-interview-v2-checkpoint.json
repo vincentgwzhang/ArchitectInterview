@@ -3,11 +3,11 @@
   "path": "04-Java后端架构/06-Java架构面试题/03-如何保证接口幂等与数据一致性.md",
   "base_commit_sha": "c7c95285ab9d8a43bcc5bbaf1724574f82425f95",
   "base_blob_sha": "9a3f593e91abfdc17502d1be6c95873110557c62",
-  "draft_blob_sha": "915acd9ed9772305b53fa03134575bdd94e72326",
+  "draft_blob_sha": "122555510c28193d010670b50aec6112fcfba77e",
   "run_token": "v2-2026-12-27T07:28:54.835Z-9vo5ktntigr",
   "lease_epoch": 29,
-  "checkpoint_seq": 2,
-  "previous_checkpoint_commit_sha": "b0cb5aaede0b3a158d95bc131b109c8fb5c83da5",
+  "checkpoint_seq": 3,
+  "previous_checkpoint_commit_sha": "b695ef95a66079e5a2afff9bff640941441b96be",
   "knowledge_units": [
     {
       "id": "U1",
@@ -28,20 +28,21 @@
     {
       "id": "U3",
       "title": "消息、Saga、补偿与对账",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "Outbox崩溃重发、Kafka连续前缀、版本缺口、退款和权威对账；确定性模型通过"
+      ]
     },
     {
       "id": "U4",
       "title": "一致性、保留、灾备和全文验收",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "读己之写、恢复水位和保留期限；核对原十三节、六组练习十三道自测、Markdown围栏及相对链接；两组 Python 实测通过，PostgreSQL/Kafka及HTTP与支付集成未执行"
+      ]
     }
   ],
-  "pending_issues": [
-    "消息、Saga、补偿与对账",
-    "一致性、保留、灾备和全文验收"
-  ],
-  "next_action": "完成消息、Saga 和对账及整章验收",
-  "final_review": "PENDING"
+  "pending_issues": [],
+  "next_action": "核验 WIP 和默认分支最新进度后，原子发布并清空 active",
+  "final_review": "PASSED"
 }
