@@ -2562,8 +2562,16 @@
       "10-面试冲刺与检查清单/04-面试前最终检查/04-准备简洁、量化且诚实的项目答案.md",
       "10-面试冲刺与检查清单/04-面试前最终检查/05-保留时间反问架构挑战、团队职责与成功标准.md"
     ],
-    "active": null,
-    "lease_epoch": 30,
+    "active": {
+      "path": "04-Java后端架构/06-Java架构面试题/05-如何设计兼容旧客户端的API演进策略.md",
+      "base_commit_sha": "26f45248becc5ba94b830eab2c38080d40edffc1",
+      "base_blob_sha": "9d24d0d24904a7d8fc54e77ff852aec7f49ae660",
+      "wip_branch": "architect-interview/v2-wip/de783aacbe0e2ce6",
+      "run_token": "api-1798392610249-xcdvnjvlg3",
+      "lease_epoch": 31,
+      "lease_until": "2026-12-27T17:45:10.249Z"
+    },
+    "lease_epoch": 31,
     "lease_duration_seconds": 900,
     "lease_renew_interval_seconds": 300,
     "reviews": {
