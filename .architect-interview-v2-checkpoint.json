@@ -3,11 +3,11 @@
   "path": "05-微服务架构/01-服务拆分与领域建模/01-单体、模块化单体与微服务的适用场景.md",
   "base_commit_sha": "178c7b25167370cc2d8c7eb7e28b94b9637ab0c3",
   "base_blob_sha": "43ff2ea84482f6c5d54cd724088330e437d78435",
-  "draft_blob_sha": "dcc940bd75cde8c2b19df766f913fdf805d172e1",
+  "draft_blob_sha": "199c9d1f65af4bfb39b00da65e162e1a76e99360",
   "run_token": "monolith-1798410554302-0ymrcxxp8wh",
   "lease_epoch": 32,
-  "checkpoint_seq": 2,
-  "previous_checkpoint_commit_sha": "b92371f370c39ede237e5a6dffa2c78b35d0e0b3",
+  "checkpoint_seq": 3,
+  "previous_checkpoint_commit_sha": "05c1bf31ea0810764ccd33867ec0be5734beec7c",
   "knowledge_units": [
     {
       "id": "U1",
@@ -30,26 +30,34 @@
     {
       "id": "U3",
       "title": "微服务收益的可计算条件：交付、扩容、隔离（5）",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "兼容发布 v1/v2 具体请求、资源容量及 TCO 计算和变体、故障传播及安全身份反例"
+      ]
     },
     {
       "id": "U4",
       "title": "网络、数据一致性、契约与运维代价（6）",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "退款未知结果三时序、重试 3×3 和 deadline、Saga 部分提交与补偿状态表"
+      ]
     },
     {
       "id": "U5",
       "title": "分布式单体诊断及三类选型（7–8）",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "六次变更矩阵、逐条/批量 RPC 延迟、三类选型及原题覆盖"
+      ]
     },
     {
       "id": "U6",
       "title": "演进迁移、数据权威与回退（9）",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "租户切换 v100–v102、单写者 fencing、水位/反向同步和回滚条件"
+      ]
     },
     {
       "id": "U7",
@@ -59,8 +67,8 @@
     }
   ],
   "pending_issues": [
-    "U3–U6 需补独立发布、资源成本、网络失败、耦合诊断与迁移切换细节；U7练习和验收待完成。"
+    "U7：面试练习连续追问、自测答案、来源版本/交叉链接、最终代码及全文检查。"
   ],
-  "next_action": "从第5节独立发布与扩容推演继续。",
+  "next_action": "复核练习与所有正文、源链接和代码后最终验收。",
   "final_review": "PENDING"
 }
