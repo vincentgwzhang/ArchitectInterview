@@ -3,23 +3,27 @@
   "path": "04-Java后端架构/06-Java架构面试题/04-如何从同步阻塞系统演进到异步架构.md",
   "base_commit_sha": "d6dba319594b398a724835755949323d8b3feb4b",
   "base_blob_sha": "0a0c714536a73ef9cea7833aef64d1099114f9a0",
-  "draft_blob_sha": "0a0c714536a73ef9cea7833aef64d1099114f9a0",
+  "draft_blob_sha": "8fddea754bc3a84a486b87510d39c6b804d357be",
   "run_token": "v2-2026-12-27T12:32:54.914Z-wmvta81r09",
   "lease_epoch": 30,
-  "checkpoint_seq": 1,
-  "previous_checkpoint_commit_sha": null,
+  "checkpoint_seq": 2,
+  "previous_checkpoint_commit_sha": "5492693c7278189649c15acb8960439dd4811347",
   "knowledge_units": [
     {
       "id": "U1",
       "title": "同步关键路径、线程与迁移切口",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "订单时间线、join和线程占用反例、供应商硬配额与迁移切口"
+      ]
     },
     {
       "id": "U2",
       "title": "Outbox、事件兼容与消费边界",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "Outbox事务、租约与顺序，兼容金额单位，Kafka连续前缀与毒消息；本地SQLite实验通过"
+      ]
     },
     {
       "id": "U3",
@@ -35,11 +39,9 @@
     }
   ],
   "pending_issues": [
-    "同步关键路径、线程与迁移切口",
-    "Outbox、事件兼容与消费边界",
     "任务 API、负载与幂等恢复",
     "灰度归属、回滚、Java 并发与全篇验收"
   ],
-  "next_action": "原位整改关键路径、可靠接受与消费者",
+  "next_action": "完成 Operation、容量、归属灰度和 Java 取消推演",
   "final_review": "PENDING"
 }
