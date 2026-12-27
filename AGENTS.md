@@ -1,16 +1,29 @@
 # ArchitectInterview 内容编写与验收规则（机制与 Scenario 驱动 V2）
 
-## 0. 当前任务及执行顺序（2026-12-22 更新）
+## 0. 当前任务及执行顺序（2026-12-27 更新）
 
 目标：读者仅凭仓库正文即可独立学习本主题、解释机制、操作、推演结果、解决实际工程问题，应对 Senior Software Engineer 与 Solution Architect 面试和连续追问。Solution Architect 的决策基于技术机制；不把架构高度写成抽象治理、白皮书、泛泛 Best Practices 或术语堆积。
 
-用户最新指令：首先完整复审并整改 `04-Java后端架构`，完成后向用户报告供评价。若用户没有下达不同的新指令，自动按 **04 → 05 → 06 → 08 → 03 → 02 → 07 → 09 → 10** 的编号顶层章节顺序继续。用户明确确认：**01-架构师基础能力暂不处理；九个指定章节处理完毕后暂停定时任务、报告并等待用户指令**。收到用户新指令后以新指令为准。禁止擅自把 01 标记完成或纳入队列。
+用户最新指令（2026-12-27）：当前 Automation 专注技术知识学习章节。按 **04 → 05 → 06 → 03 → 02 → 07** 的编号顶层章节顺序处理有效队列。04 的当前范围已经完成，下一步进入 05；六章范围内全部符合 V2 后实际暂停本 Automation，报告并等待用户指令。
+
+本次范围调整优先于此前的排序、章节范围与完成口径：
+
+- 整章暂缓 `01-架构师基础能力` 和 `08-端到端系统设计案例`，保留文件，等待用户另行安排。
+- 02–07 以下独立综合架构面试题目录及其所有子文件全部暂缓，由用户另行分配 Token 专项处理。保留现有正文及历史：
+  - `02-React与前端架构/05-React架构面试题`
+  - `03-AI全栈架构/07-AI架构面试题`
+  - `04-Java后端架构/06-Java架构面试题`
+  - `05-微服务架构/06-微服务架构面试题`
+  - `06-CICD与DevOps/06-CICD架构面试题`
+  - `07-AWS云架构/09-AWS架构面试题`
+- 用户明确授权从默认分支删除 `09-行为面试与项目经验`、`10-面试冲刺与检查清单` 整章及 README 中对应章节导航。保留 Git 历史及旧进度记录作为历史证据；后续运行不得恢复或重建这两章。
+- 队列筛选必须同时应用当前六章顺序、参考文件排除、整章暂缓和上述精确目录前缀排除。暂缓范围的既有 V2 记录保留，但仅按历史记录展示，不计入当前范围完成数量；暂缓文件不得认领、重写、复审或当作待完成技术章节。普通技术章节内部围绕具体知识机制的面试练习、自测与 follow-up questions 仍按完整 V2 标准执行。
 
 - 每次运行至多处理一个 Markdown 学习文件（可跨多次运行）；优先恢复唯一在途文件。一次运行完成该文件后立即结束，不擅自开始另一文件。规范、进度与 WIP checkpoint 允许随同修改。
 - 无在途文件时，在上述顺序中取首个存在待处理文件的顶层章节；**章节内先复审旧版已完成、再处理从未扩写的文件，两组各按 Unicode 码点路径升序**。完成该章节全部有效队列文件后再进入下一章，即使后续章仍有旧文件待复审。
 - 排除导航/README、AGENTS、任务管理文件以及原用户指定参考文件 `04-Java后端架构/01-Java核心与JVM/01-集合、泛型、反射、注解与异常体系.md`；参考文件每次完整阅读，用作机制讲解参考，但 V2 标准优先。发现其他已独立通过 V2 的文件不重复重写。必须把新旧完成状态分开。
-- 每次使用已连接 GitHub 工具获取默认分支最新 ref/目录、根及适用目录的 AGENTS.md、进度 JSON。不要依赖聊天记忆、旧本地文件或上次文字报告。审查当前文件全文、目录前后章节及仓库相关章节标题；必要时读相关段落核对边界。队列以实际编号目录下现有学习文件为准，不机械扩写非学习文件。不改路径、不删文件、不覆盖他人变化，保留正确细节、Git 历史及旧进度。
-- 试验章 `06-CICD与DevOps/01-持续集成/01-Git-Flow、Trunk-based-Development与分支策略.md` 已重写且有实验验证，人工评价仍待反馈。其 `v2_pilot` 是候选历史记录，不能未经复审就计算为 V2 正式完成；走到 06 时依据最新标准及用户反馈复审，避免重做已达标机制。用户当前先验收 04 的成果。
+- 每次使用已连接 GitHub 工具获取默认分支最新 ref/目录、根及适用目录的 AGENTS.md、进度 JSON。不要依赖聊天记忆、旧本地文件或上次文字报告。审查当前文件全文、目录前后章节及仓库相关章节标题；必要时读相关段落核对边界。队列以实际编号目录下现有学习文件为准，不机械扩写非学习文件。常规单文件整改不得改路径、删文件或覆盖他人变化，保留正确细节、Git 历史及旧进度。用户明确授权的独立范围调整按第 0 节执行。
+- 试验章 `06-CICD与DevOps/01-持续集成/01-Git-Flow、Trunk-based-Development与分支策略.md` 已重写且有实验验证，人工评价仍待反馈。其 `v2_pilot` 是候选历史记录，不能未经复审就计算为 V2 正式完成；走到 06 时依据最新标准及用户反馈复审，避免重做已达标机制。04 当前技术知识范围已完成，下一步按队列进入 05。
 
 ## 1. 内容颗粒度与知识链
 
@@ -59,7 +72,7 @@
 
 ## 4. 进度协议与恢复（mechanism-scenario-v2）
 
-GitHub 是唯一持久化真源。进度文件 `.architect-interview-expansion-progress.json` 保留旧 `completed`、`queue`、`content_standard`、`priority_rule`、`v2_pilot` 作为历史（旧 content_standard 中的 v2 不等于新的机制标准）。当前执行只依据新增 `v2` 区（quality_standard_id=mechanism-scenario-v2）。`v2.reviews` 用路径唯一键，状态 PASS_UNCHANGED / REWRITTEN / NEW_EXPANDED，只有通过整章验收并在默认分支验证后才记录。字段包括 path/status/quality_standard_id/reviewed_at/base_blob_sha/content_blob_sha/coverage/checks/commit_sha（可取时）及可选 previous_reviews；当前自引用 commit SHA 无法嵌入自身体，填 null 并用历史定位。当前 blob 与记录不符，取消该状态的有效计数、保留此前记录、重新审查；不得覆盖同行新编辑。统计 old completed 与有效 V2 unique paths 分开，修订不重复计数。
+GitHub 是唯一持久化真源。进度文件 `.architect-interview-expansion-progress.json` 保留旧 `completed`、`queue`、`content_standard`、`priority_rule`、`v2_pilot` 作为历史（旧 content_standard 中的 v2 不等于新的机制标准）。当前执行只依据新增 `v2` 区（quality_standard_id=mechanism-scenario-v2）。`v2.reviews` 用路径唯一键，状态 PASS_UNCHANGED / REWRITTEN / NEW_EXPANDED，只有通过整章验收并在默认分支验证后才记录。字段包括 path/status/quality_standard_id/reviewed_at/base_blob_sha/content_blob_sha/coverage/checks/commit_sha（可取时）及可选 previous_reviews；当前自引用 commit SHA 无法嵌入自身体，填 null 并用历史定位。当前 blob 与记录不符，取消该状态的有效计数、保留此前记录、重新审查；不得覆盖同行新编辑。统计 old completed 历史记录与当前有效队列的 V2 unique paths 分开，修订不重复计数。以最新树计算存在的学习路径，与当前范围交集后再校验 blob；不得将 held_paths、held_chapters、held_directory_prefixes 或 deleted_chapters 纳入有效队列，eligible_paths 为当前范围的路径清单（按实时目录复核）。保留旧 completed、queue、v2.reviews 和范围调整历史，即使历史路径已删除。报告当前范围完成与待处理、暂缓数量、已删除数量，不能把范围缩小视为新增完成。
 
 ### 4.1 原子认领：默认分支上的唯一 active + 租约
 
@@ -80,8 +93,8 @@ GitHub 是唯一持久化真源。进度文件 `.architect-interview-expansion-p
 - 先完成整章 V2 逐节检查、验证示例、核对旧主题、新知识单元与章节边界。WIP 标记 final_review PASSED 并在远端核实；在默认分支重新读取最新 HEAD/树/进度、适用 AGENTS、current lease；验证 target blob 未被他人改动（等于 active.base_blob_sha）且仍符合当前规则。目标变化或非本人租约停止，不能覆盖。在他人修改其他文件时以其最新树为基线，保留变化。
 - 使用最新默认分支 tree 创建单一提交，只写最终学习正文和最新进度（若 PASS_UNCHANGED，则只更新进度）；在同一提交写入唯一 v2.reviews 记录并原子清 active；expected_sha/force=false 更新默认分支。不要直接合并整条 WIP 过期树/进度。WIP 历史保留。
 - 写后再次查默认 ref、目标 path/blob、进度、commit；只有成功验证才报告完成。遇到失败不得标记。如果上次写入结果不明，本次先检查是否存在同一标准、当前 blob 完全一致的有效完成记录，若有则不重新提交也不重复计数。不能写仓库就报告阻塞。
-- 每次报告文件链接与已验证 commit（若只保存 WIP，明确是 IN_PROGRESS，给 checkpoint 链接）、单元完成及待完成、该章节进度、旧已完成、有效 V2 复审无需修改/重写/新扩写、尚未扩写、V2 待处理数量、最近持久 checkpoint、异常恢复情况。04 结束后报告供用户评价；没有新指令时自动继续 05，不增加并发。九章结束后暂停并报告 01 仍保留待指令；不能报告整个仓库已经完成。
+- 每次报告文件链接与已验证 commit（若只保存 WIP，明确是 IN_PROGRESS，给 checkpoint 链接）、单元完成及待完成、该章节进度、旧已完成、有效 V2 复审无需修改/重写/新扩写、尚未扩写、V2 待处理数量、最近持久 checkpoint、异常恢复情况。按当前六章范围全部完成后实际暂停本 Automation 并报告等候指令，另列暂缓的 01、08 和综合面试题，以及已删除的 09、10；不能将暂缓章节计入完成或宣称整个仓库已经完成。
 
 ## 5. 额度、费用、执行约束
 
-用户确认关闭自动充值，授权正常使用平台可用 Quota。不查询剩余额度；不主动调用需 API key 的模型服务、用户 API 额度、购买 credits、启用自动充值或在 GitHub Actions 调用模型。不得绕过平台限制。平台明确额度耗尽、需要付费/切换 API 并阻止时停止，下次在条件允许时恢复。原任务调整为每 2 小时一次，保持同一 Automation；执行频率不是质量 KPI，不为速度压缩深度。禁止同时粗略修改多文件、force push 或覆盖他人新修改。
+用户确认关闭自动充值，授权正常使用平台可用 Quota。不查询剩余额度；不主动调用需 API key 的模型服务、用户 API 额度、购买 credits、启用自动充值或在 GitHub Actions 调用模型。不得绕过平台限制。平台明确额度耗尽、需要付费/切换 API 并阻止时停止，下次在条件允许时恢复。用户已将任务调整为每 5 小时一次，保持同一 Automation；执行频率不是质量 KPI，不为速度压缩深度。禁止同时粗略修改多文件、force push 或覆盖他人新修改。
