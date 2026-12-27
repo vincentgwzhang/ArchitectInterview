@@ -2562,17 +2562,7 @@
       "10-面试冲刺与检查清单/04-面试前最终检查/04-准备简洁、量化且诚实的项目答案.md",
       "10-面试冲刺与检查清单/04-面试前最终检查/05-保留时间反问架构挑战、团队职责与成功标准.md"
     ],
-    "active": {
-      "path": "04-Java后端架构/06-Java架构面试题/04-如何从同步阻塞系统演进到异步架构.md",
-      "base_commit_sha": "d6dba319594b398a724835755949323d8b3feb4b",
-      "base_blob_sha": "0a0c714536a73ef9cea7833aef64d1099114f9a0",
-      "wip_branch": "architect-interview/v2-wip/30c7927250c9887a",
-      "run_token": "v2-2026-12-27T12:32:54.914Z-wmvta81r09",
-      "lease_epoch": 30,
-      "lease_until": "2026-12-27T12:52:05.614Z",
-      "last_checkpoint_commit_sha": "263bbd03b7167b6d044c8caa499f7229c62c8769",
-      "last_checkpoint_seq": 3
-    },
+    "active": null,
     "lease_epoch": 30,
     "lease_duration_seconds": 900,
     "lease_renew_interval_seconds": 300,
@@ -3429,6 +3419,28 @@
         ],
         "commit_sha": null,
         "checkpoint_commit_sha": "7db236c5574d754478fe61d27d587339181b2835"
+      },
+      "04-Java后端架构/06-Java架构面试题/04-如何从同步阻塞系统演进到异步架构.md": {
+        "path": "04-Java后端架构/06-Java架构面试题/04-如何从同步阻塞系统演进到异步架构.md",
+        "status": "REWRITTEN",
+        "quality_standard_id": "mechanism-scenario-v2",
+        "reviewed_at": "2026-12-27T12:37:45.838Z",
+        "base_blob_sha": "0a0c714536a73ef9cea7833aef64d1099114f9a0",
+        "content_blob_sha": "7bc0950d04aa6837f0f69da83e55624c469bb8cf",
+        "coverage": [
+          "同步关键路径、线程与迁移切口",
+          "Outbox、事件兼容与消费边界",
+          "任务 API、负载与幂等恢复",
+          "灰度归属、回滚、Java 并发与全篇验收"
+        ],
+        "checks": [
+          "订单时间线、join和线程占用反例、供应商硬配额与迁移切口",
+          "Outbox事务、租约与顺序，兼容金额单位，Kafka连续前缀与毒消息；本地SQLite实验通过",
+          "保留旧201与新202任务边界、取消、轮询容量与净排空；Python算术、状态与对账推演",
+          "灰度、影子无副作用、持久归属、接管SQL和旧发送的栅栏边界，JDK21取消实验，完成整章十四节与6组面试、13条自测、Markdown/相对链接及版本核验；真实集成未执行"
+        ],
+        "commit_sha": null,
+        "checkpoint_commit_sha": "263bbd03b7167b6d044c8caa499f7229c62c8769"
       }
     },
     "checkpoint_protocol": {
