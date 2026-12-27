@@ -3,11 +3,11 @@
   "path": "04-Java后端架构/06-Java架构面试题/05-如何设计兼容旧客户端的API演进策略.md",
   "base_commit_sha": "26f45248becc5ba94b830eab2c38080d40edffc1",
   "base_blob_sha": "9d24d0d24904a7d8fc54e77ff852aec7f49ae660",
-  "draft_blob_sha": "353aaa2ded916e310b1f7b3a27fee2fa59050f1e",
+  "draft_blob_sha": "4b87e879c3975a11747c56240e22ebc8791fda60",
   "run_token": "api-1798392610249-xcdvnjvlg3",
   "lease_epoch": 31,
-  "checkpoint_seq": 2,
-  "previous_checkpoint_commit_sha": "07671a72e9c3c5af8e4a37a86398692606f96bab",
+  "checkpoint_seq": 3,
+  "previous_checkpoint_commit_sha": "0ee51560692a14a5464a473e0106fbd3cdeeb1a4",
   "knowledge_units": [
     {
       "id": "U1",
@@ -28,14 +28,18 @@
     {
       "id": "U3",
       "title": "边界适配、金额状态与跨版幂等",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "保留精确金额适配，补充状态/币种投影边界、跨版本并发与超时矩阵；运行 Python 金额和投影测试"
+      ]
     },
     {
       "id": "U4",
       "title": "数据扩展回填、写者兼容与回滚",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "回填并发条件、迟到写者、按阶段回退，SQLite 验证条件更新保护，PostgreSQL 17 机制依据官方文档"
+      ]
     },
     {
       "id": "U5",
@@ -45,8 +49,8 @@
     }
   ],
   "pending_issues": [
-    "完成并验证金额、幂等、迁移与弃用"
+    "补齐弃用取舍、发布验证与逐节验收"
   ],
-  "next_action": "完成 U3–U5 并运行隔离实验",
+  "next_action": "加入可复现实验和面试推演后验收",
   "final_review": "PENDING"
 }
