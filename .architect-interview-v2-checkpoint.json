@@ -1,0 +1,48 @@
+{
+  "quality_standard_id": "mechanism-scenario-v2",
+  "path": "04-Java后端架构/06-Java架构面试题/05-如何设计兼容旧客户端的API演进策略.md",
+  "base_commit_sha": "26f45248becc5ba94b830eab2c38080d40edffc1",
+  "base_blob_sha": "9d24d0d24904a7d8fc54e77ff852aec7f49ae660",
+  "draft_blob_sha": "9d24d0d24904a7d8fc54e77ff852aec7f49ae660",
+  "run_token": "api-1798392610249-xcdvnjvlg3",
+  "lease_epoch": 31,
+  "checkpoint_seq": 1,
+  "previous_checkpoint_commit_sha": null,
+  "knowledge_units": [
+    {
+      "id": "U1",
+      "title": "已部署消费者与请求/响应契约",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U2",
+      "title": "版本选择、能力、缓存与路由",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U3",
+      "title": "边界适配、金额状态与跨版幂等",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U4",
+      "title": "数据扩展回填、写者兼容与回滚",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U5",
+      "title": "弃用观测、发布验证、追问自测",
+      "status": "PENDING",
+      "checks": []
+    }
+  ],
+  "pending_issues": [
+    "逐节加入可观察的输入、分支和失败结果"
+  ],
+  "next_action": "先完成契约、版本协商与缓存推演",
+  "final_review": "PENDING"
+}
