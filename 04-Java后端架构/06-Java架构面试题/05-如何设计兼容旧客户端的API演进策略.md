@@ -43,13 +43,13 @@ API（Application Programming Interface，应用编程接口）是服务端与�
 
 ### 2.1 新增 Optional Field 的四个前提
 
-可选（Optional）只表示允许缺席，不等于允许 null、空字符串或错误类型。给创建订单增加 deliveryMode 时，旧请求不传应沿用原配送行为；不能默认变成更贵的加急配送。还必须确认旧服务端滚动实例遇到新客户端传这个字段时如何处理：如果忽略了新要求，客户端却认为已选择加急，会形成静默错误。
+可选（Optional）只表示允许缺席，不等于允许 null、空字符串或错误类型。给创建订单增加 `deliveryMode` 时，旧请求不传应沿用原配送行为；不能默认变成更贵的加急配送。还必须确认旧服务端滚动实例遇到新客户端传这个字段时如何处理：如果忽略了新要求，客户端却认为已选择加急，会形成静默错误。
 
 安全步骤是先让所有服务端理解字段，确认缺省行为稳定，再允许客户端发送新值；响应增加字段则先用真实旧解析器测试。某些生成式客户端或严格反序列化配置会拒绝未知字段，“JSON 天生兼容新增字段”不是标准保证。
 
 新增 Endpoint（端点，即路径与 HTTP 方法组合）通常不会影响旧调用，但仍可能占用已有路由匹配、改变共享限流池或引起权限配置错误。新增接口也要做路由冲突、资源配额与鉴权检查。
 
-**滚动发布推演。** 旧实例 S0 只做标准配送，收到 `{"amountMinor":1234,"deliveryMode":"EXPRESS"}` 会忽略额外字段并返回 201。新实例 S1 理解该字段，实际预约加急且会在报价阶段调整费用。负载均衡仍将 30% 请求送给 S0 时，打开客户端按钮可导致同一个请求在两实例上分别产生普通和加急订单，两个结果都是 201。先发布理解该字段的实例并替换所有可接单的 S0，再开放按钮。即使 S0 对未知字段改成 400，也只把伪成功改成显式失败，发布顺序仍需要协调。客户端必须确认服务器这次接受了所选配送模式。
+**滚动发布推演。** 假设有一条历史兼容路由采用宽松校验（4.2 的独立金额模型采用严格校验）。该路由的旧实例 S0 只做标准配送，收到 `{"amountMinor":1234,"deliveryMode":"EXPRESS"}` 会忽略额外字段并返回 201。新实例 S1 理解该字段，实际预约加急且会在报价阶段调整费用。负载均衡仍将 30% 请求送给 S0 时，打开客户端按钮可导致同一个请求在两实例上分别产生普通和加急订单，两个结果都是 201。先发布理解该字段的实例并替换所有可接单的 S0，再开放按钮。即使 S0 对未知字段改成 400，也只把伪成功改成显式失败，发布顺序仍需要协调。客户端必须确认服务器这次接受了所选配送模式。
 
 **响应方向的对照。** V1 旧响应是 `{"id":"o-42","amountMinor":1234,"status":"PAID"}`。仅追加 `"currency":"CNY"` 后，忽略未知字段的 A 仍显示 ¥12.34，B 会在构建订单对象前失败。若换成新增 `"status":"REFUNDING"` 的值，忽略未知**字段**对同名字段里的未知**值**帮不上忙，A 的旧枚举可能同样失败。给真正部署的二进制跑这两个输入，比检查结构变化类型更可靠。
 
@@ -277,13 +277,15 @@ Sunset: Sun, 30 Jun 2030 23:59:59 GMT
 Link: <https://developer.example.com/migrations/orders-v2>; rel="deprecation"; type="text/html"
 ~~~
 
-弃用头本身不改变现有业务语义，也不会强制客户端弹窗或升级。日期与弃用范围必须在政策中说明，Sunset 不应早于 Deprecation。原文的 Header Warning 应具体化为这些生命周期信号；历史 HTTP Warning 字段已被 RFC 9111 废止，不应新建依赖。对于浏览器脚本读取非默认可见响应头的场景，还需正确配置跨域响应头暴露规则并做实际验证。
+弃用头本身不改变现有业务语义，也不会强制客户端弹窗或升级。日期与弃用范围必须在政策中说明，Sunset 不应早于 Deprecation。原文的 Header Warning 应具体化为这些生命周期信号；历史 HTTP Warning 字段已被 RFC 9111 废止，不应新建依赖。对于浏览器脚本读取非默认可见响应头的场景，服务端可显式设置 `Access-Control-Expose-Headers: Deprecation, Sunset, Link`，并用真实跨源页面验证 `response.headers.get("Sunset")` 能读取日期。这个头用于暴露响应字段，跨域请求本身仍要满足相应的 CORS 条件。
 
 ### 6.2 通知与迁移指南应让消费者能行动
 
 迁移指南要给出旧新请求响应、字段映射、金额及状态差异、错误处理变化、SDK 升级步骤、沙箱和回退限制，而不是一句“请升级到 V2”。提供最小可运行调用示例和验证清单，允许消费者先测试，再预约灰度。SDK 默认版本不能自动跳到最新，否则仅升级依赖也可能改变业务语义。
 
 时间线包括宣布弃用、禁止新接入、迁移验证、停止服务与清理；每个阶段有负责人和延期决策机制。通过开发者门户、合同约定渠道及负责人联系通知活跃消费者，并跟踪已送达、已确认、已验证三种不同状态。文档发布与头部提示只能辅助，不能替代关键客户迁移沟通。
+
+**教学下线决策。** 试点有 120 个已登记消费者，118 已迁移并在最近一次结算完成 V2 查询。B 是月结客户，在观察窗口内曾通过 V1 成功结算。另一个消费者尚未确认通知送达。即使 V1 只占 0.02% 请求，也不满足这批次“已通知、已验证、覆盖完整月结”的门槛。可先给已验收组撤销旧写入口，对 B 保留旧读，在下一次实际结算收到 V2 对账结果后再确认。若发现旧写入口存在无法及时修复的高风险授权问题，可提前停止该写能力并使用受控人工流程；旧读能否保留取决于其权限和隔离是否已独立验证。
 
 ### 6.3 下线门槛与安全例外
 
@@ -315,17 +317,112 @@ OpenAPI 兼容性检查比较接口描述，能发现必填字段、类型、路
 
 契约样本应来自受支持版本清单并持续更新，不能只保留一个“最老”和一个“最新”就忽略中间版本已知缺陷。每次故障修复增加对应回归样本，形成维护成本可见的支持集合。
 
+**给测试加上可判定的失败证据。** 用保存的 B 版 SDK 发送旧请求 `{"amountMinor":1234}`，断言创建返回旧 DTO，随后查询断言金额为 1234 分、状态在旧集合内，余额不足断言旧业务码且无自动重试。构造旧版能解析的 201 响应，再分别只改金额单位、加未知字段和加新枚举值。第一项可通过 schema 却产生错误金额，后两项可能在 SDK 解析阶段报错。提供者契约若只断言状态为 201，这三种变化仍能漏过。回放工具对真实写请求使用脱敏后的隔离记录，并将付款、发货适配器导向不会执行外部动作的实现。
+
 ### 7.3 Canary 指标与停止条件
 
 Canary（小流量灰度）逐步向稳定消费者组开放新版本。按契约版本看成功率、反序列化失败、业务拒绝、延迟与重复订单，再看全局指标；新版本占比很小时，全局平均值会掩盖问题。客户端崩溃和错误展示需要客户端遥测或受控测试辅助，服务端 200 率看不出来。
 
-发布前写下停止条件，例如出现无法解释的金额差异或重复业务效果立即关闭新入口并调查；具体阈值来自服务目标和风险预算，不能照搬固定百分比。纯读操作可影子执行并比较，写操作只执行一次，另一实现只能计算计划或在隔离环境运行。回滚后对已产生事实做对账，不能认为路由切回就已修复错误订单。
+假设灰度只有 100 个 V2 创建请求，其中 3 个因新金额格式被旧式解析失败，其他 V1 请求 9,900 个全成功。合并口径失败率是 3/10,000 = 0.03%，新路径是 3/100 = 3%。报表同时看版本和消费者群。若对账发现 1 笔实付金额与订单记录不符，立即关闭新入口并冻结该笔重试，对照订单 ID、幂等键与支付流水，先判定已扣款状态再决定补偿。普通解析错误的停止阈值应由业务 SLO 和发布风险事先确定。纯读操作可影子执行并比较，写操作只执行一次，另一实现只能计算计划或在隔离环境运行。回滚后对已产生事实做对账，不能认为路由切回就已修复错误订单。
 
 ### 7.4 本章验证范围
 
-本章金额适配函数已在本次编写中用 Python 标准库执行正常、错误与跨版本等价测试，检查结果见任务进度。该模型只证明列出的确定性规则，不证明真实 Java 序列化、HTTP 网关、CDN、数据库事务或移动应用兼容。生产验收必须补上上述矩阵中的集成与故障测试；文中的发布和迁移步骤是待工程实现的方案，不是已完成的线上实验。
+**已运行。** Python 3.12.16 / SQLite 3.55.0 验证金额边界、投影拒绝、简化缓存匹配和回填失效条件。将 4.2 的 Python 代码与下面的测试依次保存到同一文件，运行 `python3 文件名.py`。输出应为 `money, projection, cache model, conditional backfill, dates: OK`。使用 `java MinorUnits.java` 运行随后的 Java 源文件，已在 OpenJDK 21.0.13.1 检查正常换算以及小数和溢出的拒绝分支。
 
-## 八、完整面试回答与深入追问
+~~~python
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
+import sqlite3
+
+# 前一个代码块中的 to_command / to_response 已执行。
+v1 = to_command("v1", {"amountMinor": 1234})
+v2 = to_command("v2", {"amount": "12.34", "currency": "CNY"})
+assert v1 == v2 == {"amountMinor": 1234, "currency": "CNY"}
+boundary = to_command("v2", {"amount": "100000000.00", "currency": "CNY"})
+assert boundary["amountMinor"] == 10_000_000_000
+for version, payload in [
+    ("v1", {"amountMinor": True}),
+    ("v1", {"amountMinor": 0}),
+    ("v2", {"amount": "12.345", "currency": "CNY"}),
+    ("v2", {"amount": "12.34", "currency": None}),
+    ("v2", {"amount": "100000000.01", "currency": "CNY"}),
+    ("v2", {"amount": "1e2", "currency": "CNY"}),
+]:
+    try:
+        to_command(version, payload)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError(payload)
+order = dict(v1, id="o-42", status="PAID")
+assert to_response("v1", order)["amountMinor"] == 1234
+assert to_response("v2", order)["amount"] == "12.34"
+for source in (dict(order, currency="EUR"), dict(order, status="REFUNDING")):
+    try:
+        to_response("v1", source)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError(source)
+
+# 教学模型：仅模拟单一 URI 下单个请求头的匹配，未实现完整 HTTP cache。
+def matches(stored_selection, incoming_selection, has_vary):
+    return not has_vary or stored_selection == incoming_selection
+
+assert matches("2", None, False)
+assert not matches("2", None, True)
+assert matches(None, None, True)
+
+db = sqlite3.connect(":memory:")
+with db:
+    db.execute("""CREATE TABLE orders(
+        id TEXT PRIMARY KEY, amount_minor INTEGER, currency TEXT,
+        origin_contract TEXT, row_ver INTEGER)""")
+    db.execute("INSERT INTO orders VALUES('o-42', 1234, NULL, 'V1', 7)")
+    scanned = db.execute("SELECT row_ver FROM orders").fetchone()[0]
+    db.execute("UPDATE orders SET amount_minor=1300, currency='CNY', row_ver=8")
+    n = db.execute("""UPDATE orders SET currency='CNY', row_ver=row_ver+1
+        WHERE id='o-42' AND origin_contract='V1'
+          AND currency IS NULL AND row_ver=?""", (scanned,)).rowcount
+    assert n == 0
+    assert db.execute("SELECT amount_minor,currency,row_ver FROM orders"
+                     ).fetchone() == (1300, "CNY", 8)
+db.close()
+
+deprecation = datetime.fromtimestamp(1688169599, tz=timezone.utc)
+sunset = parsedate_to_datetime("Sun, 30 Jun 2030 23:59:59 GMT")
+assert sunset > deprecation and sunset.strftime("%a") == "Sun"
+print("money, projection, cache model, conditional backfill, dates: OK")
+~~~
+
+~~~java
+import java.math.BigDecimal;
+
+class MinorUnits {
+    static long minor(String value, int exponent) {
+        return new BigDecimal(value).movePointRight(exponent).longValueExact();
+    }
+    public static void main(String[] args) {
+        if (minor("12.34", 2) != 1234 || minor("1234", 0) != 1234) {
+            throw new AssertionError("incorrect minor units");
+        }
+        for (String value : new String[]{"12.345", "92233720368547758.08"}) {
+            try {
+                minor(value, 2);
+                throw new AssertionError("should reject " + value);
+            } catch (ArithmeticException expected) {
+                System.out.println("rejected: " + value);
+            }
+        }
+    }
+}
+~~~
+
+SQLite 用同一内存库顺序重现“读旧版本后被在线写改动”的条件失效。缓存代码只模拟指定请求头匹配。未执行 PostgreSQL 并发 SQL、真实 Java HTTP/JSON 序列化、CDN、浏览器 CORS、真实旧 SDK 或移动 App。跨版本唯一键竞争和生产回滚是基于给定条件的推演，仍需按 7.2 补集成测试。
+
+## 八、面试练习与连续追问
+
+以下题目均为教学练习。
 
 ### 8.1 主问题：多年不升级的客户端，API 如何演进？
 
@@ -352,6 +449,30 @@ Canary（小流量灰度）逐步向稳定消费者组开放新版本。按契�
 **回答：**“不可以。它检查声明结构，无法证明客户端实际解析行为、金额单位或重试副作用。我会加入消费者契约、真实旧客户端 E2E、脱敏隔离回放和版本灰度。特别测试混合服务实例、未知枚举、默认值、跨版本幂等和缓存分区。”
 
 **再追问：没有全部消费者契约怎么办？** 先登记关键消费者、保留可获得的旧 SDK 和样本，限制高风险变化，逐步补齐覆盖并承认残余风险。没有观测证据时不能把零投诉当作兼容证明。
+
+### 8.5 机制推演：旧 V1 已提交，新 V2 重试碰到同一个键
+
+**问。** V1 的 201 丢失，V2 以同一个 k-42 补发，CNY 12.34 元，能否只查订单表看金额？
+
+**答。** 不能。相同金额不足以区分用户两次购买和一次重试。应查绑定调用者和操作的持久幂等记录，再比对规范化金额、币种和其他效果字段。记录已提交且指纹相同，返回同一个 o-42 的相应契约表示；指纹不同则冲突；查询仍须通过授权。
+
+**连续追问。** 如果 V1 第一次写入回滚，唯一约束允许 V2 接手，因为事务内的订单与去重记录都消失了。如果支付系统在数据库事务外已扣款，回滚不能消掉外部副作用。需要支付侧支持相同的业务去重标识并查询扣款结果，未知时保留待对账状态，不能用订单表空行作为再次授权的依据。
+
+### 8.6 API 行为与选择：同 URI 的两种响应何时串版？
+
+**问。** 同一个公开 URI，首个 V2 请求填缓存，接下来 V1 未携带版本头。什么条件下得到 V2？
+
+**答。** 假定共享缓存仍持有新鲜条目，源站响应未声明相关 `Vary` 或实际链路忽略了该维度，V1 可能直接得到 V2 表示。加 `Vary` 并验证代理保留请求头和缓存选择行为，缺失头只匹配同为缺失的请求。还应清除出错时已缓存的条目。若团队无法证明旧代理与 SDK 传播该头，选路径分版更容易独立验证。
+
+**连续追问。** 私有订单即使路径分开也不能按 URI 在租户间共享缓存。正确区分表示版本只解决一种匹配问题，按身份/租户的授权仍需验证，本例私有订单使用 `no-store`。
+
+### 8.7 失败与回滚：第三阶段才看到数据库读错
+
+**问。** 回填已结束，开启 EUR 后产生 30 张 EUR 订单。修复预计两小时，能否用发布前的旧二进制兜底？
+
+**答。** 若旧程序只能解释 CNY，它可能把 EUR 欧分当人民币分。立即关闭新增 EUR 的入口，继续运行能理解多币种的兼容版本，区分已提交订单、超时结果未知和从未落库的请求，追踪相关任务及支付流水。已有订单继续提供正确的读路径。只有当旧版本可解释新增事实且所需数据和结构仍存在时，才能回退到该版本。
+
+**连续追问。** 回填标记 100% 是否能证明数据库可收缩？不能。还应证明旧应用、定时补偿及延迟消息都不会继续写旧形式，并校验新读不再靠兜底。扫描进度不证明后来的写入保持了约束。
 
 ## 九、扫雷自测：完整答案与推理
 
@@ -395,15 +516,27 @@ Schema 注解不自动实现接收行为；校验器、生成器与实际业务�
 
 回放验证的通常是服务端接收与生成结果，未证明旧客户端能反序列化、展示或正确响应错误；录制样本也不覆盖未发生输入。真实旧客户端测试与构造边界样本弥补这些盲区，写请求还必须隔离副作用，防止验证过程产生真实交易。
 
+### 9.11 B 的 V1 近七天为零，但每月只跑结算一次，能下线旧读吗？
+
+仅凭该窗口不能。观察期必须经过实际结算，再结合受认证的客户端身份和回放结果，确认 B 完成 V2 的业务对账。停止旧写和停止旧读分别需要对应操作的证据。
+
+### 9.12 同 URI 的 Vary 配置已修复，为什么仍能看到一次旧错误表示？
+
+修复前的缓存条目可能没有正确匹配维度，且尚未过期。客户端可以继续命中，无需回源。验证清理前后是否还有旧条目，同时检查所有表示（包括没有选择头时的默认响应）是否提供一致的匹配维度。
+
 ## 十、速记与来源
 
 速记顺序：**先识别消费者与承诺 → 分请求/响应判断结构和语义 → 决定局部兼容、能力协商或显式新契约 → 边界适配共享业务 → 先服务端后客户端、先扩展后收缩 → 按版本验证 → 有证据弃用。**
 
 面试最关键的四个反例是：新增枚举不一定安全，default 不自动执行，版本号不解决数据与幂等，关闭开关不撤销业务事实。能解释这些失败路径，比单纯回答“新增 /v2”更能体现架构判断。
 
-以下来源用于核验，不替代正文。规范事实以所列版本为边界；具体客户端生成器、数据库和缓存产品仍需验证自身配置：
+API 版本、OpenAPI 与消费者契约的通用机制详见[API 版本与错误模型](../03-API设计/03-API版本、向后兼容、幂等性与错误模型.md)和[OpenAPI 与消费者驱动契约测试](../03-API设计/04-OpenAPI、Contract-First与消费者驱动契约测试.md)。以下为本章规范和版本依据。
 
 - [OpenAPI Specification 3.1.1](https://spec.openapis.org/oas/v3.1.1.html)：Schema、required、类型与 default；与 3.0 的可空表达需区别。
 - [RFC 9745：Deprecation HTTP Response Header（2025）](https://www.rfc-editor.org/rfc/rfc9745.html)：弃用日期、作用范围、deprecation 链接及与 Sunset 的关系。
 - [RFC 8594：Sunset HTTP Header（2019，Informational）](https://www.rfc-editor.org/rfc/rfc8594.html)：预计停止响应的时间与 HTTP-date 语法。
 - [RFC 9111：HTTP Caching（2022）](https://www.rfc-editor.org/rfc/rfc9111.html)：缓存匹配、Vary 与旧 Warning 字段的废止。
+- [RFC 7396：JSON Merge Patch（2014）](https://www.rfc-editor.org/rfc/rfc7396.html)，对象成员中 null 的删除语义。
+- [Java SE 21：BigDecimal](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/math/BigDecimal.html)，十进制与精确整数转换。
+- [PostgreSQL 17：事务隔离](https://www.postgresql.org/docs/17/transaction-iso.html)，Read Committed 并发 UPDATE 的条件重判。
+- [Fetch Standard：CORS 源与响应头](https://fetch.spec.whatwg.org/#http-new-header-syntax)，控制跨源响应头对脚本的可见性。

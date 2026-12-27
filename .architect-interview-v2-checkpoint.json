@@ -3,11 +3,11 @@
   "path": "04-Java后端架构/06-Java架构面试题/05-如何设计兼容旧客户端的API演进策略.md",
   "base_commit_sha": "26f45248becc5ba94b830eab2c38080d40edffc1",
   "base_blob_sha": "9d24d0d24904a7d8fc54e77ff852aec7f49ae660",
-  "draft_blob_sha": "4b87e879c3975a11747c56240e22ebc8791fda60",
+  "draft_blob_sha": "73791b247ca87913acfc3dcfbc90d8658302c7d1",
   "run_token": "api-1798392610249-xcdvnjvlg3",
   "lease_epoch": 31,
-  "checkpoint_seq": 3,
-  "previous_checkpoint_commit_sha": "0ee51560692a14a5464a473e0106fbd3cdeeb1a4",
+  "checkpoint_seq": 4,
+  "previous_checkpoint_commit_sha": "a9b69b380d376b27cbc191d4a19f861352b9f7f9",
   "knowledge_units": [
     {
       "id": "U1",
@@ -44,13 +44,13 @@
     {
       "id": "U5",
       "title": "弃用观测、发布验证、追问自测",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "补齐月结下线、灰度分版本指标与持续追问；10 节逐节复审，7 组练习、12 道自测；核对 Markdown、相对链接和版本来源，Python/SQLite 及 Java 21 实验通过；未执行真实集成"
+      ]
     }
   ],
-  "pending_issues": [
-    "补齐弃用取舍、发布验证与逐节验收"
-  ],
-  "next_action": "加入可复现实验和面试推演后验收",
-  "final_review": "PENDING"
+  "pending_issues": [],
+  "next_action": "核验远端草稿和最新默认分支，原子发布并清空 active",
+  "final_review": "PASSED"
 }
