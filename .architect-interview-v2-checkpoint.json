@@ -3,23 +3,27 @@
   "path": "04-Java后端架构/06-Java架构面试题/05-如何设计兼容旧客户端的API演进策略.md",
   "base_commit_sha": "26f45248becc5ba94b830eab2c38080d40edffc1",
   "base_blob_sha": "9d24d0d24904a7d8fc54e77ff852aec7f49ae660",
-  "draft_blob_sha": "9d24d0d24904a7d8fc54e77ff852aec7f49ae660",
+  "draft_blob_sha": "353aaa2ded916e310b1f7b3a27fee2fa59050f1e",
   "run_token": "api-1798392610249-xcdvnjvlg3",
   "lease_epoch": 31,
-  "checkpoint_seq": 1,
-  "previous_checkpoint_commit_sha": null,
+  "checkpoint_seq": 2,
+  "previous_checkpoint_commit_sha": "07671a72e9c3c5af8e4a37a86398692606f96bab",
   "knowledge_units": [
     {
       "id": "U1",
       "title": "已部署消费者与请求/响应契约",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "旧 App/SDK 严格解析、滚动节点、缺席/null、分页漂移及月度旧消费者推演"
+      ]
     },
     {
       "id": "U2",
       "title": "版本选择、能力、缓存与路由",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "能力依赖与权限、Vary 缓存匹配与旧缓存清理、按路由分版选择"
+      ]
     },
     {
       "id": "U3",
@@ -41,8 +45,8 @@
     }
   ],
   "pending_issues": [
-    "逐节加入可观察的输入、分支和失败结果"
+    "完成并验证金额、幂等、迁移与弃用"
   ],
-  "next_action": "先完成契约、版本协商与缓存推演",
+  "next_action": "完成 U3–U5 并运行隔离实验",
   "final_review": "PENDING"
 }
