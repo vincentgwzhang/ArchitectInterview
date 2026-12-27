@@ -2562,17 +2562,7 @@
       "10-面试冲刺与检查清单/04-面试前最终检查/04-准备简洁、量化且诚实的项目答案.md",
       "10-面试冲刺与检查清单/04-面试前最终检查/05-保留时间反问架构挑战、团队职责与成功标准.md"
     ],
-    "active": {
-      "path": "04-Java后端架构/06-Java架构面试题/02-如何排查Java服务CPU或内存异常.md",
-      "base_commit_sha": "ed5b84413019ff22761f45fde9903e0f77344903",
-      "base_blob_sha": "1c2e0c3fd5102ca7e5fff4be5671719d37513691",
-      "wip_branch": "architect-interview/v2-wip/41be6980c12315c5",
-      "run_token": "v2-2026-12-27T02:35:31.272Z-i1q9c8tbmhm",
-      "lease_epoch": 28,
-      "lease_until": "2026-12-27T02:54:48.188Z",
-      "last_checkpoint_commit_sha": "b84b10562e2a2ee9be0f9bc29ef7d9477fb8e0de",
-      "last_checkpoint_seq": 4
-    },
+    "active": null,
     "lease_epoch": 28,
     "lease_duration_seconds": 900,
     "lease_renew_interval_seconds": 300,
@@ -3381,6 +3371,32 @@
         ],
         "commit_sha": null,
         "checkpoint_commit_sha": "96c3ef0d466007862b7c39e9d8627c19a3e026da"
+      },
+      "04-Java后端架构/06-Java架构面试题/02-如何排查Java服务CPU或内存异常.md": {
+        "path": "04-Java后端架构/06-Java架构面试题/02-如何排查Java服务CPU或内存异常.md",
+        "status": "REWRITTEN",
+        "quality_standard_id": "mechanism-scenario-v2",
+        "reviewed_at": "2026-12-27T02:40:20.263Z",
+        "base_blob_sha": "1c2e0c3fd5102ca7e5fff4be5671719d37513691",
+        "content_blob_sha": "3e6089f77f0bd41b65bbc4d83599b7b85b91bd98",
+        "coverage": [
+          "事故分流与 cgroup CPU 计量",
+          "线程、JFR 与 CPU 证据链",
+          "Heap、RSS、容器 OOM 与分配保留",
+          "Dump 对象图、NMT 与堆外责任",
+          "事故缓解、容量复测与实验",
+          "面试与全文验收"
+        ],
+        "checks": [
+          "同负载与按成功吞吐比较；cgroup v2用量、配额和节流周期推演；Linux内核文档",
+          "TID/nid和Profiler事件边界；OpenJDK 21 实跑 CPU time 与 JFR ThreadPark，外部Attach未运行",
+          "比较cgroup、RSS、heap及oom证据，区分分配压力与保留；OpenJDK 21实跑Direct Buffer容量实验",
+          "对象图共享路径、Dominator、Heap Dump风险、NMT差分盲区；核验JDK21和MAT文档",
+          "两起事故的控制变量、回滚、净排空、证据反例和容量复测；Python算术通过",
+          "保留原十一节，验收7组面试及13条自测、Markdown和相对链接；全文实验提取执行2个Java和1个Python，JDK21/cgroup v2/MAT来源核对；外部attach与生产故障未运行"
+        ],
+        "commit_sha": null,
+        "checkpoint_commit_sha": "b84b10562e2a2ee9be0f9bc29ef7d9477fb8e0de"
       }
     },
     "checkpoint_protocol": {
