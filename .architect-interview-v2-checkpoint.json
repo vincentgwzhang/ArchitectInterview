@@ -3,11 +3,11 @@
   "path": "05-微服务架构/02-服务通信/01-同步REST-gRPC与异步消息的选择.md",
   "base_commit_sha": "64bfc0e90abf817e5a3415db64412b9f9e984189",
   "base_blob_sha": "6eb47d509aa8f28047a0e8b9688701a4584818b6",
-  "draft_blob_sha": "fd4845d4ad843962894fc9dac13e9f29356076a0",
+  "draft_blob_sha": "40d2b7b6e8113e5ecdbd5317417d73332755223b",
   "run_token": "v2-1798500934240-qhd449th4e",
   "lease_epoch": 37,
-  "checkpoint_seq": 2,
-  "previous_checkpoint_commit_sha": "17f0a0290ed2f892b7030cf809c66b0331ab5756",
+  "checkpoint_seq": 3,
+  "previous_checkpoint_commit_sha": "4676bd28fe5862089a8dd93facba734f8cfdc5ee",
   "knowledge_units": [
     {
       "id": "U1",
@@ -28,14 +28,18 @@
     {
       "id": "U3",
       "title": "截止时间、未知结果与重试",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "deadline 450→100ms、未知结果时序、重试 27/64、官方 deadline/retry/Javadoc 核验；SQLite 串行同键/重启实验通过"
+      ]
     },
     {
       "id": "U4",
       "title": "异步传递、容量、可靠性边界",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "命令/事件/订阅、积压 6000→0/4000 容量及确认窗口已推演；本地数值断言通过；未运行 Broker"
+      ]
     },
     {
       "id": "U5",
@@ -51,8 +55,8 @@
     }
   ],
   "pending_issues": [
-    "剩余单元：deadline、消息交付、混合方案、面试及实验"
+    "剩余混合方案、测试代码入正文、面试与全文检查"
   ],
-  "next_action": "先补足截止时间和消息可靠性，验证具体状态",
+  "next_action": "完成订单状态与异常分支、面试和链接检查",
   "final_review": "PENDING"
 }
