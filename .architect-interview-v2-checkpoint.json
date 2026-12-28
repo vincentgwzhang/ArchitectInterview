@@ -3,23 +3,27 @@
   "path": "05-微服务架构/01-服务拆分与领域建模/04-数据所有权、团队自治与康威定律.md",
   "base_commit_sha": "253aeadd2c2af3abffb7fe0cf87c80acfe6ee9bb",
   "base_blob_sha": "a08cbca5874fe81e10744c6fdd11aaa73a7c05d3",
-  "draft_blob_sha": "a08cbca5874fe81e10744c6fdd11aaa73a7c05d3",
+  "draft_blob_sha": "228b41ad09613be1a83e7460e89d38ba3b841904",
   "run_token": "ownership-1798464509138-a713f3lp0iu",
   "lease_epoch": 35,
-  "checkpoint_seq": 1,
-  "previous_checkpoint_commit_sha": null,
+  "checkpoint_seq": 2,
+  "previous_checkpoint_commit_sha": "066f1f6820191876f37926a9ff3cb9474d6a6267",
   "knowledge_units": [
     {
       "id": "U1",
       "title": "事实权威、所有权与写路径（1–2）",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "O42/R42/S42 实体与客服越界写造成超卖反例、事实维度与 ownership card、SLI 99.5%/98.8%、修复命令等"
+      ]
     },
     {
       "id": "U2",
       "title": "数据库隔离、数据库角色和恢复（3）",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "PostgreSQL17 schema/table/owner/SET ROLE 权限与负测、默认权限/租户边界、共享连接容量和备份恢复状态推演；SQL未执行"
+      ]
     },
     {
       "id": "U3",
@@ -53,8 +57,8 @@
     }
   ],
   "pending_issues": [
-    "全部知识单元待复审与原位深化"
+    "U3–U7 待原位扩写与验证"
   ],
-  "next_action": "从事实权威、写入权限与数据库隔离开始",
+  "next_action": "下一组：投影、发布责任、重建与删除",
   "final_review": "PENDING"
 }
