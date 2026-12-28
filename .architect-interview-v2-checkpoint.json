@@ -3,11 +3,11 @@
   "path": "05-微服务架构/01-服务拆分与领域建模/03-按业务能力拆分服务与识别服务边界.md",
   "base_commit_sha": "f36a07a7df1a4207254afde8afc12cdf8a5c65ac",
   "base_blob_sha": "c7863908678c63cdfd35639f96e253d8716723aa",
-  "draft_blob_sha": "f189335b29b448ea8f67b4b83d966d8e76f7e2db",
+  "draft_blob_sha": "b4a6ca052079126009cc04b1433d40873989c168",
   "run_token": "boundary-1798446498681-5mazvjrgp8d",
   "lease_epoch": 34,
-  "checkpoint_seq": 2,
-  "previous_checkpoint_commit_sha": "47c0c07cabfbcbe9051b7c69985d85de4fcffff0",
+  "checkpoint_seq": 3,
+  "previous_checkpoint_commit_sha": "772843790594919a1f3870a15ca96d43520c0ccc",
   "knowledge_units": [
     {
       "id": "U1",
@@ -28,14 +28,18 @@
     {
       "id": "U3",
       "title": "事件风暴、能力图与技术层反例（3–4）",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "10:00–10:04 命令/事件/策略/异常卡、可证伪证据和 W1 缺省变更；水平远程层与纵向能力对照"
+      ]
     },
     {
       "id": "U4",
       "title": "不变量、粒度、契约与查询（5–6）",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "四类不变量与局部原子提交、共享库存/渠道配额反例；具体 HTTP 合同含幂等、权限、过期、版本组合、读模型延迟"
+      ]
     },
     {
       "id": "U5",
@@ -57,8 +61,8 @@
     }
   ],
   "pending_issues": [
-    "U3–U7 待原位扩写与验证"
+    "U5–U7 待原位扩写和实验验证"
   ],
-  "next_action": "下一组：事件风暴与技术分层反例",
+  "next_action": "下一组：失败语义、证据量化以及抽取回退",
   "final_review": "PENDING"
 }
