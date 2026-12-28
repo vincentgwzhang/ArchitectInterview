@@ -3,17 +3,19 @@
   "path": "05-微服务架构/01-服务拆分与领域建模/05-服务粒度、分布式复杂度与演进式拆分.md",
   "base_commit_sha": "453c3973ed08badc305de48e5dd8f07b3df56606",
   "base_blob_sha": "a658a6f040a22f700b25c27c135261ed7a2030e3",
-  "draft_blob_sha": "a658a6f040a22f700b25c27c135261ed7a2030e3",
+  "draft_blob_sha": "be9802457e2a69f7f2356571f628e6739732fc83",
   "run_token": "run-1798482650661-fa585ffvj2",
   "lease_epoch": 36,
-  "checkpoint_seq": 1,
-  "previous_checkpoint_commit_sha": null,
+  "checkpoint_seq": 2,
+  "previous_checkpoint_commit_sha": "d822bf79f3a408d8902293f331770228d9b773c0",
   "knowledge_units": [
     {
       "id": "U1",
       "title": "粒度、边界及拆分/合并的量化判断（1–2、4）",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "四尺度边界、O42/R42事务对照、30需求分类含分母/反事实，100/s及2s/80线程、积压与追平推演；实际粗细粒度对比、并发GET/PUT反例、批量与合并取舍"
+      ]
     },
     {
       "id": "U2",
@@ -47,8 +49,8 @@
     }
   ],
   "pending_issues": [
-    "U1–U6 待整章复审"
+    "U2–U6 待复审"
   ],
-  "next_action": "按业务边界、真实指标与故障隔离分析粒度；再展开分布式成本",
+  "next_action": "分布式成本：预算、失败语义、版本兼容、部署、安全、观测与测试",
   "final_review": "PENDING"
 }
