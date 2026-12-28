@@ -144,19 +144,191 @@ Sales (D) --depends on--> Payment (U) [Published Language]
 
 实体和值对象由领域语义决定，而非有没有数据库主键。持久化工具为地址表生成 ID，不一定让地址成为领域实体；若业务需要跟踪某处设施地址的审批与变更历史，它又可能是实体。不要为了复用客户地址而让订单持有一个会被其他流程修改的可变对象，否则历史事实会被悄悄重写。
 
-业务行为应靠近拥有规则的对象，例如 order.confirm() 验证当前状态与必需条件，而非让所有人直接 setStatus。简单数据搬运用 DTO 合理；复杂规则若全部散落在服务与 Controller 的 if 中，容易出现绕过校验的写入路径。建模目的是让错误状态难以产生，并不要求每个字段都附带复杂继承层次。
+业务行为应靠近拥有规则的对象，例如 order.accept() 验证当前状态与必需条件，而非让所有人直接 setStatus。简单数据搬运用 DTO 合理；复杂规则若全部散落在服务与 Controller 的 if 中，容易出现绕过校验的写入路径。建模目的是让错误状态难以产生，并不要求每个字段都附带复杂继承层次。
+
+### 5.1 身份与值在代码中的实际后果
+
+| 输入和变更 | 应判断相同吗 | 原因 |
+| --- | --- | --- |
+| Order(T1,O42) 草稿 vs 持久化后接受态 | 同一个领域实体 | 版本、状态与地址变化不改变身份 |
+| Order(T1,O42) vs Order(T2,O42) | 不一定同一个，按本例不是 | 两租户可各自生成 O42 |
+| Order(T1,O42) vs Order(T1,O43)，金额均 1,800 | 不是 | 两个业务生命周期 |
+| Money(1000,EUR) vs Money(1000,EUR) | 值相等 | 业务意义由金额和币种共同决定 |
+| Money(1000,EUR) vs Money(1000,USD) | 值不等 | 单位/币种不同 |
+| 订单地址和客户默认地址初始值相同 | 初始值相等，但不共享生命周期 | 改客户地址不能修改已成交订单快照 |
+
+在 Java 中可把值对象写成不可变 record（Java 16 起正式支持）或 final class，注意 record 的不可变性只是组件引用不可重新赋值，若组件是可变 List，仍需防御性复制。业务金额可用整型最小单位或规范化 BigDecimal，不能用二进制 double 直接做货币相等：`new BigDecimal("10.0").equals(new BigDecimal("10.00"))` 为 false，因为 scale 不同；compareTo 为 0。若值对象以数值等价为相等规则，hashCode 也必须与之匹配，例如创建时按币种精度规范化并拒绝无定义的舍入。若业务确需保留报价精度，scale 本身可以成为值语义。此例只演示 EUR/USD 两位小数、非负销售金额，退款、跨币种和汇率是额外规则。
+
+实体的 hashCode 不应依赖会变化的状态，否则作为 HashSet 元素后变更状态可能找不回；数据库生成主键前的瞬时对象也要明确身份策略，避免两个 ID=null 的新订单因此相等。领域身份比较与 ORM 实例同一性是两件事，不要求每个语言对象都实现领域 equals；可以用稳定 OrderId 直接比较。
 
 ## 6. 聚合：以立即一致的不变量决定边界
 
 聚合（Aggregate）是一组作为一致性单位处理的实体和值对象，聚合根（Aggregate Root）是外部修改入口。它负责维护不变量（Invariant，即每次成功提交后必须成立的业务规则），而不是把所有有对象关系的内容都装进去。
 
-虚构 Order 聚合包含订单行和价格快照，规则为订单至少一行、每行数量为正、币种一致、确认后不可任意改价。OrderLine 是内部实体或值对象取决于是否需行身份，调用方不得绕过根直接改变其数量。Product、Customer、Inventory 通常有独立生命周期，用 ID 关联，而非让 Order 加载并控制整位客户和全仓库存。
+虚构 Order 聚合包含订单行和价格快照，规则为订单至少一行、每行数量为正、币种一致、接受报价后不可任意改价。OrderLine 是内部实体或值对象取决于是否需行身份，调用方不得绕过根直接改变其数量。Product、Customer、Inventory 通常有独立生命周期，用 ID 关联，而非让 Order 加载并控制整位客户和全仓库存。
 
 聚合边界不是 ORM 关系图。外键、对象导航和级联加载只是存储与实现选择；“订单属于客户”并不说明客户聚合必须包含其全部订单。巨型聚合会增加加载、序列化、锁范围及乐观冲突，不相关更新也互相阻塞。反之，拆得过细又可能无法可靠保护立即一致规则。应先列不变量，再选最小足够边界。
 
 “一次事务通常修改一个聚合”是控制一致性与耦合的设计指导，不是数据库禁止跨聚合事务的定律。相同数据库中可以有跨聚合本地事务，但频繁需要一起锁定可能提示边界划错；也可能是业务确有协调需求，必须解释权衡。不能为了遵守口号，把必须原子成立的规则改成未经业务接受的最终一致。
 
 安全权限仍在应用与执行边界验证。例如能加载订单的用户不一定能确认它；根保护领域状态，不会自动知道可信身份与资源权限。可将必要的已验证业务权限事实传入操作，避免领域对象直接信任客户端自报角色。
+
+### 6.1 先列不变量，再画聚合
+
+| 规则 | 在哪个边界内必须成立 | 不应该让谁维护 |
+| --- | --- | --- |
+| 数量严格为正、订单所有行币种一致、至少一行 | Order | 不应各 Controller 重复检查 |
+| 一旦接受报价，快照、数量、总额不可被普通编辑操作改变 | Order | 不让客户目录修改直接影响历史 |
+| available >= 0，预留必须归属于确定的请求 | Stock(Tenant,Warehouse,SKU) / 对应 Reservation | 不让每个订单独立检查旧库存 |
+| 一个促销活动仅允许 100 个优惠资格 | Campaign/Quota 或共享配额权威 | 单独的 Order 版本不能保护全局计数 |
+
+OrderLine 是否要有身份取决于用例：只允许整体替换行、同一 SKU 合并数量时可按值表示；如果支持针对某行售后，哪怕 SKU 与数量相同也要识别不同 lineId，则内部实体正确。外部应用可用 orderId + lineId 请求 root 路由，但不能独立加载该内部行、绕过 root 更新。Customer、SKU 和库存保留独立身份，Order 内留下必要快照（成交单价、数量等），只凭 ProductId 重新查询当前价格不够。
+
+### 6.2 可运行的模型实验：拒绝非法状态，而非只定义字段
+
+下面用 Python 3.12 标准库演示同一套语言与聚合机制，便于本地不依赖框架执行。对应 Java 可用不可变 record、private 字段、List.copyOf、方法前置条件与领域异常实现；本实验不是 Java/ORM 测试。业务规则限定为非负 EUR/USD 的最小单位金额、订单有行、报价对应当前订单行、在截止时刻之前接受且用户已经同意条款。本地报价由可信应用加载，不能信任客户端提交的总额。为简化只建模 ACCEPTED 前的销售动作，不模拟退款或取消流程。
+
+```python
+from dataclasses import dataclass
+
+@dataclass(frozen=True)
+class Money:
+    cents: int
+    currency: str
+    def __post_init__(self):
+        if type(self.cents) is not int or self.cents < 0:
+            raise ValueError("invalid amount")
+        if self.currency not in ("EUR", "USD"):
+            raise ValueError("unsupported currency")
+    def add(self, other):
+        if self.currency != other.currency:
+            raise ValueError("currency mismatch")
+        return Money(self.cents + other.cents, self.currency)
+
+@dataclass(frozen=True)
+class Line:
+    sku: str
+    quantity: int
+    unit: Money
+    def __post_init__(self):
+        if not self.sku or type(self.quantity) is not int or self.quantity <= 0:
+            raise ValueError("invalid line")
+
+def subtotal(lines):
+    if not lines:
+        raise ValueError("empty order")
+    total = Money(0, lines[0].unit.currency)
+    for line in lines:
+        total = total.add(Money(line.unit.cents * line.quantity, line.unit.currency))
+    return total
+
+@dataclass(frozen=True)
+class Quote:
+    order_id: tuple
+    lines: tuple
+    discount: Money
+    expires_at: int  # 教学逻辑时间
+    def __post_init__(self):
+        if not isinstance(self.lines, tuple):
+            raise ValueError("need immutable lines")
+        base = subtotal(self.lines)
+        if self.discount.currency != base.currency or self.discount.cents > base.cents:
+            raise ValueError("invalid discount")
+    @property
+    def total(self):
+        base = subtotal(self.lines)
+        return Money(base.cents - self.discount.cents, base.currency)
+
+class Order:
+    def __init__(self, identity, lines):
+        self._id = identity
+        self._lines = tuple(lines)
+        subtotal(self._lines)
+        self._state = "DRAFT"
+        self._accepted_quote = None
+    @property
+    def state(self):
+        return self._state
+    @property
+    def lines(self):
+        return self._lines
+    @property
+    def accepted_total(self):
+        return None if self._accepted_quote is None else self._accepted_quote.total
+    def replace_lines(self, lines):
+        if self._state != "DRAFT":
+            raise ValueError("not editable")
+        candidate = tuple(lines)
+        subtotal(candidate)  # 先验证全部，再替换
+        self._lines = candidate
+    def accept(self, quote, now, terms_accepted):
+        if self._state != "DRAFT":
+            raise ValueError("not draft")
+        if quote.order_id != self._id or quote.lines != self._lines:
+            raise ValueError("quote does not match draft")
+        if now >= quote.expires_at or not terms_accepted:
+            raise ValueError("quote expired or terms not accepted")
+        self._accepted_quote = quote
+        self._state = "ACCEPTED"
+
+def rejected(action):
+    try:
+        action()
+    except ValueError as ex:
+        print("rejected:", ex)
+    else:
+        raise AssertionError("expected rejection")
+
+eur = Money(1000, "EUR")
+assert eur == Money(1000, "EUR")
+assert eur != Money(1000, "USD")
+rejected(lambda: eur.add(Money(1, "USD")))
+rejected(lambda: Line("A", 0, eur))
+
+source = [Line("A", 2, eur)]
+order = Order(("T1", "O42"), source)
+quote = Quote(("T1", "O42"), order.lines, Money(200, "EUR"), 100)
+source.clear()  # 构造时复制，外部 List 不再控制内部行
+assert len(order.lines) == 1
+
+rejected(lambda: order.accept(quote, 100, True))  # 截止时刻不含
+assert order.state == "DRAFT"
+rejected(lambda: order.replace_lines([Line("B", 1, Money(1, "USD")),
+                                      Line("A", 2, eur)]))
+assert order.lines == quote.lines
+
+order.replace_lines([Line("A", 3, eur)])
+rejected(lambda: order.accept(quote, 99, True))   # 旧报价失效
+order.replace_lines(quote.lines)
+rejected(lambda: order.accept(quote, 99, False))
+order.accept(quote, 99, True)
+assert order.state == "ACCEPTED" and order.accepted_total == Money(1800, "EUR")
+rejected(lambda: order.replace_lines([Line("A", 2, Money(1200, "EUR"))]))
+print("order:", order.state, order.accepted_total.cents)
+```
+
+实测输出（Python 3.12.16，所有 assert 通过）：
+
+```text
+rejected: currency mismatch
+rejected: invalid line
+rejected: quote expired or terms not accepted
+rejected: currency mismatch
+rejected: quote does not match draft
+rejected: quote expired or terms not accepted
+rejected: not editable
+order: ACCEPTED 1800
+```
+
+推演：初始 source 列表有 1 行、quote 总额为 2×1000−200=1800；清空原列表不清空聚合，因为 tuple 已复制其引用且 Line/Money 为不可变值（本例输入类型受信任）。修改行到 3 件后旧 quote 的 lines 不再匹配，拒绝接受；恢复原行且在 99 时接受才成功。真实系统还需含报价版本或一次性标识：业务若规定即使改回原行也不得重用旧报价，应比较 draft revision，而非只比较内容。本例规则特意允许未过期的相同内容报价再次匹配。接受后改价失败，若需要管理已接受订单变更，新增明确 amend/cancel 命令和版本规则，不开一个 setStatus 后门。
+
+Python 的下划线属性是约定而非安全隔离，不阻止恶意代码直接改 `_lines`；示例说明通过公共 API 表达不变量的设计。Java private 和不可变集合能防常见意外修改，但领域封装同样不是认证授权或数据库约束。根的内存操作也不自动原子化同一对象的多线程访问：通常每个请求加载独立实例、在事务中保存；下一节验证持久化竞争。
+
+### 6.3 聚合大小的成本与反例
+
+假设 Customer C7 有 10,000 笔历史 Order，每笔概要 200 B（纯教学估算），如果每次改手机号都加载并遍历整个聚合，仅概要就约 2 MB，实际对象/索引/序列化开销另计。两用户分别更新 C7 的 O42 和 O43，如果全都共享根版本 v20，第一次提交将版本推进到 21、第二次因为 v20 失败，即使两订单无共享规则。以 Order 为根时，两个版本独立，不必要冲突消失；单客户额度限制则需明确独立的 CreditQuota 权威，而不是忽略真实的共享不变量。
+
+反过来把每个订单行做独立聚合：O42 最后两行若并发被各自删除，各次都看到另一行存在，即使行版本不冲突也会生成空订单。若「接受前订单至少一行」必须保护，则保持根控制集合及根版本/事务；简单表外键只约束从行到订单的引用，不能保证订单存在至少一行。数据模型与不变量共同决定聚合，不是对象图深度。
 
 ## 7. 聚合根不自动解决并发：把规则落到提交条件
 
@@ -169,6 +341,107 @@ Sales (D) --depends on--> Payment (U) [Published Language]
 同一聚合的版本保护不了跨聚合的全局唯一或总量限制。例如不同订单聚合都申请同一优惠码名额，需要唯一约束、共享配额权威或明确协调，不能各自检查后各自提交。数据库唯一键、检查约束和条件更新是最后一道重要防线，应与领域规则保持一致。
 
 仓储（Repository）提供按聚合根加载与保存的抽象，而非为每张表暴露任意 CRUD；应用服务负责事务边界与用例编排。保存成功前在内存产生的事件只是待提交事实，不能立即向外宣称业务已完成。高并发测试应验证两次冲突、重复命令和失败回滚，而不只是单线程 happy path。
+
+### 7.1 版本比较的核心不是读时检查，而是写时 CAS
+
+以 Inventory 聚合 `Stock(T1,WH1,A)` 为例，初始 available=5，version=7。T1、T2 分别加载同一快照并准备为 O42、O43 各预留 4 件。两份对象都在内存成功执行 reserve，但尚未提交：
+
+| 次序 | T1 内存 | T2 内存 | DB available/version |
+| --- | --- | --- | --- |
+| 读快照 | 5/v7 | 5/v7 | 5/v7 |
+| 内存计算 | 1/v7 | 1/v7 | 5/v7 |
+| T1 CAS 写入 | UPDATE WHERE version=7 → 1 行 | 未提交 | 1/v8 |
+| T2 CAS 写入 | 已提交 | UPDATE WHERE version=7 → 0 行 | 1/v8 |
+| T2 重新读取并判断 | 已成功 | 1 < 4，拒绝预留 | 1/v8 |
+
+若不用版本也不用 `available >= requested`，两个 `SET available=1` 都可能成功；DB 依然显示 1，但两个预留合计 8 > 5，CHECK(available>=0) 不会发现这种丢失更新。若改成直接 `available = available - 4` 而无条件或 CHECK，第二次可能扣成 -3；两种错误不同。
+
+下面的 Python/SQLite 实验用确定的两份旧读取快照模拟并发冲突，然后顺序提交（避免将 SQLite 自身写锁误解释成普遍数据库并发语义）。库存记录、预留和待发送事件在同一事务内；第二个请求如果冲突，不应写入 Reservation 或 Outbox。
+
+```python
+import sqlite3
+
+c = sqlite3.connect(":memory:", isolation_level=None)
+c.executescript("""
+CREATE TABLE stock(id TEXT PRIMARY KEY, available INTEGER CHECK(available>=0),
+                   version INTEGER NOT NULL);
+CREATE TABLE reservation(id TEXT PRIMARY KEY, qty INTEGER CHECK(qty>0));
+CREATE TABLE outbox(event_id TEXT PRIMARY KEY);
+INSERT INTO stock VALUES ('T1/WH1/A',5,7);
+""")
+
+def read():
+    return c.execute("SELECT available,version FROM stock").fetchone()
+
+def save_reservation(snapshot, request_id, qty, *, crash=False):
+    available, version = snapshot
+    if qty <= 0 or available < qty:
+        return "REJECTED"
+    c.execute("BEGIN")
+    try:
+        changed = c.execute(
+            "UPDATE stock SET available=?, version=version+1 "
+            "WHERE id=? AND version=?",
+            (available-qty, "T1/WH1/A", version)).rowcount
+        if changed != 1:
+            c.execute("ROLLBACK")
+            return "CONFLICT"
+        c.execute("INSERT INTO reservation VALUES(?,?)", (request_id,qty))
+        c.execute("INSERT INTO outbox VALUES(?)", ("reserved:"+request_id,))
+        if crash:  # 故障注入：commit 前抛异常
+            raise RuntimeError("before commit")
+        c.execute("COMMIT")
+        return "COMMITTED"
+    except Exception:
+        c.execute("ROLLBACK")
+        raise
+
+s1, s2 = read(), read()
+assert s1 == s2 == (5,7)
+print(save_reservation(s1,"R42",4), read())
+print(save_reservation(s2,"R43",4), read())
+print(save_reservation(read(),"R43",4), read())
+assert read() == (1,8)
+try:
+    save_reservation(read(),"R44",1,crash=True)
+except RuntimeError:
+    print("rolled back:", read())
+else:
+    raise AssertionError("expected injected failure")
+assert read() == (1,8)
+assert c.execute("SELECT * FROM reservation").fetchall() == [("R42",4)]
+assert c.execute("SELECT * FROM outbox").fetchall() == [("reserved:R42",)]
+print("reservation/outbox:", 1, 1)
+c.close()
+```
+
+实测输出（Python 3.12.16、SQLite 3.55.0）：
+
+```text
+COMMITTED (1, 8)
+CONFLICT (1, 8)
+REJECTED (1, 8)
+rolled back: (1, 8)
+reservation/outbox: 1 1
+```
+
+注意：该实验用于比较版本冲突和原子持久化，简化为单库存根；不实现生产幂等查重、鉴权、外部进程崩溃及消息传输。如果同键 R42 再次到来，应先在可信存储查询已提交的对应业务请求，核对 qty/sku/tenant 参数一致才返回原结果；数据库唯一约束防并发重复插入，不能让失败的重复写留下单独扣减。本例不实现重复请求回放。错误返回须区分业务拒绝、版本冲突、连接失败和提交结果未知；遇到连接中断不得直接假定 rollback，须按请求键查询。
+
+如果只关心高并发数量限制，也可使用 SQL：
+
+```sql
+UPDATE stock
+SET available = available - :qty, version = version + 1
+WHERE id = :id AND :qty > 0 AND available >= :qty;
+```
+
+受影响 1 行代表此条件更新成功，0 行代表条件未命中（如不存在/不足/非法 qty），仍需同事务写预留记录。对复杂跨子对象不变量，不能把根的所有校验简化成一个计数器；需要根版本保护整个写入范围（包含子行更新）。若采用悲观锁，例如支持行级锁的数据库内在事务中 SELECT ... FOR UPDATE，第二方应等锁释放后按规则重新读取/判断；死锁、超时和隔离级别行为取决于具体 DB。数据库细节见 [ACID、事务边界与锁](../../04-Java后端架构/04-数据与持久化/03-ACID、事务边界、乐观锁与悲观锁.md)，这里保持在聚合的正确性边界内。
+
+### 7.2 跨聚合唯一约束与保存契约
+
+一个优惠码 PROMO 只有 1 次资格（从 0 开始）。两个不同订单版本分别为 3、9，T1/T2 都读到 quota=1；若仅按各自 Order.version 保存，两次都会成功，订单版本互不冲突。解决方案是建立共同的名额权威，如 `campaign_quota(id,remaining,version)` 原子扣减并记录领取键；若同库需资格与订单同时成立，可显式同一事务处理。若跨库允许订单待资格，状态管理与补偿要由业务确认。对于每用户只能领取一次，`UNIQUE(campaign_id,tenant_id,user_id)` 可以直接阻止重复键，但不是全活动总量限制，仍需配额权威。
+
+仓储接口可设计为 `load(orderId) -> (Order,version)`、`save(order, expectedVersion)`，返回成功或冲突异常，而不是 `saveLine(line)` 让外部随意写。实际实现应在同一事务中进行根版本检查、保存变更的子行和 Outbox；任一步失败全事务回滚。事件对象在内存暂存不代表已提交，只有提交后才有资格发布对应事实；仓储一旦返回冲突，丢弃该旧内存状态和待发事件，重新加载重新判断。业务版本与 ORM 版本可以关联，但不能假定一个 ORM 自动对所有子对象改动传播根版本。
 
 ## 8. 跨聚合流程：事件与 Process Manager
 

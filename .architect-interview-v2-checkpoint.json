@@ -3,11 +3,11 @@
   "path": "05-微服务架构/01-服务拆分与领域建模/02-DDD、统一语言、限界上下文与聚合.md",
   "base_commit_sha": "72d112a55aac576c96f506b603f38d0d5ebbefa5",
   "base_blob_sha": "fa963ecec2cdfe333468d6fe1bb24ae2b15bc140",
-  "draft_blob_sha": "4612ab0718d016f3f1916d142417d868573c22c8",
+  "draft_blob_sha": "a9f354121e4c213b3197fb2acbd3c34a7ad368b4",
   "run_token": "ddd-1798428816000-ky9y534i4lo",
   "lease_epoch": 33,
-  "checkpoint_seq": 2,
-  "previous_checkpoint_commit_sha": "791ba3c5b2dd02103bf19adeb93f1f06eae3a905",
+  "checkpoint_seq": 3,
+  "previous_checkpoint_commit_sha": "09d180b2b6105bb25933f928aabd4c783cdea3bd",
   "knowledge_units": [
     {
       "id": "U1",
@@ -30,14 +30,20 @@
     {
       "id": "U3",
       "title": "实体、值对象、聚合及根的可执行不变量（5–6）",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "实体身份、值相等、金额精度、不可变快照与集合别名；Order/Quote/Line/Money 代码和不变量反例；大聚合与过细聚合的冲突模型",
+        "运行 Python 3.12.16 领域实验通过（7 次拒绝、ACCEPTED 1800）"
+      ]
     },
     {
       "id": "U4",
       "title": "仓储提交、版本冲突与跨聚合约束（7）",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "两个旧快照版本 7→8、丢失更新与条件 UPDATE、同事务预留和 Outbox 回滚、共享配额唯一约束、仓储保存合同",
+        "实际运行 SQLite 3.55.0 版本/回滚实验，COMMITTED/CONFLICT/REJECTED，预留和 Outbox 各 1 行"
+      ]
     },
     {
       "id": "U5",
@@ -59,8 +65,8 @@
     }
   ],
   "pending_issues": [
-    "U3–U4 需要可执行值对象/聚合、持久化冲突和跨聚合约束实验；U5–U7 需统一事件流程、工程验证与练习。"
+    "U5–U6 需统一事件流程、工作坊与工程调用路径；U7 需深追问和全文核验。"
   ],
-  "next_action": "从第5–7节补强领域代码和提交边界。",
+  "next_action": "从第8节按 O42 的成交/库存/支付/履约边界构造状态机；复核第9–10节。",
   "final_review": "PENDING"
 }
