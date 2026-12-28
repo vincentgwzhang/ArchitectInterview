@@ -2525,16 +2525,7 @@
       "07-AWS云架构/08-成本优化与FinOps/04-Spot、Savings-Plans、Reserved-Instances的组合策略.md",
       "07-AWS云架构/08-成本优化与FinOps/05-单位经济成本、成本异常检测与FinOps文化.md"
     ],
-    "active": {
-      "path": "05-微服务架构/01-服务拆分与领域建模/02-DDD、统一语言、限界上下文与聚合.md",
-      "base_commit_sha": "72d112a55aac576c96f506b603f38d0d5ebbefa5",
-      "base_blob_sha": "fa963ecec2cdfe333468d6fe1bb24ae2b15bc140",
-      "wip_branch": "architect-interview/v2-wip/6c49238349641031",
-      "run_token": "ddd-1798428816000-ky9y534i4lo",
-      "lease_epoch": 33,
-      "lease_until": "2026-12-28T04:01:16.786Z",
-      "last_checkpoint_commit_sha": "7735dcb799328e68a41294f153ebfaaae67b4dda"
-    },
+    "active": null,
     "lease_epoch": 33,
     "lease_duration_seconds": 900,
     "lease_renew_interval_seconds": 300,
@@ -3465,6 +3456,34 @@
         ],
         "commit_sha": null,
         "checkpoint_commit_sha": "86bd0298e27c25e2353c9aa5e7efb4060903b19a"
+      },
+      "05-微服务架构/01-服务拆分与领域建模/02-DDD、统一语言、限界上下文与聚合.md": {
+        "path": "05-微服务架构/01-服务拆分与领域建模/02-DDD、统一语言、限界上下文与聚合.md",
+        "status": "REWRITTEN",
+        "quality_standard_id": "mechanism-scenario-v2",
+        "reviewed_at": "2026-12-28T03:47:41.819Z",
+        "base_blob_sha": "fa963ecec2cdfe333468d6fe1bb24ae2b15bc140",
+        "content_blob_sha": "ba93ee5163c1515d8218a821e9b427973b9a9f3a",
+        "coverage": [
+          "战略设计、领域分类、统一语言（1–2）",
+          "限界上下文、上下文映射与防腐层（3–4）",
+          "实体、值对象、聚合及根的可执行不变量（5–6）",
+          "仓储提交、版本冲突与跨聚合约束（7）",
+          "跨聚合命令、事件、流程管理器（8）",
+          "事件风暴与工程实现、测试和设计取舍（9–10）",
+          "完整练习、自测、速记、来源和整章复核（11–13）"
+        ],
+        "checks": [
+          "报价 1800/2160 反例、核心/支撑/通用域与投入变化；O42 四上下文 t0–t4 状态、验收用例、语言一致",
+          "模型/租户身份、地址快照、上下文与部署/聚合关系；上下文映射协作条件、OHS/Published Language、ACL 版本、金额、身份、未知状态和超时表",
+          "实体身份、值相等、金额精度、不可变快照与集合别名；Order/Quote/Line/Money 代码和不变量反例；大聚合与过细聚合的冲突模型；运行 Python 3.12.16 领域实验通过（7 次拒绝、ACCEPTED 1800）",
+          "两个旧快照版本 7→8、丢失更新与条件 UPDATE、同事务预留和 Outbox 回滚、共享配额唯一约束、仓储保存合同；实际运行 SQLite 3.55.0 版本/回滚实验，COMMITTED/CONFLICT/REJECTED，预留和 Outbox 各 1 行",
+          "统一 O42 成交/预留/授权/履约时序，事件 envelope 版本与身份，流程状态机、重复乱序、未知支付和持久化失败推演",
+          "工作坊命令、事件、决策、异常卡及边界反馈；应用/领域服务与工厂/仓储职责，报价计算、读写模型、资源权限和测试矩阵",
+          "整章13节原知识点及V2自足性逐节检查；9组练习、16道自测含理由；核验 Evans 2015、Microsoft、Java SE16/21、Python3.12、SQLite官方来源；最终两段Python实验复跑通过；7个相对链接存在，标题无重复和围栏配对。未运行Java/ORM/真实并发网络与工作坊。"
+        ],
+        "commit_sha": null,
+        "checkpoint_commit_sha": "7735dcb799328e68a41294f153ebfaaae67b4dda"
       }
     },
     "checkpoint_protocol": {
