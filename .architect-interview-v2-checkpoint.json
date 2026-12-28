@@ -3,11 +3,11 @@
   "path": "05-微服务架构/01-服务拆分与领域建模/05-服务粒度、分布式复杂度与演进式拆分.md",
   "base_commit_sha": "453c3973ed08badc305de48e5dd8f07b3df56606",
   "base_blob_sha": "a658a6f040a22f700b25c27c135261ed7a2030e3",
-  "draft_blob_sha": "be9802457e2a69f7f2356571f628e6739732fc83",
+  "draft_blob_sha": "52a118722c41184f6115715b254eaa48672c4759",
   "run_token": "run-1798482650661-fa585ffvj2",
   "lease_epoch": 36,
-  "checkpoint_seq": 2,
-  "previous_checkpoint_commit_sha": "d822bf79f3a408d8902293f331770228d9b773c0",
+  "checkpoint_seq": 3,
+  "previous_checkpoint_commit_sha": "c3b94f41baa98cb5963db060755a34e79a4082dc",
   "knowledge_units": [
     {
       "id": "U1",
@@ -20,8 +20,10 @@
     {
       "id": "U2",
       "title": "分布式成本与失败放大（3）",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "300ms deadline 数字预算、部分失败及k42幂等语义、27次/2700请求算例；Outbox/外部副作用4态、v1/v2兼容矩阵、expand-contract、主体/资源授权、trace事件定位、分层测试证据"
+      ]
     },
     {
       "id": "U3",
@@ -49,8 +51,8 @@
     }
   ],
   "pending_issues": [
-    "U2–U6 待复审"
+    "U3–U6 待复审"
   ],
-  "next_action": "分布式成本：预算、失败语义、版本兼容、部署、安全、观测与测试",
+  "next_action": "准备迁移验收，模块/访问/事件边界；随后Strangler及写权威切换",
   "final_review": "PENDING"
 }
