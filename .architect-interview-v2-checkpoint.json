@@ -3,11 +3,11 @@
   "path": "05-微服务架构/01-服务拆分与领域建模/05-服务粒度、分布式复杂度与演进式拆分.md",
   "base_commit_sha": "453c3973ed08badc305de48e5dd8f07b3df56606",
   "base_blob_sha": "a658a6f040a22f700b25c27c135261ed7a2030e3",
-  "draft_blob_sha": "52a118722c41184f6115715b254eaa48672c4759",
+  "draft_blob_sha": "61b59817618514e26ecb4b229e35ed8ba382e620",
   "run_token": "run-1798482650661-fa585ffvj2",
   "lease_epoch": 36,
-  "checkpoint_seq": 3,
-  "previous_checkpoint_commit_sha": "c3b94f41baa98cb5963db060755a34e79a4082dc",
+  "checkpoint_seq": 4,
+  "previous_checkpoint_commit_sha": "eaf5b20b7467280736053b45fdeb9fbc21e0496f",
   "knowledge_units": [
     {
       "id": "U1",
@@ -28,8 +28,10 @@
     {
       "id": "U3",
       "title": "迁移准备与模块化、数据访问及内部契约（5、6.1–6.3）",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "迁移范围盘点六类入口、SLO/停止条件、读路由/应用/数据回迁差别；内部API及构建边界、越界写和事务分类、同步监听/内存事件/Outbox 三故障状态"
+      ]
     },
     {
       "id": "U4",
@@ -51,8 +53,8 @@
     }
   ],
   "pending_issues": [
-    "U3–U6 待复审"
+    "U4–U6 待复审"
   ],
-  "next_action": "准备迁移验收，模块/访问/事件边界；随后Strangler及写权威切换",
+  "next_action": "Strangler路由、单写者交接状态机、持久去重与真实本地实验",
   "final_review": "PENDING"
 }
