@@ -3,11 +3,11 @@
   "path": "05-微服务架构/01-服务拆分与领域建模/04-数据所有权、团队自治与康威定律.md",
   "base_commit_sha": "253aeadd2c2af3abffb7fe0cf87c80acfe6ee9bb",
   "base_blob_sha": "a08cbca5874fe81e10744c6fdd11aaa73a7c05d3",
-  "draft_blob_sha": "228b41ad09613be1a83e7460e89d38ba3b841904",
+  "draft_blob_sha": "7b48b2d796b3c21536433d5d1436a5a1205db7e7",
   "run_token": "ownership-1798464509138-a713f3lp0iu",
   "lease_epoch": 35,
-  "checkpoint_seq": 2,
-  "previous_checkpoint_commit_sha": "066f1f6820191876f37926a9ff3cb9474d6a6267",
+  "checkpoint_seq": 3,
+  "previous_checkpoint_commit_sha": "c6365ff073d3ea177c34dd9fec421441a8843fbd",
   "knowledge_units": [
     {
       "id": "U1",
@@ -28,8 +28,11 @@
     {
       "id": "U3",
       "title": "投影、发布责任、重建与删除（4）",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "500 req/s 对比同步/投影负载；事件信封、生产者消费者平台责任与丢ACK推演；L100–L102 快照、墓碑和延迟；待运行投影实验",
+        "Python 3.12.16/SQLite 3.55.0 实测缺口、异常回滚、重复、版本与墓碑，final ((7,None,1),2)"
+      ]
     },
     {
       "id": "U4",
@@ -57,8 +60,8 @@
     }
   ],
   "pending_issues": [
-    "U3–U7 待原位扩写与验证"
+    "U4–U7 待原位扩写和验收"
   ],
-  "next_action": "下一组：投影、发布责任、重建与删除",
+  "next_action": "下一组：自治、平台、自动护栏与康威/团队拓扑",
   "final_review": "PENDING"
 }
