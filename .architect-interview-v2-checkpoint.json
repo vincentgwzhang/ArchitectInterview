@@ -1,0 +1,54 @@
+{
+  "quality_standard_id": "mechanism-scenario-v2",
+  "path": "05-微服务架构/01-服务拆分与领域建模/05-服务粒度、分布式复杂度与演进式拆分.md",
+  "base_commit_sha": "453c3973ed08badc305de48e5dd8f07b3df56606",
+  "base_blob_sha": "a658a6f040a22f700b25c27c135261ed7a2030e3",
+  "draft_blob_sha": "a658a6f040a22f700b25c27c135261ed7a2030e3",
+  "run_token": "run-1798482650661-fa585ffvj2",
+  "lease_epoch": 36,
+  "checkpoint_seq": 1,
+  "previous_checkpoint_commit_sha": null,
+  "knowledge_units": [
+    {
+      "id": "U1",
+      "title": "粒度、边界及拆分/合并的量化判断（1–2、4）",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U2",
+      "title": "分布式成本与失败放大（3）",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U3",
+      "title": "迁移准备与模块化、数据访问及内部契约（5、6.1–6.3）",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U4",
+      "title": "Strangler、写权威交接与可运行验证（6.4–6.5、7）",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U5",
+      "title": "Shadow/Canary、退役、TCO与停止条件（6.6–6.7、8）",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U6",
+      "title": "面试、自测、来源和整章复核（9–11）",
+      "status": "PENDING",
+      "checks": []
+    }
+  ],
+  "pending_issues": [
+    "U1–U6 待整章复审"
+  ],
+  "next_action": "按业务边界、真实指标与故障隔离分析粒度；再展开分布式成本",
+  "final_review": "PENDING"
+}
