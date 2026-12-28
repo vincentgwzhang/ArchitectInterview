@@ -445,17 +445,53 @@ WHERE id = :id AND :qty > 0 AND available >= :qty;
 
 ## 8. 跨聚合流程：事件与 Process Manager
 
-领域事件（Domain Event）表示领域中已发生且有业务意义的事实，如 OrderConfirmed。命令（Command）表达希望做什么，如 ConfirmOrder，可能被拒绝；事件记录已经发生什么，不能把失败命令也命名为 Confirmed。表行更新是技术变化，只有业务赋予其意义时才形成领域事件。
+领域事件（Domain Event）表示领域中已发生且有业务意义的事实，如本章销售的 OrderAccepted。命令（Command）表达希望做什么，如 AcceptOrder，可能被拒绝；事件记录已经发生什么，不能把失败命令也命名为 OrderAccepted。表行更新是技术变化，只有业务赋予其意义时才形成领域事件。
 
 事件应包含足够解释事实的标识、时间、业务版本及必要快照，但不应直接序列化整个内部 Entity。内部事件可以服务当前上下文，跨边界的集成事件（Integration Event）则需要稳定发布语言、兼容演进和敏感字段审查；两者可以不同，不必把所有内部事件永久公开。
 
-跨聚合采用事件或流程管理器（Process Manager）时，需要明确中间态。例如订单接受后进入等待预留，库存预留成功才推进确认，失败则拒绝或取消。流程管理器持久化每步状态、关联 ID、截止时间和重试记录，决定下一命令；它不应吞并所有聚合的内部规则。
+跨聚合采用事件或流程管理器（Process Manager）时，需要明确中间态。例如 OrderAccepted 后商业订单为 ACCEPTED，独立流程记录 WAIT_STOCK；库存预留成功才进入 WAIT_PAYMENT，授权成功才可形成 READY_TO_SHIP；失败则按业务规则取消、补偿或等待核实，而非覆写成交历史。流程管理器持久化每步状态、关联 ID、截止时间和重试记录，决定下一命令；它不应吞并所有聚合的内部规则。
 
 本地业务更新与发件箱（Outbox）记录在同一事务提交，再由后台发布，避免更新成功但事件发送意图丢失。发布确认丢失仍可能重复，消费者按事件 ID 去重，并将去重状态与本地业务更新协调提交。订单实体版本可帮助识别旧事件，但不能只按时间戳排序；若必须顺序处理，需按业务 ID 分区或补齐缺口。
 
 最终一致性（Eventual Consistency）必须说明何时可收敛、最长等待、查询显示什么以及失败怎样恢复。补偿是新的业务操作，比如释放预留，不是把历史抹掉。支付超时可能已执行，必须查询与对账；重试带业务幂等键。补偿持续失败需告警和人工处理，不能把“用了事件”当成一致性自然成立。
 
 如果流程每一步都必须立即原子、无法容忍或补偿中间状态，应回头调整边界或采用明确事务协调方案。DDD 不要求异步优先，也不要求事件溯源（Event Sourcing，即以事件记录作为重建状态的主要依据）；领域事件可与普通状态表并存。
+
+### 8.1 命令、事件、聚合状态及流程状态不能混为一个 Status
+
+继续第 2 节 O42 数量 2、库存 5、报价 EUR 1800 分，区别于第 7 节两笔各 4 件的独立冲突实验。销售内部事件 OrderAccepted 表示商业事实；发布给库存/履约流程的集成事件只包含它们需要的数据（授权消费方才可访问）。
+
+```json
+{
+  "eventId": "E1", "type": "OrderAccepted", "schemaVersion": 1,
+  "tenantId": "T1", "orderId": "O42", "aggregateVersion": 1,
+  "occurredAt": "2026-01-15T10:00:00Z",
+  "items": [{"sku":"A","quantity":2}],
+  "total": {"minorUnits":1800,"currency":"EUR"}
+}
+```
+
+时间和版本用途不同：occurredAt 是业务时间；aggregateVersion 是该 Order 的因果序号，仅同根内可比较；schemaVersion 代表报文格式/含义，不能作为聚合版本；eventId 用来识别事实是否已处理（必须与生产方的唯一性范围一致）。不需要库存消费方看到客户邮箱、支付密钥或完整数据库实体；敏感数据用授权查询或专门最小快照。以上 JSON 为教学合同示意，不宣称真实标准。
+
+Process Manager 持久化记录 `(T1,O42,flowVersion,state,reservationId,paymentRef,lastTransition)`，初始未创建。消费事实后发命令的预期过程：
+
+| 接收的事件/输入 | 当前流程态 | 本地更新 / 下一命令 | 最终效果 |
+| --- | --- | --- | --- |
+| E1 OrderAccepted | 无 | WAIT_STOCK，写发送 ReserveStock(R42,A,2) 的意图 | 订单仍 ACCEPTED（不同根） |
+| E2 StockReserved(R42,2) | WAIT_STOCK | WAIT_PAYMENT，写发送 AuthorizePayment(P42,1800) 的意图 | 库存 available=3，预留有效 |
+| E3 PaymentAuthorized(P42,1800) | WAIT_PAYMENT | READY，产生 ReadyForFulfillment(O42,R42) | 履约可创建任务，不是已发货 |
+| E4 ShipmentDispatched(F11) | READY | DONE | F11 已出库，销售成交历史保持 |
+| E2 重复 | WAIT_PAYMENT/READY | 已处理 eventId，或状态和业务键防重复 | 不再次授权扣款，不改变库存 |
+| PaymentDeclined(P42) | WAIT_PAYMENT | CANCELLING，发 ReleaseReservation(R42) | 不允许发货 |
+| ReservationReleased(R42) | CANCELLING | CANCELLED，记录完成 | available 恢复到 5（假定无其他库存操作） |
+
+流程态与聚合态各有维护者：取消流程达到 CANCELLED 不应直接 SQL 改库存或删除 Sales 历史，若需要显示销售订单取消，向 Sales 发送独立取消命令，由 Order 根据业务规则生成新的 OrderCancelled 事实。支付超时与明确 DECLINED 不同；先进入 WAIT_PAYMENT/UNKNOWN_RESULT 并查询 P42，不能因网络超时直接认为钱没扣。若库存预留有到期时刻，流程应有到期的合法状态、延迟授权冲突的补偿或人工路径；不能在预留已经过期时仅凭旧 E2 宣告可履约。
+
+乱序反例：若 READY 前收到 ShipmentDispatched，不能直接推进 DONE，因为履约事实与关联状态不匹配。记录异常，按业务因果查询或暂存等待缺失事实，不是简单按 timestamp 排序或无限重试。若 P42 授权重复收到但 eventId 不同，单靠消费者 eventId 去重不够，应校验支付引用/金额/流程状态以及业务动作唯一键。
+
+事务推演：消费 E2 时，把 inbox 去重记录、流程从 WAIT_STOCK→WAIT_PAYMENT、下一命令的 Outbox 在同一流程库提交。若提交前崩溃，三项都没有，E2 可重放；若提交后、确认消息前崩溃，重放读到已处理记录，不再新增 P42 命令；若发送 P42 后未写发送确认，Outbox 可能重发，Payment 必须以固定业务键 P42 防重复副作用。多个消费者并发更新同一 flowVersion 也需要条件更新及唯一约束。这里说明领域协作与中间态，不展开 broker/补偿实现，详见 [Saga](../03-分布式数据一致性/02-Saga编排、事件协同与补偿事务.md) 和 [Outbox](../03-分布式数据一致性/03-Transactional-Outbox、CDC与可靠事件发布.md)。
+
+最终一致性不是没有时限：假设预留有效期 5 分钟，流程目标 30 秒内确认或显示待处理，4 分钟仍未知就查询并进入明确的异常处理；5 分钟到期不允许依据旧预留发货。具体数值是教学设定，真实业务需确定授权、预留和退款合同。若所有操作必须统一立即原子生效，不能靠把名称改成 Saga 来满足约束，应把一致性要求反馈到边界设计。
 
 ## 9. 如何发现和验证边界：从 Event Storming 到变化证据
 
@@ -467,6 +503,20 @@ WHERE id = :id AND :qty > 0 AND available >= :qty;
 
 上线后观察哪些概念总一起修改、哪些聚合冲突频繁、哪些接口暴露大量内部字段。频繁跨上下文同步变更可能是职责错误，也可能是少量真实跨域需求；应查原因再合并或拆分。模型演进记录语言、契约与迁移，不以类数量或服务数量评价 DDD 成熟度。
 
+### 9.1 一场工作坊怎样产出可落地的规则而不是图
+
+假设参与者有销售、库存、财务、仓库代表及开发者。先放事实再放触发命令和规则；每张卡至少带一个示例实体、时间和前后状态。
+
+| 行为人 / 命令 | 事件（成功才有） | 条件或决策策略 | 反例 / 待确认 |
+| --- | --- | --- | --- |
+| 客户 AcceptOrder(O42,Q7) | OrderAccepted | 仍为草稿、报价匹配且未过期、已接受条款 | t=100 恰好到期按第6节拒绝 |
+| 流程 ReserveStock(R42,A,2) | StockReserved | 库存>=2，R42 唯一且可验证 | available=1 时拒绝或排队？由业务定 |
+| 流程 AuthorizePayment(P42,1800) | PaymentAuthorized | 本例由付款系统确认授权 | timeout 是未知结果而非拒绝 |
+| 仓库 Dispatch(F11) | ShipmentDispatched | 有有效预留且支付授权、配送快照有效 | 预留已过期不能发货 |
+| 客服 Cancel(O42) | OrderCancelled（何时形成由销售合同决定） | 未发货可取消并释放预留；已发货则走退货 | “取消”不同于删除订单 |
+
+沿卡片顺序发现三个热点：报价与库存的时间约束不同、支付的授权与结算不同、包裹出库后不能简单撤销历史。将“Sales ACCEPTED 不等于 READY”写入共享语言，并为异常路径建立用例。Sales、Inventory、Payment、Fulfillment 是上下文候选；Order 不变量和 Stock 不变量分别归属根候选。下一步用第 6–7 节代码和提交实验验证模型可执行，再决定是否模块化或独立部署。若领域专家回答「成交必须在客户看来已经获得真实库存」，需修改 t1 词义或增加确认阶段，连同 API、事件与测试共同更新，而不是维持这张图不变。Event Storming 是发现和验证业务模型的协作手段，不自动生成微服务和类图。
+
 ## 10. 工程落地与架构取舍
 
 领域层保存业务规则和状态转换，应用层编排用例、身份授权、事务与仓储，基础设施层负责数据库、消息和供应商适配。领域服务（Domain Service）承载不自然属于单个实体或值对象的业务规则，例如跨输入的定价策略；它不是微服务进程，也不应成为所有逻辑堆放的万能 Service。
@@ -476,6 +526,46 @@ WHERE id = :id AND :qty > 0 AND available >= :qty;
 测试应覆盖值对象非法输入、聚合状态转换、不变量反例、版本冲突、事件重复乱序、上下文翻译及权限边界。使用快照与纯领域测试可以缩短反馈，数据库约束与并发语义则必须做集成验证，不能用内存假实现证明。
 
 成本与安全同样影响边界。过度建模增加学习和维护负担，巨型聚合增加资源争用，过细网络服务增加尾延迟和故障点；发布全部实体会扩大敏感数据面。选择可解释的最小模型，重要规则集中但不神化纯粹层次。模型服务于业务演进，而不是让业务迁就框架模板。
+
+### 10.1 应用服务、领域服务、工厂、仓储在调用链中各做什么
+
+以下是围绕 O42 的框架无关伪代码（非独立可执行程序），使依赖方向和事务责任清楚：
+
+```text
+POST /tenants/T1/orders/O42/accept {quoteId:"Q7"}
+    -> API: 从可信认证信息取得 tenant、actor；解析输入
+    -> AcceptOrderUseCase.execute(actor, orderId, quoteId)
+         assert canAccept(actor, tenant, orderId)  // 资源级授权
+         begin transaction
+         (order, v) = orderRepo.load(tenant, orderId)
+         quote = quoteRepo.loadForOrder(tenant, orderId, quoteId)
+         order.accept(quote, clock.now(), termsAcceptedFromTrustedRecord)
+         orderRepo.save(order, expectedVersion=v)
+         outbox.insert(OrderAcceptedPayload(order, version=v+1))
+         commit
+    -> HTTP 成功（只有 commit 成功才可声称接受）
+```
+
+认证、资源授权、事务与调用仓储在应用用例中；根决定能不能接受以及哪些状态可改；quoteRepo 标识使用可信持久数据，不能凭客户端的 amount 自行生成成功响应；领域对象不依赖 HTTP、ORM 或消息中间件。示例设定 termsAcceptedFromTrustedRecord 表示此前已保存的条款接受证据，生产应核对条款版本与授权关系。若并发权限变化需即时生效，要让权限校验与状态变化满足相应一致性，而不是把自报 actor 信任为事实。
+
+领域服务例：报价策略需要顾客等级、商品快照和数量规则，不自然属于任何一个实体。输入 2×1000、VIP 折扣 10%，按本例非负金额以分向下取整 `discount = subtotalMinor * 10 // 100 = 200`，输出 Quote 数据，Order 接受并冻结结果；对 1005 分折扣得 100 分，不是 100.5 分，外部显示、税务及其他币种规则需另外定义。该计算服务不应该负责持久化或调用支付。创建复杂根时可以由工厂（Factory）集中生成稳定 ID、默认状态和经验证的对象；仓储重建已有根不应再次生成“创建订单”事件或把 ACCEPTED 重置为 DRAFT。保存时联动版本和子对象，见第7节。
+
+若授权失败，用例在读取或写入资源前拒绝；若 quote 已过期，根拒绝，事务不提交；若 CAS 冲突，重新读并根据新状态决定是否需重试；若 commit 响应丢失，查询 O42 的已接受报价及请求幂等记录，而非再发一份事实。外部网络调用尽量不放入长数据库事务，付款放在独立流程。这种职责划分并不要求所有代码都做独立进程或总采用四层框架。
+
+### 10.2 写规则模型与读模型的分离、测试定位
+
+例如客服列表显示 1000 个订单摘要，只需 `orderId,status,total,updatedAt`，无需逐个加载 Order 的所有 line 和内部事件。读查询可在同一 DB 用专门 SQL/投影读取，减少对象重建；跨上下文报表也可用只读投影。如果投影最多迟 30 秒，当 O42 刚接受时页面仍显示 DRAFT 是读延迟，不意味着允许再次接受：写用例必须从权威根加载最新状态。若要求提交后立即可见，读自己的权威状态或使用明确读一致性机制，不承诺异步投影即时一致。更完整 CQRS 见 [读写模型](../03-分布式数据一致性/04-CQRS、Event-Sourcing与读写模型分离.md)。
+
+| 测试层 | 具体输入 | 必须断言 |
+| --- | --- | --- |
+| 纯领域 | Money 1000 EUR+1 USD；O42 在 100 到期后接受 | 抛领域异常，状态仍 DRAFT |
+| 持久化集成 | 两份 v7 库存快照，分别预留 4 | 仅一笔提交，另冲突且未留下事件和预留 |
+| 契约/ACL | M2/R42、180 分结算、status=99 | 不关联 T1、不生成结算成功事实，错误类型明确 |
+| 流程集成 | E2 重复两次、提交前异常、重放 | 下一命令业务键 P42 唯一，流程不跳过前置 |
+| 权限 | T2 actor 试图操作 T1 O42 | 拒绝，既无订单更新也无 Outbox |
+| 查询验证 | 投影还是 DRAFT，权威状态已 ACCEPTED | 写入按权威状态拒绝编辑，不依赖读模型延迟 |
+
+不要用纯领域测试证明数据库锁、事务或 broker 去重。对于每秒几百次变更的热点 Stock，先观察实际版本冲突率、锁等待、重复命令数和聚合大小，再决定是否调整业务分区；若库存允许按仓库独立预留，则可按 warehouse+SKU 分根，若全仓统一限额必须由额外权威保护。简单 CRUD 场景仍可保留较少层次。
 
 ## 11. 面试完整回答与深入追问
 
