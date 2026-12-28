@@ -3,11 +3,11 @@
   "path": "05-微服务架构/01-服务拆分与领域建模/03-按业务能力拆分服务与识别服务边界.md",
   "base_commit_sha": "f36a07a7df1a4207254afde8afc12cdf8a5c65ac",
   "base_blob_sha": "c7863908678c63cdfd35639f96e253d8716723aa",
-  "draft_blob_sha": "b4a6ca052079126009cc04b1433d40873989c168",
+  "draft_blob_sha": "052c6225e771c12e74049912e035e64d2967ef3e",
   "run_token": "boundary-1798446498681-5mazvjrgp8d",
   "lease_epoch": 34,
-  "checkpoint_seq": 3,
-  "previous_checkpoint_commit_sha": "772843790594919a1f3870a15ca96d43520c0ccc",
+  "checkpoint_seq": 4,
+  "previous_checkpoint_commit_sha": "87d76be537a97316df89ace3183eed4ac2009897",
   "knowledge_units": [
     {
       "id": "U1",
@@ -44,14 +44,19 @@
     {
       "id": "U5",
       "title": "故障边界、定量 Boundary Test（7–8）",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "故障状态权威表、取消/出库竞态、具体预算/共享池反例；边界卡验收、变更统计实验及 Trace 互证",
+        "Python 3.12.16 实际执行需求集合计算：60%/30%，未清洗73.3%/44%，假设去除8个泄漏的共同变更后4/12和4/40；断言通过"
+      ]
     },
     {
       "id": "U6",
       "title": "抽取、回退与错误边界合并（9–10）",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "W1 v100–v101/R42/R43 与 epoch 7→8→9 迁移回退，单写者/在途与数据对账；修合同、合并、独立 worker 的条件比较"
+      ]
     },
     {
       "id": "U7",
@@ -61,8 +66,8 @@
     }
   ],
   "pending_issues": [
-    "U5–U7 待原位扩写和实验验证"
+    "U7：补充练习、自测、来源和整章一致性检查"
   ],
-  "next_action": "下一组：失败语义、证据量化以及抽取回退",
+  "next_action": "最后一组：强化连续追问，复查全章并复跑实验",
   "final_review": "PENDING"
 }
