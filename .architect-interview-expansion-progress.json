@@ -2525,16 +2525,7 @@
       "07-AWS云架构/08-成本优化与FinOps/04-Spot、Savings-Plans、Reserved-Instances的组合策略.md",
       "07-AWS云架构/08-成本优化与FinOps/05-单位经济成本、成本异常检测与FinOps文化.md"
     ],
-    "active": {
-      "path": "05-微服务架构/01-服务拆分与领域建模/05-服务粒度、分布式复杂度与演进式拆分.md",
-      "base_commit_sha": "453c3973ed08badc305de48e5dd8f07b3df56606",
-      "base_blob_sha": "a658a6f040a22f700b25c27c135261ed7a2030e3",
-      "wip_branch": "architect-interview/v2-wip/fc3d29e6c7cdf0fd",
-      "run_token": "run-1798482650661-fa585ffvj2",
-      "lease_epoch": 36,
-      "lease_until": "2026-12-28T18:59:24.517Z",
-      "last_checkpoint_commit_sha": "b1f718c03dc5e5c84257306aa59785697b7f763c"
-    },
+    "active": null,
     "lease_epoch": 36,
     "lease_duration_seconds": 900,
     "lease_renew_interval_seconds": 300,
@@ -3554,6 +3545,35 @@
         ],
         "commit_sha": null,
         "checkpoint_commit_sha": "2ba1042a9e029f763594b8aeb56b297a7daf77ba"
+      },
+      "05-微服务架构/01-服务拆分与领域建模/05-服务粒度、分布式复杂度与演进式拆分.md": {
+        "path": "05-微服务架构/01-服务拆分与领域建模/05-服务粒度、分布式复杂度与演进式拆分.md",
+        "status": "REWRITTEN",
+        "quality_standard_id": "mechanism-scenario-v2",
+        "reviewed_at": "2026-12-28T18:45:08.292Z",
+        "base_blob_sha": "a658a6f040a22f700b25c27c135261ed7a2030e3",
+        "content_blob_sha": "7850c005ab2dc853069e6a64fae1bad056305a27",
+        "coverage": [
+          "粒度、边界及拆分/合并的量化判断（1–2、4）",
+          "分布式成本与失败放大（3）",
+          "迁移准备与模块化、数据访问及内部契约（5、6.1–6.3）",
+          "Strangler、写权威交接与可运行验证（6.4–6.5、7）",
+          "Shadow/Canary、退役、TCO与停止条件（6.6–6.7、8）",
+          "面试、自测、来源和整章复核（9–11）"
+        ],
+        "checks": [
+          "四尺度边界、O42/R42事务对照、30需求分类含分母/反事实，100/s及2s/80线程、积压与追平推演；实际粗细粒度对比、并发GET/PUT反例、批量与合并取舍",
+          "300ms deadline 数字预算、部分失败及k42幂等语义、27次/2700请求算例；Outbox/外部副作用4态、v1/v2兼容矩阵、expand-contract、主体/资源授权、trace事件定位、分层测试证据",
+          "迁移范围盘点六类入口、SLO/停止条件、读路由/应用/数据回迁差别；内部API及构建边界、越界写和事务分类、同步监听/内存事件/Outbox 三故障状态",
+          "T1/T2稳定路由epoch、L100–103快照/事件/去重/墓碑、OLD gate同事务排空与NEW激活、崩溃矩阵和反向回迁；本地SQLite实验待运行",
+          "实际 Python 3.12.16/SQLite 3.55.0 顺序模拟实验通过：OLD (7,0,102)，NEW (8,1,103)；GAP/回滚/重复/冲突/过期代次及冻结窗口断言通过",
+          "实际SQLite两连接临时文件锁竞争：BUSY→cut=101→FENCED；冻结不能越过未提交写，完整本地实验",
+          "Shadow同水位/副作用/200+20rps；按权威分区Canary与binary版本差别、0.38%全局掩盖2%候选、P95反例及停止/回退；退役任务周期/权限；24→19/27 vCPU、N−1与月TCO 830→1070及15月回收推导",
+          "11个原主节及全部子节逐节检查；10组面试练习（含深入追问）、20题自测答案；相对链接实存、7组围栏闭合、无重复标题；官方来源核验",
+          "最终两段Python 3.12.16/SQLite 3.55.0 实测通过，Java合同示意未执行，未做真实CDC/代理/压力或外部副作用实验"
+        ],
+        "commit_sha": null,
+        "checkpoint_commit_sha": "b1f718c03dc5e5c84257306aa59785697b7f763c"
       }
     },
     "checkpoint_protocol": {
