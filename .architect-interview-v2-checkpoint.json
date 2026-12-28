@@ -3,11 +3,11 @@
   "path": "05-微服务架构/01-服务拆分与领域建模/05-服务粒度、分布式复杂度与演进式拆分.md",
   "base_commit_sha": "453c3973ed08badc305de48e5dd8f07b3df56606",
   "base_blob_sha": "a658a6f040a22f700b25c27c135261ed7a2030e3",
-  "draft_blob_sha": "61b59817618514e26ecb4b229e35ed8ba382e620",
+  "draft_blob_sha": "f5a64f10f9399abf092a38e4408f2cadde7f449f",
   "run_token": "run-1798482650661-fa585ffvj2",
   "lease_epoch": 36,
-  "checkpoint_seq": 4,
-  "previous_checkpoint_commit_sha": "eaf5b20b7467280736053b45fdeb9fbc21e0496f",
+  "checkpoint_seq": 5,
+  "previous_checkpoint_commit_sha": "d57a769f427376a96d35ea85725c7ac6523286f2",
   "knowledge_units": [
     {
       "id": "U1",
@@ -36,14 +36,20 @@
     {
       "id": "U4",
       "title": "Strangler、写权威交接与可运行验证（6.4–6.5、7）",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "T1/T2稳定路由epoch、L100–103快照/事件/去重/墓碑、OLD gate同事务排空与NEW激活、崩溃矩阵和反向回迁；本地SQLite实验待运行",
+        "实际 Python 3.12.16/SQLite 3.55.0 顺序模拟实验通过：OLD (7,0,102)，NEW (8,1,103)；GAP/回滚/重复/冲突/过期代次及冻结窗口断言通过",
+        "实际SQLite两连接临时文件锁竞争：BUSY→cut=101→FENCED；冻结不能越过未提交写，完整本地实验"
+      ]
     },
     {
       "id": "U5",
       "title": "Shadow/Canary、退役、TCO与停止条件（6.6–6.7、8）",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "Shadow同水位/副作用/200+20rps；按权威分区Canary与binary版本差别、0.38%全局掩盖2%候选、P95反例及停止/回退；退役任务周期/权限；24→19/27 vCPU、N−1与月TCO 830→1070及15月回收推导"
+      ]
     },
     {
       "id": "U6",
@@ -53,8 +59,8 @@
     }
   ],
   "pending_issues": [
-    "U4–U6 待复审"
+    "U6 待复审：面试、自测、来源和全文验收"
   ],
-  "next_action": "Strangler路由、单写者交接状态机、持久去重与真实本地实验",
+  "next_action": "补齐状态推演、失败边界及工程选型练习，核验所有正文与示例后发布",
   "final_review": "PENDING"
 }
