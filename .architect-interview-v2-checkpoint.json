@@ -1,0 +1,60 @@
+{
+  "quality_standard_id": "mechanism-scenario-v2",
+  "path": "05-微服务架构/01-服务拆分与领域建模/04-数据所有权、团队自治与康威定律.md",
+  "base_commit_sha": "253aeadd2c2af3abffb7fe0cf87c80acfe6ee9bb",
+  "base_blob_sha": "a08cbca5874fe81e10744c6fdd11aaa73a7c05d3",
+  "draft_blob_sha": "a08cbca5874fe81e10744c6fdd11aaa73a7c05d3",
+  "run_token": "ownership-1798464509138-a713f3lp0iu",
+  "lease_epoch": 35,
+  "checkpoint_seq": 1,
+  "previous_checkpoint_commit_sha": null,
+  "knowledge_units": [
+    {
+      "id": "U1",
+      "title": "事实权威、所有权与写路径（1–2）",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U2",
+      "title": "数据库隔离、数据库角色和恢复（3）",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U3",
+      "title": "投影、发布责任、重建与删除（4）",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U4",
+      "title": "团队权限、Golden Path 与自动护栏（5–7）",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U5",
+      "title": "康威定律、逆向策略、Team Topologies（8–10）",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U6",
+      "title": "端到端迁移与事故责任（11）",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U7",
+      "title": "面试、自测、来源和全章复核（12–14）",
+      "status": "PENDING",
+      "checks": []
+    }
+  ],
+  "pending_issues": [
+    "全部知识单元待复审与原位深化"
+  ],
+  "next_action": "从事实权威、写入权限与数据库隔离开始",
+  "final_review": "PENDING"
+}
