@@ -3,23 +3,27 @@
   "path": "05-微服务架构/01-服务拆分与领域建模/03-按业务能力拆分服务与识别服务边界.md",
   "base_commit_sha": "f36a07a7df1a4207254afde8afc12cdf8a5c65ac",
   "base_blob_sha": "c7863908678c63cdfd35639f96e253d8716723aa",
-  "draft_blob_sha": "c7863908678c63cdfd35639f96e253d8716723aa",
+  "draft_blob_sha": "f189335b29b448ea8f67b4b83d966d8e76f7e2db",
   "run_token": "boundary-1798446498681-5mazvjrgp8d",
   "lease_epoch": 34,
-  "checkpoint_seq": 1,
-  "previous_checkpoint_commit_sha": null,
+  "checkpoint_seq": 2,
+  "previous_checkpoint_commit_sha": "47c0c07cabfbcbe9051b7c69985d85de4fcffff0",
   "knowledge_units": [
     {
       "id": "U1",
       "title": "能力地图与部署边界（1）",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "能力/流程/聚合/部署四层区别，O42/R42/P42/S42 与 Q9 金额快照，两条复用流程及反例"
+      ]
     },
     {
       "id": "U2",
       "title": "六类边界信号及可反驳证据（2）",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "六类信号分别用状态枚举、促销变更、权限矩阵、CPU/锁容量、团队发布及12行RPC反例推演"
+      ]
     },
     {
       "id": "U3",
@@ -53,8 +57,8 @@
     }
   ],
   "pending_issues": [
-    "全部知识单元待复审与原位扩写"
+    "U3–U7 待原位扩写与验证"
   ],
-  "next_action": "从业务能力与边界信号开始",
+  "next_action": "下一组：事件风暴与技术分层反例",
   "final_review": "PENDING"
 }
