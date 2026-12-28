@@ -1,0 +1,60 @@
+{
+  "quality_standard_id": "mechanism-scenario-v2",
+  "path": "05-微服务架构/01-服务拆分与领域建模/03-按业务能力拆分服务与识别服务边界.md",
+  "base_commit_sha": "f36a07a7df1a4207254afde8afc12cdf8a5c65ac",
+  "base_blob_sha": "c7863908678c63cdfd35639f96e253d8716723aa",
+  "draft_blob_sha": "c7863908678c63cdfd35639f96e253d8716723aa",
+  "run_token": "boundary-1798446498681-5mazvjrgp8d",
+  "lease_epoch": 34,
+  "checkpoint_seq": 1,
+  "previous_checkpoint_commit_sha": null,
+  "knowledge_units": [
+    {
+      "id": "U1",
+      "title": "能力地图与部署边界（1）",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U2",
+      "title": "六类边界信号及可反驳证据（2）",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U3",
+      "title": "事件风暴、能力图与技术层反例（3–4）",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U4",
+      "title": "不变量、粒度、契约与查询（5–6）",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U5",
+      "title": "故障边界、定量 Boundary Test（7–8）",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U6",
+      "title": "抽取、回退与错误边界合并（9–10）",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U7",
+      "title": "练习、自测、速记、来源及全章复核（11–13）",
+      "status": "PENDING",
+      "checks": []
+    }
+  ],
+  "pending_issues": [
+    "全部知识单元待复审与原位扩写"
+  ],
+  "next_action": "从业务能力与边界信号开始",
+  "final_review": "PENDING"
+}
