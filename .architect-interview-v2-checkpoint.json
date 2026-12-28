@@ -3,11 +3,11 @@
   "path": "05-微服务架构/01-服务拆分与领域建模/05-服务粒度、分布式复杂度与演进式拆分.md",
   "base_commit_sha": "453c3973ed08badc305de48e5dd8f07b3df56606",
   "base_blob_sha": "a658a6f040a22f700b25c27c135261ed7a2030e3",
-  "draft_blob_sha": "f5a64f10f9399abf092a38e4408f2cadde7f449f",
+  "draft_blob_sha": "7850c005ab2dc853069e6a64fae1bad056305a27",
   "run_token": "run-1798482650661-fa585ffvj2",
   "lease_epoch": 36,
-  "checkpoint_seq": 5,
-  "previous_checkpoint_commit_sha": "d57a769f427376a96d35ea85725c7ac6523286f2",
+  "checkpoint_seq": 6,
+  "previous_checkpoint_commit_sha": "cab2b3a2c54382635686472b414e524faae85b24",
   "knowledge_units": [
     {
       "id": "U1",
@@ -54,13 +54,14 @@
     {
       "id": "U6",
       "title": "面试、自测、来源和整章复核（9–11）",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "11个原主节及全部子节逐节检查；10组面试练习（含深入追问）、20题自测答案；相对链接实存、7组围栏闭合、无重复标题；官方来源核验",
+        "最终两段Python 3.12.16/SQLite 3.55.0 实测通过，Java合同示意未执行，未做真实CDC/代理/压力或外部副作用实验"
+      ]
     }
   ],
-  "pending_issues": [
-    "U6 待复审：面试、自测、来源和全文验收"
-  ],
-  "next_action": "补齐状态推演、失败边界及工程选型练习，核验所有正文与示例后发布",
-  "final_review": "PENDING"
+  "pending_issues": [],
+  "next_action": "整章通过V2；检查远端内容、租约与默认分支父提交后原子发布",
+  "final_review": "PASSED"
 }
