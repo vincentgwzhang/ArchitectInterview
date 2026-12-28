@@ -1,0 +1,54 @@
+{
+  "quality_standard_id": "mechanism-scenario-v2",
+  "path": "05-微服务架构/02-服务通信/01-同步REST-gRPC与异步消息的选择.md",
+  "base_commit_sha": "64bfc0e90abf817e5a3415db64412b9f9e984189",
+  "base_blob_sha": "6eb47d509aa8f28047a0e8b9688701a4584818b6",
+  "draft_blob_sha": "6eb47d509aa8f28047a0e8b9688701a4584818b6",
+  "run_token": "v2-1798500934240-qhd449th4e",
+  "lease_epoch": 37,
+  "checkpoint_seq": 1,
+  "previous_checkpoint_commit_sha": null,
+  "knowledge_units": [
+    {
+      "id": "U1",
+      "title": "业务协作语义与依赖容量",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U2",
+      "title": "HTTP 资源契约与 gRPC 调用机制",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U3",
+      "title": "截止时间、未知结果与重试",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U4",
+      "title": "异步传递、容量、可靠性边界",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U5",
+      "title": "混合架构、选型、安全与排障",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U6",
+      "title": "面试推演、自测、实验与全文验收",
+      "status": "PENDING",
+      "checks": []
+    }
+  ],
+  "pending_issues": [
+    "原文定义正确但多数场景缺乏逐步状态、API 和实证"
+  ],
+  "next_action": "首先补足同步/异步语义、HTTP 和 gRPC 具体协议场景",
+  "final_review": "PENDING"
+}
