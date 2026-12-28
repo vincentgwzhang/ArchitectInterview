@@ -2525,8 +2525,17 @@
       "07-AWS云架构/08-成本优化与FinOps/04-Spot、Savings-Plans、Reserved-Instances的组合策略.md",
       "07-AWS云架构/08-成本优化与FinOps/05-单位经济成本、成本异常检测与FinOps文化.md"
     ],
-    "active": null,
-    "lease_epoch": 34,
+    "active": {
+      "path": "05-微服务架构/01-服务拆分与领域建模/04-数据所有权、团队自治与康威定律.md",
+      "base_commit_sha": "253aeadd2c2af3abffb7fe0cf87c80acfe6ee9bb",
+      "base_blob_sha": "a08cbca5874fe81e10744c6fdd11aaa73a7c05d3",
+      "wip_branch": "architect-interview/v2-wip/7a4439a855e1daf8",
+      "run_token": "ownership-1798464509138-a713f3lp0iu",
+      "lease_epoch": 35,
+      "lease_until": "2026-12-28T13:43:29.138Z",
+      "last_checkpoint_commit_sha": null
+    },
+    "lease_epoch": 35,
     "lease_duration_seconds": 900,
     "lease_renew_interval_seconds": 300,
     "reviews": {
