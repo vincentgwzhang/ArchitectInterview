@@ -3,18 +3,19 @@
   "path": "05-微服务架构/01-服务拆分与领域建模/04-数据所有权、团队自治与康威定律.md",
   "base_commit_sha": "253aeadd2c2af3abffb7fe0cf87c80acfe6ee9bb",
   "base_blob_sha": "a08cbca5874fe81e10744c6fdd11aaa73a7c05d3",
-  "draft_blob_sha": "e94f46679c560a2fa65fc59df0ca96e8030ec290",
+  "draft_blob_sha": "54f038ff0f7917c38614c2300eb2a775e1357ce0",
   "run_token": "ownership-1798464509138-a713f3lp0iu",
   "lease_epoch": 35,
-  "checkpoint_seq": 4,
-  "previous_checkpoint_commit_sha": "be3ca1c5eed1216d1878e4191fb4f538547f2cd9",
+  "checkpoint_seq": 5,
+  "previous_checkpoint_commit_sha": "b6207a41776c8fff8ed5d28a9504f50d7a06b3da",
   "knowledge_units": [
     {
       "id": "U1",
       "title": "事实权威、所有权与写路径（1–2）",
       "status": "COMPLETED",
       "checks": [
-        "O42/R42/S42 实体与客服越界写造成超卖反例、事实维度与 ownership card、SLI 99.5%/98.8%、修复命令等"
+        "O42/R42/S42 实体与客服越界写造成超卖反例、事实维度与 ownership card、SLI 99.5%/98.8%、修复命令等",
+        "PostgreSQL17 Read Committed 条件更新：T1提交则T2重检失败，T1回滚则T2可成功；官方文档核验，SQL未实际执行"
       ]
     },
     {
@@ -53,19 +54,22 @@
     {
       "id": "U6",
       "title": "端到端迁移与事故责任（11）",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "O42/O43 事故不变量计算：1+2+4=7≠5；批准撤销R43后5=2+3，普通Release反例；v9/v10纠正、分阶段门槛、source/broker/projection诊断与读写回退"
+      ]
     },
     {
       "id": "U7",
       "title": "面试、自测、来源和全章复核（12–14）",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "9组面试练习（含连续追问）、17道完整扫雷自测；14个原主节及全部新增子节逐节检查；4个相对链接存在、9组围栏闭合、无重复标题；官方版本核验与最终Python实验通过",
+        "Python 3.12.16/SQLite 3.55.0 final ((7,None,1),2)，PostgreSQL SQL及平台示例未运行"
+      ]
     }
   ],
-  "pending_issues": [
-    "U6–U7 待原位扩写和验收"
-  ],
-  "next_action": "下一组：端到端迁移、面试与自测",
-  "final_review": "PENDING"
+  "pending_issues": [],
+  "next_action": "整章通过V2；核对远端内容、租约与默认分支父提交后原子发布",
+  "final_review": "PASSED"
 }
