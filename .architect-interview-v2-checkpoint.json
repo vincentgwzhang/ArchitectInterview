@@ -3,11 +3,11 @@
   "path": "05-微服务架构/02-服务通信/01-同步REST-gRPC与异步消息的选择.md",
   "base_commit_sha": "64bfc0e90abf817e5a3415db64412b9f9e984189",
   "base_blob_sha": "6eb47d509aa8f28047a0e8b9688701a4584818b6",
-  "draft_blob_sha": "40d2b7b6e8113e5ecdbd5317417d73332755223b",
+  "draft_blob_sha": "c58977e6c1ae08fa717dbd3f9b7cc1920172f61f",
   "run_token": "v2-1798500934240-qhd449th4e",
   "lease_epoch": 37,
-  "checkpoint_seq": 3,
-  "previous_checkpoint_commit_sha": "4676bd28fe5862089a8dd93facba734f8cfdc5ee",
+  "checkpoint_seq": 4,
+  "previous_checkpoint_commit_sha": "2ac3b7c383f2752a0462487cd6a27115004c9c16",
   "knowledge_units": [
     {
       "id": "U1",
@@ -44,19 +44,21 @@
     {
       "id": "U5",
       "title": "混合架构、选型、安全与排障",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "混合订单双请求原子预留、6项决策、异常时序、权限/SLO/排障；保留原4反模式并具体化"
+      ]
     },
     {
       "id": "U6",
       "title": "面试推演、自测、实验与全文验收",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "7面试练习连续追问、10自测答案；逐节复核原14节主题；11相对链接存在、标题层次和9对围栏、已执行Python3.12.16/SQLite3.55.0断言；HTTP/gRPC/Broker未运行"
+      ]
     }
   ],
-  "pending_issues": [
-    "剩余混合方案、测试代码入正文、面试与全文检查"
-  ],
-  "next_action": "完成订单状态与异常分支、面试和链接检查",
-  "final_review": "PENDING"
+  "pending_issues": [],
+  "next_action": "最终发布前复核默认分支租约、目标blob与策略",
+  "final_review": "PASSED"
 }
