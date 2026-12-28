@@ -3,11 +3,11 @@
   "path": "05-微服务架构/01-服务拆分与领域建模/04-数据所有权、团队自治与康威定律.md",
   "base_commit_sha": "253aeadd2c2af3abffb7fe0cf87c80acfe6ee9bb",
   "base_blob_sha": "a08cbca5874fe81e10744c6fdd11aaa73a7c05d3",
-  "draft_blob_sha": "7b48b2d796b3c21536433d5d1436a5a1205db7e7",
+  "draft_blob_sha": "e94f46679c560a2fa65fc59df0ca96e8030ec290",
   "run_token": "ownership-1798464509138-a713f3lp0iu",
   "lease_epoch": 35,
-  "checkpoint_seq": 3,
-  "previous_checkpoint_commit_sha": "c6365ff073d3ea177c34dd9fec421441a8843fbd",
+  "checkpoint_seq": 4,
+  "previous_checkpoint_commit_sha": "be3ca1c5eed1216d1878e4191fb4f538547f2cd9",
   "knowledge_units": [
     {
       "id": "U1",
@@ -37,14 +37,18 @@
     {
       "id": "U4",
       "title": "团队权限、Golden Path 与自动护栏（5–7）",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "决策/权限矩阵、03:00事故回滚反例；自助平台 API 状态与失败，20工单容量/收益算例；guardrail正负向测试、例外和发布身份"
+      ]
     },
     {
       "id": "U5",
       "title": "康威定律、逆向策略、Team Topologies（8–10）",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "沟通图与7天等待、四类工单变更证据、四周有界交接及38.5%周期推演；Team Topologies四类型与三交互具体验收/退出"
+      ]
     },
     {
       "id": "U6",
@@ -60,8 +64,8 @@
     }
   ],
   "pending_issues": [
-    "U4–U7 待原位扩写和验收"
+    "U6–U7 待原位扩写和验收"
   ],
-  "next_action": "下一组：自治、平台、自动护栏与康威/团队拓扑",
+  "next_action": "下一组：端到端迁移、面试与自测",
   "final_review": "PENDING"
 }
