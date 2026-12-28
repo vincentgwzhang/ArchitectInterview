@@ -3,11 +3,11 @@
   "path": "05-微服务架构/01-服务拆分与领域建模/03-按业务能力拆分服务与识别服务边界.md",
   "base_commit_sha": "f36a07a7df1a4207254afde8afc12cdf8a5c65ac",
   "base_blob_sha": "c7863908678c63cdfd35639f96e253d8716723aa",
-  "draft_blob_sha": "052c6225e771c12e74049912e035e64d2967ef3e",
+  "draft_blob_sha": "88e31d4bf6ee39fc52b1c41edca5652272a0bf76",
   "run_token": "boundary-1798446498681-5mazvjrgp8d",
   "lease_epoch": 34,
-  "checkpoint_seq": 4,
-  "previous_checkpoint_commit_sha": "87d76be537a97316df89ace3183eed4ac2009897",
+  "checkpoint_seq": 5,
+  "previous_checkpoint_commit_sha": "e406966dbc69ac91322af3d7bc403e381f85057f",
   "knowledge_units": [
     {
       "id": "U1",
@@ -38,7 +38,8 @@
       "title": "不变量、粒度、契约与查询（5–6）",
       "status": "COMPLETED",
       "checks": [
-        "四类不变量与局部原子提交、共享库存/渠道配额反例；具体 HTTP 合同含幂等、权限、过期、版本组合、读模型延迟"
+        "四类不变量与局部原子提交、共享库存/渠道配额反例；具体 HTTP 合同含幂等、权限、过期、版本组合、读模型延迟",
+        "第5节 SQL 在 SQLite 3.55.0 内存表顺序执行，数量4/4/-1影响行1/0/0，BEGIN扣1回滚后仍1；非真实并发实验"
       ]
     },
     {
@@ -61,13 +62,13 @@
     {
       "id": "U7",
       "title": "练习、自测、速记、来源及全章复核（11–13）",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "13节原有主题与新增知识单元逐节复核，9组练习与16道完整答案自测；核验 Microsoft、AWS、RFC 9110、SQLite、Python官方文档；从最终正文重新提取Python/SQL运行均通过，8个相对链接存在、标题唯一、12个围栏配对。未部署真实服务/并发连接/CDC/压测/工作坊。"
+      ]
     }
   ],
-  "pending_issues": [
-    "U7：补充练习、自测、来源和整章一致性检查"
-  ],
-  "next_action": "最后一组：强化连续追问，复查全章并复跑实验",
-  "final_review": "PENDING"
+  "pending_issues": [],
+  "next_action": "整章通过，使用最新默认分支和本人租约原子发布正文与v2记录。",
+  "final_review": "PASSED"
 }
