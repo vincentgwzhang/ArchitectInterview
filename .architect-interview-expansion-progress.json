@@ -2525,16 +2525,7 @@
       "07-AWS云架构/08-成本优化与FinOps/04-Spot、Savings-Plans、Reserved-Instances的组合策略.md",
       "07-AWS云架构/08-成本优化与FinOps/05-单位经济成本、成本异常检测与FinOps文化.md"
     ],
-    "active": {
-      "path": "05-微服务架构/02-服务通信/04-消息顺序、重复消费、丢失处理与死信队列.md",
-      "base_commit_sha": "81aea2486bcf6f62459f9053eae34a1e397d6b87",
-      "base_blob_sha": "b8346d03ab19d20e5ae1eb21398932537226b2ed",
-      "wip_branch": "architect-interview/v2-wip/41aad8c9ea953af4c",
-      "run_token": "v2-1798554586669-xv00vjy1m8q",
-      "lease_epoch": 40,
-      "lease_until": "2026-12-29T14:51:58.479Z",
-      "last_checkpoint_commit_sha": "00843baeb48cd95e814f167d39bea3a1baaaf66a"
-    },
+    "active": null,
     "lease_epoch": 40,
     "lease_duration_seconds": 900,
     "lease_renew_interval_seconds": 300,
@@ -3661,6 +3652,35 @@
         ],
         "commit_sha": null,
         "checkpoint_commit_sha": "33f714c189a3568fd86276ed7035809d64bd2ffd"
+      },
+      "05-微服务架构/02-服务通信/04-消息顺序、重复消费、丢失处理与死信队列.md": {
+        "path": "05-微服务架构/02-服务通信/04-消息顺序、重复消费、丢失处理与死信队列.md",
+        "status": "REWRITTEN",
+        "quality_standard_id": "mechanism-scenario-v2",
+        "reviewed_at": "2026-12-29T14:43:30.147Z",
+        "base_blob_sha": "b8346d03ab19d20e5ae1eb21398932537226b2ed",
+        "content_blob_sha": "c8f1a6080641ca822861f9240e55f9170f6b6f2d",
+        "coverage": [
+          "投递语义与端到端持久责任、Outbox",
+          "每实体顺序、版本缺口与连续提交水位",
+          "稳定标识、并发原子去重与本地事务实验",
+          "外部副作用、未知结果与fencing",
+          "重试预算、Poison Message、死信转移及Replay",
+          "对账、排障验证、面试练习及自测"
+        ],
+        "checks": [
+          "逐个状态推演确认前后崩溃；Kafka 4.1 producer/broker 与 RabbitMQ confirm 官方核验；Outbox责任链",
+          "分区扩容、并行倒序、版本缺口、提交水位及 rebalance 推演；Kafka 4.1 consumer API 核验",
+          "SQLite 3.55.0/Python 3.12.16实跑并发双连接、不同事件同业务键、参数冲突、回滚重试、拒绝终态、v8/v9条件更新，exit=0",
+          "唯一约束、结果存储、保留窗口与事务失败边界逐项验收",
+          "P42=30 EUR付款超时的两个不可区分世界、查询/稳定键、租约8→9与下游fencing边界推演",
+          "具体4次/12秒退避与重试容量推演，Kafka offset+DLQ事务与 RabbitMQ 4.1 quorum/DLX/TTL 官方文档核验，policy Bash语法与envelope JSON解析通过",
+          "R42/R43/R44/O45/P42 replay逐项判断及断点恢复、敏感header/权限/保留策略",
+          "按业务水位、键/状态对账，故障矩阵、48h保留与容量算术复核",
+          "逐节 V2 自足性复核、原主题覆盖、标题围栏、3个仓库内相对链接、完整练习+14题答案、实际运行及未实际运行边界；提取最终Python代码复跑 exit=0"
+        ],
+        "commit_sha": null,
+        "checkpoint_commit_sha": "815fcfa2f8220fb940da0bd0088a6a4934d0a308"
       }
     },
     "checkpoint_protocol": {
