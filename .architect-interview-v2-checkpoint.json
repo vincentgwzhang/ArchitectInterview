@@ -3,23 +3,27 @@
   "path": "05-微服务架构/02-服务通信/05-Schema-Registry、事件版本与兼容性管理.md",
   "base_commit_sha": "854cbb4ff6239440c0c119467fcaab2fbea110cf",
   "base_blob_sha": "f49c1bd32354d96d95178773c29d22b1fa4bc84d",
-  "draft_blob_sha": "f49c1bd32354d96d95178773c29d22b1fa4bc84d",
+  "draft_blob_sha": "95e10d27d5b8644ef9b77499ea1711b6fd8ac8cb",
   "run_token": "v2-1798572879393-bz68d1thk3e",
   "lease_epoch": 41,
-  "checkpoint_seq": 1,
-  "previous_checkpoint_commit_sha": null,
+  "checkpoint_seq": 2,
+  "previous_checkpoint_commit_sha": "5ca0b686f87ea42752463630b50fff4c25f7e0f2",
   "knowledge_units": [
     {
       "id": "U1",
       "title": "事件契约、身份、信封与语义",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "事件事实、领域/集成、信封、ID 重试/租户/金额与语义反例逐项核对"
+      ]
     },
     {
       "id": "U2",
       "title": "Registry 对象/序列化/REST/兼容方向及历史矩阵",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "Confluent 7.9 官方兼容/serdes 与 API；Subject/ID/版本、冷热缓存及历史方向矩阵；实际 REST 未执行"
+      ]
     },
     {
       "id": "U3",
@@ -47,8 +51,8 @@
     }
   ],
   "pending_issues": [
-    "U1-U6待整改"
+    "U3-U6 尚未完成"
   ],
-  "next_action": "先完成事件身份语义及Registry机制、兼容矩阵，再逐格式验证",
+  "next_action": "继续 Avro/Protobuf/JSON Schema 具体字节、实例与实测",
   "final_review": "PENDING"
 }

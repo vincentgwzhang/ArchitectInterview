@@ -1,5 +1,168 @@
 # 05. Schema Registry、事件版本与兼容性管理
 
+本章以虚构订单系统为贯穿场景，学习目标是独立推导一条历史消息如何被新旧程序解析、何时注册会被拒绝、如何设计可回滚的契约迁移。Kafka 的分区、投递与消费机制不在本章重复展开。以下具体 ID、数据、时间、容量均为教学假设。Registry 操作以 Confluent Platform 7.9 为例，Avro 以 1.12.0 规范为准，Protobuf 以 proto3 为例，JSON Schema 实例验证采用 Draft 2020-12；不同实现的兼容检查算法不应混为一谈。
+
+## 1. 事件契约：区分事实、事件身份和编码身份
+
+### 1.1 一个事件表示什么
+
+订单服务接收订单 A，订单数据库提交状态 ACCEPTED 后发布集成事件 OrderAccepted。此时支付尚未成功，库存尚未确认。消费者分别是通知（告知已受理）、库存（准备预留）、分析（计入受理数）。如果发布者后来把 OrderAccepted 解释为已支付但仍使用原字段和类型，Registry 看不出区别；库存可能错过预留时间，通知提前承诺发货。
+
+领域事件（Domain Event）通常由领域模型产生，在服务内部表达领域状态变化；集成事件（Integration Event）将对其他服务稳定可见的事实独立定义出来。直接发布 ORM 实体可能泄露敏感字段，而且内部数据库重构会导致外部接口破坏。转换为集成事件后，事务内保存事实及发布意图（如 outbox）；事务回滚则意图也回滚。异步发送失败重试，而不能在提交后仅靠内存回调且假定必达。
+
+假设订单状态依次是 ACCEPTED v3 → PAYMENT_CONFIRMED v4。前者不是后者的“新版”，而是两个可独立订阅的事实。即使金额和订单编号完全相同也不应把它们共享一个事件 ID。
+
+### 1.2 Envelope、Payload 与身份关系
+
+以下是逻辑 JSON 表示，不是 Confluent 实际二进制线格式。
+
+```json
+{
+  "eventId": "evt-order-42-accepted",
+  "type": "commerce.order.accepted",
+  "schemaVersion": 2,
+  "occurredAt": "2026-12-29T10:00:00Z",
+  "aggregateId": "order-42",
+  "aggregateVersion": 3,
+  "tenantId": "tenant-demo",
+  "payload": {
+    "amountMinor": 1250,
+    "currency": "EUR",
+    "salesChannel": null
+  }
+}
+```
+
+| 对象 | 本例值 | 不等于 |
+| --- | --- | --- |
+| eventId | evt-order-42-accepted | Kafka offset、发送尝试 ID |
+| type | commerce.order.accepted | 编码版本、消息类名 |
+| schemaVersion | 2 | 订单状态版本、Registry ID |
+| aggregateId + tenantId | order-42 + tenant-demo | 全局唯一 eventId |
+| aggregateVersion | 3 | 全局事件次序 |
+| occurredAt | 10:00 UTC | Broker append timestamp |
+| Subject Version（注册对象的修订号） | orders-value 第 7 版 | Schema ID |
+| Schema ID（实际结构定位符） | 42 | 可跨环境固定的业务版本 |
+
+顺序推演：发布 A 失败重试，Broker 可能留下 offset 100、101 两条相同逻辑事件。两条 eventId 不变；消费者以逻辑事件为幂等键。两次真实发生的事实（如取消后重新受理）则使用不同 eventId，否则误去重。重放批次或尝试 ID 另存。记录 B 的 tenantId 不同但 aggregateId 相同，消费者若只按 aggregateId 更新会跨租户污染数据。分区键可以用租户和订单的明确组合（避免拼接碰撞），同订单的 aggregateVersion 可发现重复和跳版本；不是跨订单排序依据。
+
+金额契约：EUR 以分为最小单位，1250 表示 12.50 欧元，取整规则由产生方定义（例如计算税金时按业务规定取整），范围与负数是否合法也要写清。把同一个整数改为以元为单位时，旧消费者会错算 100 倍，仍能通过类型检查。其他币种未必两位小数，需绑定币种规则，不能统一除以 100。
+
+salesChannel 的 null 表示历史未采集；空字符串是否有效应独立约束；缺失是编码/演进状态，不能直接与 WEB 等同。occurredAt 固定 UTC ISO 8601 表示及精度约定，不把它当严格时钟顺序。tenantId 来自受信任的业务上下文，但单靠消息字段不能鉴权，服务仍须验证生产者与授权范围。此类契约由领域 Owner 决定事实含义，平台提供检查工具，消费者验证自己的业务断言。
+
+## 2. Schema Registry：定位结构而非保存业务事件
+
+### 2.1 对象和引用关系
+
+Registry 是存储及检查 Schema 的服务；Serializer 将应用对象编码，Deserializer 恢复对象。Kafka Broker 存储字节，不需要理解 Avro 或 Protobuf 才能保存它们。某些平台有可选的 Broker Schema ID 检查，但不能假定任意 Kafka 都自动执行，更不能把 ID 检查当作实例或金额验证。
+
+```text
+Registry（同一 context，以下 ID 假设）
+  orders-value   v1 -> ID 42 -> Avro OrderAccepted schema A
+                 v2 -> ID 85 -> Avro OrderAccepted schema B
+  audit-value    v5 -> ID 42 -> 同一 schema A
+Kafka orders partition 0
+  offset 100 -> [writer ID 42][payload A]
+  offset 101 -> [writer ID 85][payload B]
+消费者 C -> 按 ID 找 Writer Schema -> 结合 Reader Schema 解码/解析
+```
+
+同一结构在另一 Subject 下可复用 ID，Subject Version 仍独立。不同环境/Registry 的 42 未必相同；镜像消息跨集群迁移必须保持正确 ID 映射或重新序列化，不能仅凭 subject 同名断言可读。某些格式还存在 Schema references（如 Protobuf import），引用记录包含依赖名称、Subject、Version；恢复时不能只恢复根结构。
+
+### 2.2 从对象到 Broker，再到应用
+
+以 Confluent 7.9 Avro Serializer 的经典 payload prefix 为例，假设 Writer Schema 字段按 orderId:string、amountMinor:long、currency:string 排列（完整定义见第 4 节）。ID=42，值 A/1250/EUR。
+
+| 字节（十六进制） | 解读 |
+| --- | --- |
+| 00 | Confluent magic byte，标识该序列化格式版本 |
+| 00 00 00 2a | 4 字节大端 Schema ID = 42 |
+| 02 41 | Avro string：长度 1 经 ZigZag 编为 02，UTF-8 A=41 |
+| c4 13 | Avro long：1250 经 ZigZag 为 2500，再变长编码 |
+| 06 45 55 52 | string 长度 3 编为 06，随后 EUR |
+
+序列化前需要定位主体与结构；缓存未命中时向 Registry 查询或注册，获取 ID，然后按 Writer Schema 编码。ID 不代表消息包含整个 schema 文本，也不是 payload 自身的业务校验和。消费者先取 5 字节前缀，根据 ID 获取 Writer Schema（缓存或 HTTP），Avro 使用 Writer/Reader 解析规则。若直接将这些字节交给 JSON parser，会因并非纯 JSON 而失败。Protobuf 还在 ID 后携带 message indexes，以定位同一个 .proto schema 中具体消息（含嵌套类型）；不能固定跳过 5 字节就当作 Protobuf 本体。较新 Confluent 版本支持在 Header 中定位 Schema 的其他模式，本章不把经典前缀推广到全部版本和产品。
+
+客户端参数（以 Confluent Kafka Avro serdes 为例）：
+
+| 参数 | 行为与选择 |
+| --- | --- |
+| schema.registry.url | Registry 地址，与 Kafka bootstrap.servers 分开 |
+| auto.register.schemas=false | Writer Schema 必须能够匹配已注册的结构，不让应用自动扩展生产契约 |
+| use.latest.version=false | 按当前 Writer Schema 查找已注册 ID，而非盲目拿 subject 最新版 |
+| specific.avro.reader=true | 使用匹配的生成 SpecificRecord 类作为读者；默认 generic 读取不等于验证新应用 Reader Schema |
+| use.latest.version=true | 在适用组合下选择最新注册结构；需检查 latest.compatibility.strict、实际客户端和对象结构是否适配；不能靠此参数自动迁移任意数据 |
+
+例：发布者仍持有 A，但平台注册 B。关闭自动注册且不使用 latest 时，发布者查询 A 的 42 然后写 A，注册 B 本身不会改变已部署进程或 offset 100。若错误选择最新结构，必须实际验证旧对象能按 B 正确写出，尤其是新增字段；不能仅把 42 替换成 85 且保留 A 的字节。
+
+### 2.3 Subject 命名改变的是检查范围
+
+| Strategy | 同 Topic orders 的示例 | 后果 |
+| --- | --- | --- |
+| TopicNameStrategy（默认） | orders-value；key 为 orders-key | 同 Topic 同 key/value 范围约束，多个无关 record 直接注册可能不兼容 |
+| RecordNameStrategy | commerce.OrderAccepted | 相同全限定 record 在不同 Topic 共享演进约束 |
+| TopicRecordNameStrategy | orders-commerce.OrderAccepted | Topic 与 record 组合独立管理 |
+
+若 orders 同时写 OrderAccepted 与 OrderCancelled，默认策略会尝试把不同记录放入同 subject 比较（也可以在适当格式中采用受控 union/引用）。换 RecordNameStrategy 可独立注册两种 record，但需消费者按实际类型分发，且另一个 Topic 上相同全限定 record 将共享兼容检查。切换命名策略并不自动迁移已有版本；同样的 Schema 换 subject 可能获得同 ID 但失去原 subject 的历史约束。应配置/测试实际 serializer，ACL 限制创建 subject，避免绕开检查。
+
+### 2.4 实际 REST 接口与失败语义
+
+假设隔离实验 Registry 地址 http://localhost:8081，subject=orders-value，候选为第 3 节 B（文件 Order-v2.avsc）。以下 curl/jq 命令为演练模板，本轮未连接 Registry 执行。生产需使用 TLS、认证及对应 ACL，不向真实资源运行这些写命令。
+
+```bash
+SR=http://localhost:8081
+SUB=orders-value
+# 查询现有结构及兼容模式
+curl -fsS "$SR/subjects/$SUB/versions"
+curl -fsS "$SR/subjects/$SUB/versions/1"
+curl -fsS "$SR/schemas/ids/42"
+curl -fsS "$SR/config"
+# subject-specific config；无 override 时核对全局模式
+curl -fsS "$SR/config/$SUB"
+# 候选 schema 必须作为 JSON 字符串，而非嵌套对象
+jq -Rs '{schemaType:"AVRO",schema:.}' Order-v2.avsc > candidate.json
+# 针对明确的历史版本测试，也可以使用 latest
+curl -fsS -X POST -H 'Content-Type: application/vnd.schemaregistry.v1+json' \
+  --data @candidate.json "$SR/compatibility/subjects/$SUB/versions/1?verbose=true"
+# 受控管理员设置 subject 兼容模式
+curl -fsS -X PUT -H 'Content-Type: application/vnd.schemaregistry.v1+json' \
+  -d '{"compatibility":"BACKWARD_TRANSITIVE"}' "$SR/config/$SUB"
+# CI 确认历史和业务测试通过后才注册
+curl -fsS -X POST -H 'Content-Type: application/vnd.schemaregistry.v1+json' \
+  --data @candidate.json "$SR/subjects/$SUB/versions"
+```
+
+compatibility 接口返回 is_compatible 布尔值，可用 verbose 查看诊断；不等于注册。register 成功响应例如 {"id":85}，不兼容常为 HTTP 409，格式无效可能 422；Not Found、权限失败、5xx 应区分。即使测试通过，也可能有并发注册或配置变更导致实际注册失败；注册是最后一次实际校验。不能忽略 HTTP 状态，也不能只拿 latest 的一次测试替代所有历史版本矩阵。注册检查按实际 subject 兼容配置执行。若要显式检查每个历史版本，可列版本后逐一调用接口并执行真实读写组合测试。
+
+缓存故障推演（依客户端实现而异）：C1 已缓存 42，C2 冷启动，Registry 网络不可达；offset 100 可能由 C1 正常解码但 C2 查不到结构；offset 101 的 85 对二者均未知，也可能失败。Writer A 若缓存已获 ID 42，仍可能发消息；新 Writer B 需要查 ID 时可能发不出。恢复 Registry 后重试 lookup；若 ID 42 被硬删除或错误映射，重试不会自动修复数据。需要恢复兼容的 Registry 备份、依赖 schema 与 ID 对应关系。监控缓存 miss、查询失败率/延迟，限流冷启动；不把热缓存成功当永久可用性保证。
+
+## 3. Compatibility：使用 Writer/Reader 矩阵证明部署条件
+
+令 W1 为旧写入结构，R1 为旧读者，W2/R2 为新结构。兼容不是比较两个 JSON 文本是否相似；它判定旧/新读者能否正确解析相应格式的数据（在检查器与规则的范围内）。
+
+| 模式（Confluent 7.9） | 检查方向 | 可以据此推导的发布顺序 |
+| --- | --- | --- |
+| BACKWARD（默认） | R2←W1 | 先更新读者；不能保证 R1←W2 |
+| FORWARD | R1←W2 | 可评估先更新写者；不能保证 R2←W1 |
+| FULL | R2←W1 且 R1←W2 | 单步混合版编码更灵活 |
+| *_TRANSITIVE | 相应方向与全部此前注册版本比较 | 保留历史、跨多版升级、恢复时需要 |
+| NONE | 不执行兼容性约束 | 仅适合明确隔离的破坏变更等受控场景 |
+
+例如 Avro W1 为 required orderId、amountMinor（无默认）；W2 删除 amountMinor。R2 可跳过旧字段，R1 读不到新数据里的必需 amountMinor，因而只有 backward。若改为 W2 增加必需的新字段，R1 能忽略它，R2 读旧记录无默认而失败，只有 forward。若给新增字段合理默认值，则此变化可双向解析（见下节），但业务处理仍未得到保证。
+
+为什么历史矩阵不能只看相邻？假设版本 V1 有 x:string，V2 删除 x，V3 新增同名 x:long default=0，其他字段及 record fullname 完全相同：
+
+| Reader ← Writer | V1（x="WEB"） | V2（无 x） | V3（x=3） |
+| --- | --- | --- | --- |
+| V1 | 成功 | 失败（缺 x，无默认） | 失败（long→string 不匹配） |
+| V2 | 成功（忽略 x） | 成功 | 成功（忽略 x） |
+| V3 | 失败（string→long 不匹配） | 成功（x=0） | 成功 |
+
+BACKWARD 允许 V1→V2、V2→V3 的相邻更新，但 R3 无法读 V1，BACKWARD_TRANSITIVE 会阻止 V3。若 Topic 保留 90 天、V1 是 30 天前写入且有离线消费者，则 V3 上线后重放仍失败。要么选择全历史兼容约束并保留历史结构，要么明确使用不同契约和可验证转换；切换成 NONE 只会把错误推迟到运行时。表为 Avro 1.12.0 规则推演，非 Registry 实测。
+
+<!-- WIP: 以下原文仅为待重写参考，未通过整章验收 -->
+# 05. Schema Registry、事件版本与兼容性管理
+
 ## 1. Event Contract：跨团队、跨时间的承诺
 
 事件契约（Event Contract）约定一个事实表达什么、如何编码、消费者可以依赖哪些行为，以及错误和演进怎样处理。事件发布后可能保留数年，被当前未知的消费者读取，因此它的生命周期通常长于一次 API 调用和一个应用版本。契约必须同时覆盖结构、语义、投递与运营，而不只是字段列表。
