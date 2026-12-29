@@ -2525,16 +2525,7 @@
       "07-AWS云架构/08-成本优化与FinOps/04-Spot、Savings-Plans、Reserved-Instances的组合策略.md",
       "07-AWS云架构/08-成本优化与FinOps/05-单位经济成本、成本异常检测与FinOps文化.md"
     ],
-    "active": {
-      "path": "05-微服务架构/02-服务通信/05-Schema-Registry、事件版本与兼容性管理.md",
-      "base_commit_sha": "854cbb4ff6239440c0c119467fcaab2fbea110cf",
-      "base_blob_sha": "f49c1bd32354d96d95178773c29d22b1fa4bc84d",
-      "wip_branch": "architect-interview/v2-wip/cc4c7a0d054a5070",
-      "run_token": "v2-1798572879393-bz68d1thk3e",
-      "lease_epoch": 41,
-      "lease_until": "2026-12-29T20:01:42.103Z",
-      "last_checkpoint_commit_sha": "ff426f32bc3f89f2b6ae4a50b23c5e7748c05a55"
-    },
+    "active": null,
     "lease_epoch": 41,
     "lease_duration_seconds": 900,
     "lease_renew_interval_seconds": 300,
@@ -3690,6 +3681,32 @@
         ],
         "commit_sha": null,
         "checkpoint_commit_sha": "815fcfa2f8220fb940da0bd0088a6a4934d0a308"
+      },
+      "05-微服务架构/02-服务通信/05-Schema-Registry、事件版本与兼容性管理.md": {
+        "path": "05-微服务架构/02-服务通信/05-Schema-Registry、事件版本与兼容性管理.md",
+        "status": "REWRITTEN",
+        "quality_standard_id": "mechanism-scenario-v2",
+        "reviewed_at": "2026-12-29T19:47:25.049Z",
+        "base_blob_sha": "f49c1bd32354d96d95178773c29d22b1fa4bc84d",
+        "content_blob_sha": "dd4c228c8d2f3f38decc15cf89e09b91e9367cfa",
+        "coverage": [
+          "事件契约、身份、信封与语义",
+          "Registry 对象/序列化/REST/兼容方向及历史矩阵",
+          "Avro Writer/Reader、默认值与历史版本实证推演",
+          "Protobuf 编号、存在性、JSON Schema验证与实验",
+          "迁移、消费者可见性、契约测试与回滚",
+          "Upcasting、故障恢复、面试及自测"
+        ],
+        "checks": [
+          "事件事实、领域/集成、信封、ID 重试/租户/金额与语义反例逐项核对",
+          "Confluent 7.9 官方兼容/serdes 与 API；Subject/ID/版本、冷热缓存及历史方向矩阵；实际 REST 未执行",
+          "Avro 1.12.0 complete schemas, binary, aliases/defaults/reader-writer matrix; Python wire subset verified, real Avro not run",
+          "proto3 official encoding/presence/reserved/unknown; actual Python byte calculations + Draft202012Validator 4.26.0 assertions; real protobuf/registry unavailable",
+          "具体迁移 t0-t4、读写者回滚、双发 ack 丢失和去重，历史样本及消费者可见性/CI/Sunset 检查；四个相对链接实时目录验证",
+          "Upcast Python 3.12.16 确定性/缺失/未知版断言通过；分层故障处理、连续面试练习和14个扫雷题；全文13节按原主题与V2自足验收，全部JSON解析、围栏、内部链接、bash -n及三组Python实测通过；外部Registry/真实Avro/Protobuf未运行并标注"
+        ],
+        "commit_sha": null,
+        "checkpoint_commit_sha": "ff426f32bc3f89f2b6ae4a50b23c5e7748c05a55"
       }
     },
     "checkpoint_protocol": {
