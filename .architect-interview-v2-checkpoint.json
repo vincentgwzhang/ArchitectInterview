@@ -1,0 +1,54 @@
+{
+  "quality_standard_id": "mechanism-scenario-v2",
+  "path": "05-微服务架构/02-服务通信/05-Schema-Registry、事件版本与兼容性管理.md",
+  "base_commit_sha": "854cbb4ff6239440c0c119467fcaab2fbea110cf",
+  "base_blob_sha": "f49c1bd32354d96d95178773c29d22b1fa4bc84d",
+  "draft_blob_sha": "f49c1bd32354d96d95178773c29d22b1fa4bc84d",
+  "run_token": "v2-1798572879393-bz68d1thk3e",
+  "lease_epoch": 41,
+  "checkpoint_seq": 1,
+  "previous_checkpoint_commit_sha": null,
+  "knowledge_units": [
+    {
+      "id": "U1",
+      "title": "事件契约、身份、信封与语义",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U2",
+      "title": "Registry 对象/序列化/REST/兼容方向及历史矩阵",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U3",
+      "title": "Avro Writer/Reader、默认值与历史版本实证推演",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U4",
+      "title": "Protobuf 编号、存在性、JSON Schema验证与实验",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U5",
+      "title": "迁移、消费者可见性、契约测试与回滚",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U6",
+      "title": "Upcasting、故障恢复、面试及自测",
+      "status": "PENDING",
+      "checks": []
+    }
+  ],
+  "pending_issues": [
+    "U1-U6待整改"
+  ],
+  "next_action": "先完成事件身份语义及Registry机制、兼容矩阵，再逐格式验证",
+  "final_review": "PENDING"
+}
