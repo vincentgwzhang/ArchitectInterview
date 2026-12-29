@@ -3,11 +3,11 @@
   "path": "05-微服务架构/02-服务通信/04-消息顺序、重复消费、丢失处理与死信队列.md",
   "base_commit_sha": "81aea2486bcf6f62459f9053eae34a1e397d6b87",
   "base_blob_sha": "b8346d03ab19d20e5ae1eb21398932537226b2ed",
-  "draft_blob_sha": "080f194087f7624c6aa696671edf80311458eb41",
+  "draft_blob_sha": "c8f1a6080641ca822861f9240e55f9170f6b6f2d",
   "run_token": "v2-1798554586669-xv00vjy1m8q",
   "lease_epoch": 40,
-  "checkpoint_seq": 3,
-  "previous_checkpoint_commit_sha": "7b85693202bcb71beb0d55ba9212e572e0923e4f",
+  "checkpoint_seq": 4,
+  "previous_checkpoint_commit_sha": "00843baeb48cd95e814f167d39bea3a1baaaf66a",
   "knowledge_units": [
     {
       "id": "U1",
@@ -45,20 +45,23 @@
     {
       "id": "U5",
       "title": "重试预算、Poison Message、死信转移及Replay",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "具体4次/12秒退避与重试容量推演，Kafka offset+DLQ事务与 RabbitMQ 4.1 quorum/DLX/TTL 官方文档核验，policy Bash语法与envelope JSON解析通过",
+        "R42/R43/R44/O45/P42 replay逐项判断及断点恢复、敏感header/权限/保留策略"
+      ]
     },
     {
       "id": "U6",
       "title": "对账、排障验证、面试练习及自测",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "按业务水位、键/状态对账，故障矩阵、48h保留与容量算术复核",
+        "逐节 V2 自足性复核、原主题覆盖、标题围栏、3个仓库内相对链接、完整练习+14题答案、实际运行及未实际运行边界；提取最终Python代码复跑 exit=0"
+      ]
     }
   ],
-  "pending_issues": [
-    "U5/U6 待整改",
-    "实际 Broker/远程支付未运行"
-  ],
-  "next_action": "补足重试、DLQ 可靠转移、重放、对账及面试题；整章静态验收",
-  "final_review": "PENDING"
+  "pending_issues": [],
+  "next_action": "整章通过，核验 WIP 链及租约，原子发布默认分支",
+  "final_review": "PASSED"
 }
