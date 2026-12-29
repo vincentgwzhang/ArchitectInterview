@@ -158,44 +158,189 @@ CORS（Cross-Origin Resource Sharing）由浏览器实施跨源脚本访问限�
 
 共享适配层适合 Web/Mobile 字段重用度高、同一团队和发布节奏；独立 BFF 适合不同客户端网络约束、契约/团队/发布节奏明显分化。不要每个客户端版本部署一个 BFF；版本兼容可以在同一边界管理。若读聚合需直接读多个领域数据库，表模式变化会破坏契约、绕过授权并耦合发布；可以建立明确授权、允许陈旧的独立只读投影（按事件更新），需拥有其生命周期和失败语义。这仍不允许 BFF 直接在领域表写入。架构决策以端到端延迟、调用量、部分失败要求、团队成本衡量。
 
-## 4. 服务发现：控制面变化怎样到达请求路径
+## 4. 服务发现：逻辑名、实例、端点状态和客户端缓存
 
-注册表（Registry）保存实例地址及相关元数据。实例启动并准备就绪后注册，停止前撤销；心跳或租约用于清除失联实例。控制面维护这些状态，数据面实际处理请求。二者分离有助于发现系统短暂不可用时继续使用已有地址，但旧地址可能已经失效，必须限制陈旧时间并监控失败。
+### 4.1 控制面为什么不等于请求数据面
 
-客户端发现（Client-side Discovery）由客户端获得实例列表并选择。它减少额外代理跳数，便于按每次 RPC 调度，但每种语言都可能需要一致的刷新、均衡和故障逻辑。客户端版本长期分散时治理成本较高，不能只比较一跳网络成本。
+实例动态变化：初始 orders 有 A=10.2.0.11:8080、B=10.2.0.12:8080，扩容 C=10.2.0.13:8080；消费者不应该把固定 Pod IP 写进订单代码。Registry（注册表）维护逻辑名到实例地址、端口、健康、版本、区域等映射。发现客户端通过查询/polling、watch/订阅、DNS 解析等获取列表，负载均衡从候选里选目标。某些注册体系用心跳/续租清除失联实例；Kubernetes Service 主要依据 API 对象、控制器和 Pod 状态，不要求应用按某个通用注册协议主动发心跳。
 
-服务端发现（Server-side Discovery）让客户端访问稳定入口，由负载均衡器或代理选择实例。客户端更简单，策略集中，但代理成为关键路径依赖。服务网格（Service Mesh）常借代理为服务间通信提供策略和观测，是否采用仍应考虑证书、代理资源与排障复杂度；网格本身不解决业务一致性。
+| 模式 | 请求链 | 控制面故障时 | 主要代价 |
+| --- | --- | --- | --- |
+| Client-side discovery/LB | 调用端获取 A/B/C，自选 B，直接调用 | 可能使用有期限的已知列表；新端点、撤销不即时生效 | 每种客户端库需实现发现、刷新、选择、连接更新及安全 |
+| Server-side discovery/LB | 调用端只访问稳定入口，代理/数据面选择 B | 代理可能保有最后有效配置；陈旧列表也会连错 | 额外数据面依赖、策略和容量集中，客户端简单 |
+| DNS + 直接客户端选择 | 域名解析得到地址集合，客户端按实现选择 | 缓存到期前仍可能有旧地址；解析失败需要策略 | DNS 本身不跟踪每个活跃 RPC、业务健康与排空 |
 
-Kubernetes 中 Service 提供逻辑入口，DNS 支持按服务名寻址，EndpointSlice 表达后端端点。普通 ClusterIP Service 的 DNS 通常返回稳定虚拟 IP，由相应数据面转发；Headless Service 不分配该虚拟 IP，可让调用方发现后端地址。不能把两种模式都解释为“DNS 给出一个 Pod”。
+控制面（Control Plane）负责生成并传播目标/路由状态；数据面（Data Plane）负责实际连接和转发。实例从 Ready 到 NotReady 的变化顺序可能为 kubelet→API Server→EndpointSlice controller→API→代理 watch→本地数据面。任一阶段有延迟。数据面保留最近有效配置可在控制面短暂故障时继续工作，但必须限制安全策略、端点及证书的陈旧窗口。实例已被删除或地址重用给另一个工作负载时，陈旧地址不仅可能失败，也可能连接错误服务；仍要验证对端身份/服务名，不能把 IP 当授权证书。注册发现不可用时不要无限信任最后列表，也不要因为控制面不可用就主动关闭所有正常数据面连接。
 
-上述机制适用于 Kubernetes Service 基本模型；具体端点选择、拓扑偏好、终止端点与网络行为取决于集群版本、服务配置和数据面实现。DNS 名称解析成功只证明取得地址，不保证应用业务健康，更不保证调用者有权限。
+### 4.2 Kubernetes Service 的对象模型和实际命令
 
-## 5. 注册、缓存与健康的时间窗口
+以下为 selector Service 的精简静态配置（API v1；假定在 namespace shop 已有带 app=orders 标签的 Pod，在 8080 端口监听）。不在真实集群 apply：
 
-实例列表不是实时真相。从注册、健康更新、控制面传播到客户端刷新都有延迟，DNS 缓存、连接池和长连接还会延长旧目标使用时间。降低 DNS TTL 只影响遵循该 TTL 的解析缓存，不能强制关闭已经建立的连接；需要一并管理连接生命周期与端点更新。
+~~~yaml
+apiVersion: v1
+kind: Service
+metadata:
+  name: orders
+  namespace: shop
+spec:
+  type: ClusterIP
+  selector:
+    app: orders
+  ports:
+    - name: http
+      port: 80
+      targetPort: 8080
+      protocol: TCP
+~~~
 
-启动时应先加载必要配置、建立关键资源并完成就绪判断，再承接业务。存活探针（Liveness）回答进程是否需要重启，就绪探针（Readiness）回答现在是否适合接流量，启动探针（Startup）为慢启动提供单独保护。把数据库短暂故障写进强制重启条件，可能让所有实例反复重启，进一步增加数据库压力。
+Pod 是运行实例的资源；Service 是稳定逻辑入口（本例由集群分配 ClusterIP 10.96.5.20）；EndpointSlice（discovery.k8s.io/v1）是后端端点集合资源，可包含 IP、端口、node/zone、targetRef 和 conditions，并通过 kubernetes.io/service-name 标签关联 Service。
 
-就绪检测也不能无限扩大：若任意非关键依赖失败都让所有实例摘流，整个系统可能无可用端点。按服务实际承诺检测必要条件，并配合超时、阈值及恢复观察窗口，避免状态频繁抖动。探针接口应轻量，不应每秒执行昂贵全链路操作。
+~~~text
+orders.shop.svc.cluster.local:80
+       DNS → 10.96.5.20 (Service ClusterIP)
+       节点 Service 数据面
+       ├── A 10.2.0.11:8080 ready
+       ├── B 10.2.0.12:8080 ready
+       └── C 10.2.0.13:8080 not ready
+~~~
 
-无健康端点时明确返回不可用，或按有证据的降级契约处理。继续转发到所有不健康实例是一种特定可用性策略，不能假定任何产品都如此，也不能据此承诺请求成功。
+port 是客户端访问 Service 的端口；targetPort 是 Pod 接收请求的端口（也可引用 Pod 命名端口）。如果写错 targetPort=9090，DNS 和 Service 资源仍正常，端点可能存在，但 TCP 连接到错误端口失败。selector 是匹配标签，不是匹配 Pod 名；若错误设 app=order，没有匹配端点，服务名成功解析也不能使请求成功。
 
-## 6. 负载均衡：先确定均衡的单位
+典型 kube-proxy 或替代数据面实现为 Service 地址创建转发规则（例如基于内核 NAT/连接状态或其他 eBPF 类机制），传统 L4 选择通常在新连接/流建立时完成，同一条 TCP 连接的数据必须持续到同一后端，以维持连接状态。Kubernetes API 不承诺特定均衡序列；代理模式、拓扑偏好、流量策略、实现和版本会影响选择。ClusterIP 不是一台固定服务器在监听 HTTP；不能假定它理解 JSON、URL 或每个 HTTP/2 stream。
 
-四层（L4）通常按连接分配，七层（L7）可以理解 HTTP 等应用协议并按请求路由。HTTP/2 或 gRPC 在少量连接上复用许多请求，如果只在建连接时选目标，扩容后的新实例可能长期没有流量。单看 Pod 数量增加不能证明负载已经重新分布。
+将上面的 Service 复制为 orders-headless，设置 clusterIP: None（字符串 None，不是省略字段），其余 selector/端口配置相同。对于该 selector Service 的典型 DNS：
 
-| 算法 | 工作方式与价值 | 主要边界 |
+| 模式 | A/AAAA 记录（假定 IPv4、A/B 就绪） | 谁选 Pod |
 | --- | --- | --- |
-| 轮询 Round Robin | 按顺序选择目标，简单且调度成本低 | 请求成本和实例能力差异大时不均衡；按连接轮询不等于请求均衡 |
-| 最少连接 Least Connections | 优先当前连接较少实例 | 多路复用与空闲连接会使连接数偏离真实工作量 |
-| 加权 Weighted | 按权重分配期望份额，适合容量差异和灰度 | 权重不是实时容量保证；冷实例需预热，长连接使实际比例偏离 |
-| 一致性哈希 Consistent Hash | 将键映射到哈希空间，成员变化时减少键迁移 | 热键仍可压垮单实例；不保证数据已迁移或会话已复制 |
+| orders.shop.svc.cluster.local | 10.96.5.20 | Service 数据面 |
+| orders-headless.shop.svc.cluster.local | 10.2.0.11、10.2.0.12 | 客户端/自己的代理，需要使用返回的集合 |
 
-一致性哈希适合缓存局部性（Cache Locality，即重复访问尽量命中相同缓存），但实例变化仍可能导致缓存冷启动。虚拟节点可改善分布，不能消除某一热门业务键。需要按业务评估复制、热点拆分或额外缓存，而非只换哈希函数。
+Headless 没有普通 Service 虚拟 IP 和相应内建 VIP 转发。C 就绪且传播完成后，正常 Service 的 DNS 仍可为原 ClusterIP；Headless 可新增 C 的 A 记录。命名端口还可有 SRV 记录表达端口/目标；普通客户端若直接用 Headless 的 IP，必须使用合适的目标端口（本例 8080，或按 SRV 信息/约定），不能把 Service port=80 当作每个 Pod 都监听的端口。K8s 还支持 publishNotReadyAddresses 等特定行为（例如对等节点初始化发现）；不要把该设置提供的未就绪地址直接作为普通业务健康承诺。
 
-会话粘性（Session Affinity）让同一会话倾向同一实例，可降低迁移开销，但故障时本地会话仍会丢，且大客户可能制造偏斜。能无状态处理或使用共享会话存储时通常更易伸缩；共享存储也有延迟、容量与安全成本。
+在已有测试 namespace 与有权限的终端，可用以下只读命令确认映射（本次未连接集群，未执行）：
 
-算法选择应结合活跃请求、CPU、队列长度、延迟和实例容量验证。加权灰度百分比通常是统计目标，样本少、会话粘性或连接复用时不精确；金融等要求精确业务分组的场景应按稳定业务键分群，而非依赖随机流量比例。
+~~~bash
+kubectl -n shop get svc orders -o yaml
+kubectl -n shop get pods -l app=orders -o wide
+kubectl -n shop get endpointslices \
+  -l kubernetes.io/service-name=orders -o yaml
+# 在具备 dig 的测试 Pod/集群内 DNS 环境中
+dig +short orders.shop.svc.cluster.local
+dig +short orders-headless.shop.svc.cluster.local
+~~~
+
+cluster.local 是本例集群域，不是所有集群的固定后缀；Pod 所在 namespace 还影响短名称搜索。先确认 Service/selector、Pod IP/监听端口、EndpointSlice 状态，再检查 DNS。DNS 查询不能直接证明 TCP、TLS、应用路径或授权正确。
+
+### 4.3 健康状态如何改变路由资格
+
+三种应用探针（Probe）不要互换。例：启动需加载配置和连接必要资源 35s；/live 只检测进程自身能否工作，/ready 表示当前是否可服务主要业务，/startup 表示启动过程已完成。片段位于 Pod spec.containers 的对应 container 下，应用须实际实现这些路径，示例仅静态检查：
+
+~~~yaml
+startupProbe:
+  httpGet: {path: /startup, port: 8080}
+  periodSeconds: 5
+  failureThreshold: 12
+  timeoutSeconds: 1
+readinessProbe:
+  httpGet: {path: /ready, port: 8080}
+  periodSeconds: 5
+  failureThreshold: 2
+  successThreshold: 1
+  timeoutSeconds: 1
+livenessProbe:
+  httpGet: {path: /live, port: 8080}
+  periodSeconds: 10
+  failureThreshold: 3
+  timeoutSeconds: 1
+~~~
+
+Startup 在成功之前阻止 liveness/readiness 探测执行；在本例约有 60s 设计窗口（12×5，非精确计时承诺；首次探测、超时、调度会影响）。若 35s 才启动完成，可避免启动时 liveness 反复重启，成功后正常评估 ready/live。startup/liveness 连续失败达到阈值时 kubelet 会触发容器终止，后续重启依 restartPolicy 等决定；readiness 失败主要把 Pod 标记不就绪，不等同重启。HTTP 探针按 HTTP 成功范围判断（Kubernetes HTTP 探针 200–399 视为成功），但应用需要让状态码实际反映契约。
+
+已运行 A 在 t=0 正常，数据库于 t=1 短暂不可用。假设 readiness 每5s 的评估在 t=5、10 均失败，忽略探测执行时间，A 在第2次失败后不就绪，随后端点和代理才更新。若数据库 t=7 恢复，第二次 t=10 成功，则两次失败未连续达到阈值，A 可能未摘除。若把短暂共享 DB 故障写进 liveness 并触发所有 Pod 重启，会造成连接集中重建、冷缓存，DB 恢复更难。判断是否应该摘流的关键是业务承诺：订单服务 DB 不可用不能承诺写成功，非关键监控依赖失败却没必要导致全体摘流；必要时对接口使用隔离和明确降级。探针须轻量有超时、阈值和恢复条件。
+
+EndpointSlice 三个条件的基础推演（均为满足普通 Service、未配置 publishNotReadyAddresses 的典型 Pod 情况）：
+
+| Pod 阶段 | ready | serving | terminating | 常见选择策略 |
+| --- | --- | --- | --- | --- |
+| 启动还未就绪 | false | false | false | 不作为正常目标 |
+| 已就绪 | true | true | false | 可承接 |
+| 被删除，仍能提供响应 | false | true | true | 一般不选新请求；某些实现/无非终止候选时可选 serving+terminating |
+| 被删除，已停止服务 | false | false | true | 不承接 |
+
+serving/terminating 条件自 K8s v1.26 稳定。ready 通常表示 serving 且未 terminating；publishNotReadyAddresses 会改变 ready 表达。不同 Service proxy、外部 LB 或 mesh 使用状态的方式可能不同；无正常端点时按本例策略拒绝新请求（例如 Gateway 503），不保证所有产品都如此。主动健康检查（探针、代理发测试请求）与被动健康检查（实际连接/响应失败计数）也不同：kubelet 认为 Ready 不代表代理所有请求一定成功，后者可能依据实际错误暂时隔离某地址。健康判定、故障摘除和恢复均要观察，不能把 HTTP 200 /healthz 等同业务授权或容量足够。
+
+### 4.4 DNS TTL、缓存和连接池是三条不同时间线
+
+假设 Headless DNS t=0 返回 A/B，客户端按 30s TTL 缓存；立即与 A 建立一条可长时间复用的连接。t=10 C 加入，控制面 t=12 已发布 A/B/C，t=30 客户端重新解析得到三地址。此时旧连接 A 仍可被复用；没有新连接/新 stream 调度就仍可能不访问 C。降低 TTL 到 5s 只改变遵循该 TTL 的解析缓存刷新时间（客户端 JVM、库、resolver 可能还有独立缓存设置），不会终止既有连接。
+
+若 A 在 t=15 被移除，DNS 还含 A；请求可在旧连接遇到 reset/timeout，也可能在排空阶段正常完成。连接失败后应更新候选或重新解析，设置总预算及最大陈旧时间；不能无限重试失效地址。普通 ClusterIP 场景 DNS 甚至从未改变，端点更新在 Service 数据面。排查需分开看：DNS 解析记录、EndpointSlice 内容/更新时间、实际代理/客户端解析列表、活跃连接和应用状态。只有能按新候选重新调度的机制才能让流量逐步重分布。
+
+## 5. 负载均衡：单位、算法与分布的推导
+
+### 5.1 L4 与 L7 的差别从连接推演
+
+L4（Transport Layer）通常识别源/目的 IP、端口、协议和连接状态；可做 NAT 或 TCP proxy，在建连时决定后端。若将同一 TCP 流的不同段送给没有对应 socket/TCP 序号状态的另一个实例，就无法正常通信。因此目标选择常以连接/流为单位。L7（Application Layer）在协议终止后可理解 HTTP 请求、Host、path、gRPC 方法等，在同一入站连接中对不同新请求/stream 选择不同后端；它自己维护上游连接池，能否实际做到请求级选择取决于代理协议支持与配置。已经开始的 WebSocket/stream/在途请求不能任意移到另一实例。
+
+假设 L4 前面有三个 gRPC 客户端，各维持一个长期 HTTP/2 连接，发送吞吐分别 100、10、10 RPC/s。初始 A/B，按连接 Round Robin：
+
+| 连接 | 目标 | 负载 |
+| --- | --- | --- |
+| C1 | A | 100/s |
+| C2 | B | 10/s |
+| C3 | A | 10/s |
+| 汇总 | A=110/s，B=10/s | 120/s |
+
+现在加 Pod C；没有新建连接，C 可以一直 0 QPS，即使 EndpointSlice 正确。L7 代理按每个新 unary RPC 轮询 A/B/C，若工作量近似且稳定输入 120/s，期望各约 40/s；三条已有长 stream 仍可能被固定在旧端点。故障诊断不能仅比较 Pod 数和连接数，要看每端点 RPC、活跃 stream、请求队列和处理耗时。方案包括使用支持 gRPC 的 L7 LB、客户端 DNS/其他 resolver + 请求级 LB、受控的连接生命周期与滚动重连；不要同时强制所有客户端重连造成握手暴峰。
+
+gRPC client 的 resolver 将目标转换为地址和可选 Service Config；LB policy 选择 subchannel/连接处理 RPC。官方指南描述默认 pick_first（使用首先可连接的地址，不代表轮询），可用 round_robin 调度就绪连接。教学 service config JSON（支持程度及如何注入按具体语言版本）：
+
+~~~json
+{"loadBalancingConfig":[{"round_robin":{}}]}
+~~~
+
+例如把 grpc-java 目标指向 Headless DNS 服务名（且正确 Pod 端口/证书），resolver 得到 A/B/C，配置 round_robin 后新 RPC 才可在就绪 subchannel 间选择。若目标仍是普通 ClusterIP，resolver 只得到一个虚拟地址，客户端难以感知三个 Pod；即使建立多个连接，实际端点仍由数据面决定。不要把一个 Service IP 的三次重复解析当成三个应用实例。客户端生成的 stub/channel 复用连接的机制见 [上一节](01-同步REST-gRPC与异步消息的选择.md)。
+
+### 5.2 轮询、最少连接、权重与请求成本
+
+| 策略 | 具体选择 | 适用/反例 |
+| --- | --- | --- |
+| Round Robin | 对候选 A/B/C 每个调度单位依次选 A,B,C,A,B,C | 单次成本相近时简单；若 R1、R4 都是 10s 导出而其余只 10ms，A 仍最忙 |
+| Least Connections | 基于当前活跃连接数，选连接较少实例（加权实现可按容量调整） | 长连接承载相近工作时有益；HTTP/2 一条可有 100 活跃 RPC，多空闲连接的实例反而更闲 |
+| Least Requests | 观察活跃/未完成请求数量（实现可能抽样或加权） | 比连接数更能表达多路复用负载；一个超大导出仍比 10 个快查询重，需延迟/成本与隔离 |
+| Weighted | 用相对权重或加权算法调整份额 | 异构实例或灰度；不是实时 CPU 保证，也不是小样本精确配额 |
+| Consistent Hash | 以稳定键映射到目标集合，成员变化减少键迁移 | 缓存局部性或会话亲和；热键仍可能集中 |
+
+以 NGINX upstream 为例（静态配置，未运行；不同代理/商业版功能不同）：
+
+~~~nginx
+upstream orders_pool {
+    server 10.2.0.11:8080 weight=2;
+    server 10.2.0.12:8080 weight=1;
+    server 10.2.0.13:8080 weight=1;
+    # 如需改成最少活跃连接算法，启用 least_conn;
+}
+~~~
+
+默认加权轮询在都健康且机会足够时趋向 2:1:1，400 个相近请求大致200/100/100；不是规定 R1、R2 一定去 A。权重应与处理能力或约定分流比例匹配。新 A 刚重启，缓存冷且真实能力暂低，立即给大权重可能过载，要逐步升流或预热。若灰度旧/新权重 90:10，少量样本不必刚好 90/10；如果粘性保持用户、同一用户请求量差别大，则“10% 用户”和“10% 请求”是不同指标。需要确定群体时用稳定的用户/租户分桶并明确分组版本，而不是把随机选择当精确实验分组。
+
+NGINX least_conn 等选的是实现定义的活跃连接数；示例候选 A 有 1 条连接承载 60 个 RPC，B 有 8 条连接仅各 1 个 RPC，按连接数选 A，按未完成请求数选 B（60 vs 8）。这里假设观察对象确实是这些连接与请求；例如 L7 代理上游连接池不同于客户端连接，需查对应计数器。即使按请求数也不代表 CPU、锁、内存，需结合延迟和单实例容量。少量并发且请求成本差异大时，按类型隔离或加权限额比单调度算法更有效。
+
+### 5.3 一致性哈希、一致性不是事务
+
+一致性哈希（Consistent Hashing）使用环或等价结构使成员变化时一部分 key 保持原目标。教学环 0–99 顺时针，A 在20、B 在50、C 在80，key 取首个大于等于其 hash 的节点，找不到则绕回 A。
+
+| key hash | A20/B50/C80 | 新增 D65 后 |
+| --- | --- | --- |
+| 10 | A | A |
+| 25 | B | B |
+| 51 | C | D |
+| 65 | C | D |
+| 70 | C | C |
+| 95 | A（绕回） | A |
+
+只有 (50,65] 的键重新映射从 C 到 D；如果是简单 hash % N，N=3→4 通常大量键换目标。真实环使用更大的哈希空间、每实例多个虚拟节点（VNode）提高均匀性，在节点移除/加入时尽量少迁移；并不保证任意数据分布均匀或自动同步状态。若租户 T1 单独产生 80% 请求，它的同一键仍集中在 D；可按业务允许拆分更细键、热点副本、共享缓存或不使用粘性（会牺牲缓存命中与增加协调成本）。NGINX hash $variable consistent 是一种具体实现（Ketama），环例子为解释原理，不是复刻该算法。
+
+Session Affinity（会话粘性）如 Cookie/客户端 IP 映射，使同一会话多次访问趋向一实例。若 A 保存登录状态在本地内存，A 崩溃重定向到 B 时会话仍丢；粘性不是复制，也不是授权。共享会话存储/无状态 token 可改善伸缩与故障转移，但需要管理共享状态容量、有效期、安全和网络延迟。用客户端 IP 粘性时，许多移动/企业客户可能经同一 NAT IP，流量严重偏斜；按可信会话标识也仍有热会话。切换算法不会自动迁移数据库或恢复在途写入。新旧副本代码必须兼容共享状态/契约。
 
 ## 7. 优雅摘流与停机的完整过程
 
