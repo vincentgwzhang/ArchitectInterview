@@ -2525,16 +2525,7 @@
       "07-AWS云架构/08-成本优化与FinOps/04-Spot、Savings-Plans、Reserved-Instances的组合策略.md",
       "07-AWS云架构/08-成本优化与FinOps/05-单位经济成本、成本异常检测与FinOps文化.md"
     ],
-    "active": {
-      "path": "05-微服务架构/02-服务通信/03-Kafka-RabbitMQ、Topic、Partition与Consumer-Group.md",
-      "base_commit_sha": "e37a923d977fd9991b343b28adb0bd102f88680b",
-      "base_blob_sha": "6dc248da5dbe8292492c2db238df6420404509cc",
-      "wip_branch": "architect-interview/v2-wip/d3853ee4f0d40004",
-      "run_token": "v2-1798536450917-vx6n2yb8bd",
-      "lease_epoch": 39,
-      "lease_until": "2026-12-29T09:49:03.219Z",
-      "last_checkpoint_commit_sha": "4086379f9aaf1b7b3a4c6f84a61133718c2a86cf"
-    },
+    "active": null,
     "lease_epoch": 39,
     "lease_duration_seconds": 900,
     "lease_renew_interval_seconds": 300,
@@ -3635,6 +3626,32 @@
         ],
         "commit_sha": null,
         "checkpoint_commit_sha": "018f93a01ea88316058ddcee4483b80187502a6e"
+      },
+      "05-微服务架构/02-服务通信/03-Kafka-RabbitMQ、Topic、Partition与Consumer-Group.md": {
+        "path": "05-微服务架构/02-服务通信/03-Kafka-RabbitMQ、Topic、Partition与Consumer-Group.md",
+        "status": "REWRITTEN",
+        "quality_standard_id": "mechanism-scenario-v2",
+        "reviewed_at": "2026-12-29T09:39:16.523Z",
+        "base_blob_sha": "6dc248da5dbe8292492c2db238df6420404509cc",
+        "content_blob_sha": "447de0831025be651872d0843bdc879ba08a56a7",
+        "coverage": [
+          "消息生命周期、Kafka日志/保留与路由",
+          "Kafka生产者、复制确认、分区与热点",
+          "消费组、分配、位置、再均衡与提交",
+          "RabbitMQ路由、confirm/ack、prefetch及复制",
+          "失败、schema、容量、安全与排障",
+          "实验、面试追问、自测及整章验收"
+        ],
+        "checks": [
+          "两类模型、Topic/Partition/offset、segment、retention与compaction场景及CLI核验，未运行Broker",
+          "Java producer配置、批次/重试/幂等、哈希迁移、热点和RF3/minISR2状态表核验，官方4.1文档核验",
+          "6分区双组、poll/position/commit、崩溃及rebalance时序与事务范围逐段核对，Java 4.1 nextOffsets/API核验",
+          "Exchange路由表、mandatory/confirm、manual ack/批确认、prefetch和Quorum多数派推演，RabbitMQ 4.1官方核验；Java片段未连接Broker",
+          "TTL/DLX及4.1转移、Quorum delivery-limit、安全ACL与schema/重放边界核验；86.4/259.2GB、7日容量及热点净排空推演，本地算术通过",
+          "原文13节主题映射、全篇12节逐节复核，8组面试练习连续追问/18自测附答案；Python3.12.16/SQLite3.55.0真实本地事务+模拟offset路由/水位/算术断言通过；Java与CLI未运行真实Broker；所有相对链接、围栏、标题核对"
+        ],
+        "commit_sha": null,
+        "checkpoint_commit_sha": "33f714c189a3568fd86276ed7035809d64bd2ffd"
       }
     },
     "checkpoint_protocol": {
