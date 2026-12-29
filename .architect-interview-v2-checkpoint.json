@@ -3,23 +3,27 @@
   "path": "05-微服务架构/02-服务通信/02-API-Gateway、BFF、服务发现与负载均衡.md",
   "base_commit_sha": "ed61a1fd31f7fc279683d1ac65a577e41a707e35",
   "base_blob_sha": "b934c21e0fb382a538790fcc534c17860779d796",
-  "draft_blob_sha": "b934c21e0fb382a538790fcc534c17860779d796",
+  "draft_blob_sha": "9feea85fcc4f029d42fe9852a0037190f01066d4",
   "run_token": "v2-1798518808530-5fkl70jbczb",
   "lease_epoch": 38,
-  "checkpoint_seq": 1,
-  "previous_checkpoint_commit_sha": null,
+  "checkpoint_seq": 2,
+  "previous_checkpoint_commit_sha": "4b87fbc1d369608e0483d4d5b9829f1d9b4cef80",
   "knowledge_units": [
     {
       "id": "U1",
       "title": "请求路径、Gateway 路由/TLS/准入与安全边界",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "请求链、NGINX路由/重写、TLS边界、令牌桶状态与副本、JWT与资源授权测试案例核对；配置未运行"
+      ]
     },
     {
       "id": "U2",
       "title": "BFF 聚合、契约与并发成本",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "页面串并行路径、部分失败、并发容量与缓存隔离、BFF/领域边界已核对"
+      ]
     },
     {
       "id": "U3",
@@ -47,8 +51,8 @@
     }
   ],
   "pending_issues": [
-    "原文多为结论，缺少路由实际配置、端点状态和算法可推演实验"
+    "剩余发现、负载均衡、摘流、验证与面试"
   ],
-  "next_action": "先完成 Gateway/BFF 机制与具体请求链",
+  "next_action": "补充 EndpointSlice、DNS/连接、算法与容量推演",
   "final_review": "PENDING"
 }
