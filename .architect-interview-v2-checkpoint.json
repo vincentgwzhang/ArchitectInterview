@@ -1,0 +1,54 @@
+{
+  "quality_standard_id": "mechanism-scenario-v2",
+  "path": "05-微服务架构/02-服务通信/03-Kafka-RabbitMQ、Topic、Partition与Consumer-Group.md",
+  "base_commit_sha": "e37a923d977fd9991b343b28adb0bd102f88680b",
+  "base_blob_sha": "6dc248da5dbe8292492c2db238df6420404509cc",
+  "draft_blob_sha": "6dc248da5dbe8292492c2db238df6420404509cc",
+  "run_token": "v2-1798536450917-vx6n2yb8bd",
+  "lease_epoch": 39,
+  "checkpoint_seq": 1,
+  "previous_checkpoint_commit_sha": null,
+  "knowledge_units": [
+    {
+      "id": "U1",
+      "title": "消息生命周期、Kafka日志/保留与路由",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U2",
+      "title": "Kafka生产者、复制确认、分区与热点",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U3",
+      "title": "消费组、分配、位置、再均衡与提交",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U4",
+      "title": "RabbitMQ路由、confirm/ack、prefetch及复制",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U5",
+      "title": "失败、schema、容量、安全与排障",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U6",
+      "title": "实验、面试追问、自测及整章验收",
+      "status": "PENDING",
+      "checks": []
+    }
+  ],
+  "pending_issues": [
+    "U1-U6待整改"
+  ],
+  "next_action": "重写日志、分区与生产确认机制",
+  "final_review": "PENDING"
+}
