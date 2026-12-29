@@ -3,11 +3,11 @@
   "path": "05-微服务架构/02-服务通信/04-消息顺序、重复消费、丢失处理与死信队列.md",
   "base_commit_sha": "81aea2486bcf6f62459f9053eae34a1e397d6b87",
   "base_blob_sha": "b8346d03ab19d20e5ae1eb21398932537226b2ed",
-  "draft_blob_sha": "d3d57713e9a4466f553ad99003090297249c319c",
+  "draft_blob_sha": "080f194087f7624c6aa696671edf80311458eb41",
   "run_token": "v2-1798554586669-xv00vjy1m8q",
   "lease_epoch": 40,
-  "checkpoint_seq": 2,
-  "previous_checkpoint_commit_sha": "6d22263dc7c2f1b3f5c3709d21a69aa4d7e83b9b",
+  "checkpoint_seq": 3,
+  "previous_checkpoint_commit_sha": "7b85693202bcb71beb0d55ba9212e572e0923e4f",
   "knowledge_units": [
     {
       "id": "U1",
@@ -28,14 +28,19 @@
     {
       "id": "U3",
       "title": "稳定标识、并发原子去重与本地事务实验",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "SQLite 3.55.0/Python 3.12.16实跑并发双连接、不同事件同业务键、参数冲突、回滚重试、拒绝终态、v8/v9条件更新，exit=0",
+        "唯一约束、结果存储、保留窗口与事务失败边界逐项验收"
+      ]
     },
     {
       "id": "U4",
       "title": "外部副作用、未知结果与fencing",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "P42=30 EUR付款超时的两个不可区分世界、查询/稳定键、租约8→9与下游fencing边界推演"
+      ]
     },
     {
       "id": "U5",
@@ -51,8 +56,9 @@
     }
   ],
   "pending_issues": [
-    "U3-U6 尚待正文重写及实验"
+    "U5/U6 待整改",
+    "实际 Broker/远程支付未运行"
   ],
-  "next_action": "本地去重事务、外部副作用及失败恢复",
+  "next_action": "补足重试、DLQ 可靠转移、重放、对账及面试题；整章静态验收",
   "final_review": "PENDING"
 }
