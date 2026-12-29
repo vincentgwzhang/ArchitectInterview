@@ -3,11 +3,11 @@
   "path": "05-微服务架构/02-服务通信/03-Kafka-RabbitMQ、Topic、Partition与Consumer-Group.md",
   "base_commit_sha": "e37a923d977fd9991b343b28adb0bd102f88680b",
   "base_blob_sha": "6dc248da5dbe8292492c2db238df6420404509cc",
-  "draft_blob_sha": "dd2af2e22e55fa9abf304b593b6c5d5a321451fd",
+  "draft_blob_sha": "447de0831025be651872d0843bdc879ba08a56a7",
   "run_token": "v2-1798536450917-vx6n2yb8bd",
   "lease_epoch": 39,
-  "checkpoint_seq": 3,
-  "previous_checkpoint_commit_sha": "63ba4cd7de95ee50f45fbdd797af695794e90d60",
+  "checkpoint_seq": 4,
+  "previous_checkpoint_commit_sha": "4086379f9aaf1b7b3a4c6f84a61133718c2a86cf",
   "knowledge_units": [
     {
       "id": "U1",
@@ -44,19 +44,21 @@
     {
       "id": "U5",
       "title": "失败、schema、容量、安全与排障",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "TTL/DLX及4.1转移、Quorum delivery-limit、安全ACL与schema/重放边界核验；86.4/259.2GB、7日容量及热点净排空推演，本地算术通过"
+      ]
     },
     {
       "id": "U6",
       "title": "实验、面试追问、自测及整章验收",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "原文13节主题映射、全篇12节逐节复核，8组面试练习连续追问/18自测附答案；Python3.12.16/SQLite3.55.0真实本地事务+模拟offset路由/水位/算术断言通过；Java与CLI未运行真实Broker；所有相对链接、围栏、标题核对"
+      ]
     }
   ],
-  "pending_issues": [
-    "U5-U6待重写及全章核验"
-  ],
-  "next_action": "完善TTL/DLX、Schema、容量、实验及面试",
-  "final_review": "PENDING"
+  "pending_issues": [],
+  "next_action": "整章V2验收通过，核验当前默认分支租约与源blob后原子发布",
+  "final_review": "PASSED"
 }
