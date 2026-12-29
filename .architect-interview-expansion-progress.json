@@ -2525,16 +2525,7 @@
       "07-AWS云架构/08-成本优化与FinOps/04-Spot、Savings-Plans、Reserved-Instances的组合策略.md",
       "07-AWS云架构/08-成本优化与FinOps/05-单位经济成本、成本异常检测与FinOps文化.md"
     ],
-    "active": {
-      "path": "05-微服务架构/02-服务通信/02-API-Gateway、BFF、服务发现与负载均衡.md",
-      "base_commit_sha": "ed61a1fd31f7fc279683d1ac65a577e41a707e35",
-      "base_blob_sha": "b934c21e0fb382a538790fcc534c17860779d796",
-      "wip_branch": "architect-interview/v2-wip/8abacc64315178b4",
-      "run_token": "v2-1798518808530-5fkl70jbczb",
-      "lease_epoch": 38,
-      "lease_until": "2026-12-29T04:52:20.535Z",
-      "last_checkpoint_commit_sha": "446d421aa087c957c01790ad03d0b36fe94d60fb"
-    },
+    "active": null,
     "lease_epoch": 38,
     "lease_duration_seconds": 900,
     "lease_renew_interval_seconds": 300,
@@ -3609,6 +3600,32 @@
         ],
         "commit_sha": null,
         "checkpoint_commit_sha": "09b815ea166d7d85c38b1931d68c8cc2fa9a7fc4"
+      },
+      "05-微服务架构/02-服务通信/02-API-Gateway、BFF、服务发现与负载均衡.md": {
+        "path": "05-微服务架构/02-服务通信/02-API-Gateway、BFF、服务发现与负载均衡.md",
+        "status": "REWRITTEN",
+        "quality_standard_id": "mechanism-scenario-v2",
+        "reviewed_at": "2026-12-29T04:45:57.519Z",
+        "base_blob_sha": "b934c21e0fb382a538790fcc534c17860779d796",
+        "content_blob_sha": "451ff5e93ff9f335ad186d8eaa7c95002ce92e1f",
+        "coverage": [
+          "请求路径、Gateway 路由/TLS/准入与安全边界",
+          "BFF 聚合、契约与并发成本",
+          "服务发现、Kubernetes 端点与健康/缓存",
+          "负载均衡算法、L4/L7、粘性与重分布",
+          "摘流、故障容量、配置与排障",
+          "面试推演、自测、实验与整章验收"
+        ],
+        "checks": [
+          "请求链、NGINX路由/重写、TLS边界、令牌桶状态与副本、JWT与资源授权测试案例核对；配置未运行",
+          "页面串并行路径、部分失败、并发容量与缓存隔离、BFF/领域边界已核对",
+          "服务注册/发现、EndpointSlice、ClusterIP/Headless、探针与缓存时间线逐段核对；集群命令和YAML未在真实集群运行",
+          "L4/L7 连接与RPC、轮询/权重/最少连接、哈希迁移和粘性推演核对；gRPC配置未执行",
+          "Pod 删除/EndpointSlice/TERM 时序、30s与45s预算、单AZ失效容量、配置回退和重试乘积及排障对照核对；集群演练未运行",
+          "原文13节主题逐项映射，8组面试练习和12项自测附答案；Python 3.12.16 本地HTTP/1.1复用、模拟两类调度和哈希环断言通过；围栏、标题、仓库相对链接已核对；官方文档查证；NGINX/gRPC/K8s配置仅静态检查"
+        ],
+        "commit_sha": null,
+        "checkpoint_commit_sha": "018f93a01ea88316058ddcee4483b80187502a6e"
       }
     },
     "checkpoint_protocol": {
