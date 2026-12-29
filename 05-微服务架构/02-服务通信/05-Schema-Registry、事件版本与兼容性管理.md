@@ -160,7 +160,279 @@ compatibility 接口返回 is_compatible 布尔值，可用 verbose 查看诊断
 
 BACKWARD 允许 V1→V2、V2→V3 的相邻更新，但 R3 无法读 V1，BACKWARD_TRANSITIVE 会阻止 V3。若 Topic 保留 90 天、V1 是 30 天前写入且有离线消费者，则 V3 上线后重放仍失败。要么选择全历史兼容约束并保留历史结构，要么明确使用不同契约和可验证转换；切换成 NONE 只会把错误推迟到运行时。表为 Avro 1.12.0 规则推演，非 Registry 实测。
 
-<!-- WIP: 以下原文仅为待重写参考，未通过整章验收 -->
+## 4. Avro：Writer Schema 决定怎样读字节，Reader Schema 决定怎样构造对象
+
+### 4.1 完整 record 与两种编码
+
+保存 W1 为 Order-v1.avsc：
+
+```json
+{
+  "type": "record",
+  "name": "OrderAccepted",
+  "namespace": "commerce",
+  "fields": [
+    {"name": "orderId", "type": "string"},
+    {"name": "amountMinor", "type": "long"},
+    {"name": "currency", "type": "string"}
+  ]
+}
+```
+
+保存 W2 为 Order-v2.avsc：
+
+```json
+{
+  "type": "record",
+  "name": "OrderAccepted",
+  "namespace": "commerce",
+  "fields": [
+    {"name": "orderId", "type": "string"},
+    {"name": "amountMinor", "type": "long"},
+    {"name": "currency", "type": "string"},
+    {"name": "salesChannel", "type": ["null", "string"], "default": null}
+  ]
+}
+```
+
+Avro 原始二进制 record 没有字段名或每字段 ID，依 Writer Schema 的字段顺序拼接编码。整数采用 ZigZag（把 0,-1,1,-2,2 映射为 0,1,2,3,4），再采用变长编码（Varint）：每字节低 7 位为数据，最高位表示后面是否还有字节。1250→2500；2500=19×128+68，编码为 c4 13（68 加 continuation bit 128；19 是最后字节）。string 先编码 UTF-8 的字节长度（以 Avro long 表示），再写字节；null 本身不占字节。union 先写选中的分支下标（从 0 开始的 Avro long），再写分支内容。
+
+| Encoder 输入 | Avro 原始 payload（不含 Registry 前缀） |
+| --- | --- |
+| W1 A,1250,EUR | 02 41 c4 13 06 45 55 52 |
+| W2 A,1250,EUR,null | 02 41 c4 13 06 45 55 52 00 |
+| W2 A,1250,EUR,WEB | 02 41 c4 13 06 45 55 52 02 06 57 45 42 |
+
+为什么 W2 的 null 仍有一个 00？它不是 null 值的内容，而是 union 的分支编号。旧 W1 没有这个字节；不能用 W2 的布局直接硬读 W1 数据，否则可能读到结尾错误。必须首先获得 W1（ID 42），才能正确解析旧 bytes。
+
+### 4.2 Reader/Writer 解析算法与四个反例
+
+以 R2 读 W1 为例：首先匹配 record fullname commerce.OrderAccepted；遍历 W1 字段，根据各自编码读出 A/1250/EUR；依字段名匹配 R2，发现 R2 多出 salesChannel，使用 R2 的默认 null。实际 Avro 库可以流式跳过不用的字段，不要求构造一个完整的旧对象。R1 读 W2 则按 W2 布局消费包括 union 的字节，忽略 R1 未定义的 salesChannel。两个方向都能读。
+
+| Writer 数据 | R1 输出 | R2 输出 |
+| --- | --- | --- |
+| W1 A/1250/EUR | A/1250/EUR | A/1250/EUR/null（reader default） |
+| W2 A/1250/EUR/WEB | A/1250/EUR（丢弃额外字段） | A/1250/EUR/WEB |
+| W2 A/1250/EUR/null | A/1250/EUR | A/1250/EUR/null（实际写了 null） |
+
+继续改变条件（各行是独立候选）：
+
+- R2 的 salesChannel 允许 null 但无 default：读取 W1 时该字段不存在且无默认值，不能仅因可空就成功。默认值负责 schema resolution，不是删除字段编码的许可；某些写入 API 会替用户填值，但规范仍按 Writer Schema 编码该字段。
+- R2 默认 "WEB" 且设计为 string：读取旧记录可得到 WEB，但旧订单本来未采集渠道，分析结果错误。设计应使用 null/UNKNOWN 并在业务代码检查。union 默认值需符合所用规范和库版本；null-first + default null 是常见跨版安全写法，而不是认为 null 与缺失相同。
+- 把 amountMinor 从 int 改为 long：新 long 读旧 int 可以提升，旧 int 读新 long 不是 Avro schema resolution 允许的反方向，即使某个小数值可装入 int。若将 string 改 long 不能靠内容恰好是数字自动转型。
+- 更换字段顺序：只要双方拿到真实 Writer Schema，匹配按名称进行，重排本身不要求重写旧数据。若丢失了 Writer Schema，按新布局猜测则可能读错。
+- 改 orderId 为 orderKey：在新读者字段上声明 aliases:["orderId"] 可供支持别名解析的实现读取旧字段；旧读者不知道新别名，不能证明反方向兼容（尤其是无默认值时）。record fullname 也需处理类型别名，不是类名任意修改。
+- enum 增加新值：旧 Reader 若没有该 symbol 且无 reader enum default，会报解析错误。若旧 Reader 定义合法 UNKNOWN enum default，可能解析到 UNKNOWN；业务端必须能识别它。删除 union 分支也要检查历史数据是否选中该分支。
+
+在 Java 中可用 Avro 1.12.0 的 GenericDatumWriter/GenericDatumReader 明确传入两个 Schema，而非简单读取最新 ID。示例片段（需 Apache Avro 依赖及上述两个文件，本轮未运行真实 Avro 库）：
+
+```java
+Schema w = new Schema.Parser().parse(new File("Order-v1.avsc"));
+Schema r = new Schema.Parser().parse(new File("Order-v2.avsc"));
+GenericRecord old = new GenericData.Record(w);
+old.put("orderId", "A");
+old.put("amountMinor", 1250L);
+old.put("currency", "EUR");
+ByteArrayOutputStream out = new ByteArrayOutputStream();
+BinaryEncoder enc = EncoderFactory.get().binaryEncoder(out, null);
+new GenericDatumWriter<GenericRecord>(w).write(old, enc);
+enc.flush();
+BinaryDecoder dec = DecoderFactory.get().binaryDecoder(out.toByteArray(), null);
+GenericRecord result = new GenericDatumReader<GenericRecord>(w, r).read(null, dec);
+assert result.get("salesChannel") == null;
+```
+
+所需 import 来自 java.io、org.apache.avro.Schema、org.apache.avro.generic 和 org.apache.avro.io；assert 需 JVM -ea 或测试框架。预期 result 字段来自 R2。如果只传 w 不传 r，得到的是旧结构的 GenericRecord；如果错误地用 r 同时充当 writer 和 reader，丢失正确布局。Confluent 经典前缀不是 Avro Object Container File（后者有独立的文件头和嵌入 schema）。
+
+## 5. Protobuf：Field Number 是长期 Wire Contract
+
+### 5.1 Key、Wire Type 与字节推演
+
+proto3 的字段二进制 key = (field_number << 3) | wire_type，使用无符号 varint 写出。string 属于 length-delimited (wire type 2)，后接字节长度和内容；int64 的非负值直接用 varint（不同于 Avro 的 ZigZag；Protobuf sint64 才用 ZigZag）。
+
+旧 .proto（W1）：
+
+```proto
+syntax = "proto3";
+package commerce;
+message OrderAccepted {
+  string order_id = 1;
+  int64 amount_minor = 2;
+  string currency = 3;
+  string legacy_channel = 4;
+}
+```
+
+新 .proto（W2）：
+
+```proto
+syntax = "proto3";
+package commerce;
+message OrderAccepted {
+  reserved 4;
+  reserved "legacy_channel";
+  string order_id = 1;
+  int64 amount_minor = 2;
+  string currency = 3;
+  optional string sales_channel = 5;
+}
+```
+
+| 项目 | 字节 | 推导 |
+| --- | --- | --- |
+| order_id=A | 0a 01 41 | (1×8+2)=10，length=1，A |
+| amount_minor=1250 | 10 e2 09 | (2×8+0)=16，1250=9×128+98 |
+| currency=EUR | 1a 03 45 55 52 | (3×8+2)=26，length=3 |
+| legacy_channel=WEB | 22 03 57 45 42 | (4×8+2)=34 |
+| optional sales_channel 显式空串 | 2a 00 | (5×8+2)=42，length=0 |
+
+字节顺序是教学示例；Protobuf 序列化不应依赖跨语言/跨版本固定字段顺序。新 W2 解析旧含 #4 的 bytes 时，不认识编号 4，可作为 unknown field 保留（正常 proto3 二进制解析/重序列化），不会自动成为 #5。如果错误地把编号 4 重新定义成 string shipping_method，旧值 WEB 会按相同 wire type 被解读为 shipping_method=WEB，而非一定报错。reserved 让编译器阻止重新声明这些字段编号/名称。删除字段不能回收编号，尤其有保留历史数据时。字段改名且编号不变可能保持二进制可读，但会改变 JSON 名称或生成源码 API；不同类型同 wire type 也不证明业务值安全，比如 int32 读取较大 int64 值的风险。
+
+### 5.2 Presence、Unknown Fields 与枚举
+
+对于由 proto3 optional 生成的 Java API（现代 protoc 支持 proto3 optional；早期版本支持不同），用 hasSalesChannel() + getSalesChannel() 分开判断：
+
+| Writer 的操作 | Wire #5 | Reader has/get |
+| --- | --- | --- |
+| 没有调用 setter | 不出现 | false / "" |
+| setSalesChannel("") | 2a 00 | true / "" |
+| setSalesChannel("WEB") | 2a 03 57 45 42 | true / "WEB" |
+| clearSalesChannel() | 不出现 | false / "" |
+
+若去掉 optional 使用普通 proto3 string，则隐式 presence 通常只保留值，缺失与默认空串无法通过普通生成 API 区分，设置为默认值时也通常不会写出。假设 patch 服务以空串表示清除、缺失表示不更新，隐式 presence 就不足以承载这两个不同动作。optional 不是自动验证业务必填，仍需显式业务判定。
+
+旧消费者未知字段可以通过二进制消息对象再序列化保留，但中间层转成 ProtoJSON 或字段逐一复制到新消息时可能丢失。例：W2 写 #5 WEB，W1 旧中继只复制 #1–3 后转发，W2 下游读回时 hasSalesChannel=false，不能假设“旧服务不认识的字段一定会完好”。ProtoJSON 默认通常拒绝未知属性，某些 parser 提供忽略选项，忽略并不等于转发保留。枚举增加新数值（如 UNKNOWN=0, WEB=1 后增加 MOBILE=2）时，proto3 open enum 可保留新数值，旧 Java 生成 API 可能以 UNRECOGNIZED 返回未知 symbol，数值 API 可读取 2；应用应走明确未知策略，不能悄悄把 2 映射为 WEB。具体语言和枚举语义核对实际生成 API。oneof 改动、单值与 repeated 互换以及 wire type 变化另须专项测试，不能用“protobuf 一定向前向后兼容”概括。
+
+### 5.3 实际隔离实验：字节计算
+
+以下 Python 代码仅实现本节有限范围的字节计算（正常非负 varint、64 位 Avro long、UTF-8 string 与 Protobuf LEN 字段），用于检查手工推演；不是生产 codec，不处理任意恶意/截断或溢出输入，不实现完整 Avro schema resolution、Protobuf parser 或 Registry。
+
+```python
+def uvarint(n):
+    assert n >= 0
+    out = bytearray()
+    while n >= 128:
+        out.append((n & 127) | 128)
+        n >>= 7
+    out.append(n)
+    return bytes(out)
+
+def take_varint(buf, pos):
+    n, shift = 0, 0
+    while True:
+        b = buf[pos]
+        pos += 1
+        n |= (b & 127) << shift
+        if b < 128:
+            return n, pos
+        shift += 7
+
+def avlong(n):
+    return uvarint((n << 1) ^ (n >> 63))
+
+def take_long(buf, pos):
+    n, pos = take_varint(buf, pos)
+    return (n >> 1) ^ -(n & 1), pos
+
+def avstr(s):
+    b = s.encode()
+    return avlong(len(b)) + b
+
+def take_str(buf, pos):
+    n, pos = take_long(buf, pos)
+    assert 0 <= n <= len(buf) - pos
+    return buf[pos:pos+n].decode(), pos+n
+
+payload = avstr("A") + avlong(1250) + avstr("EUR")
+wire = b"\x00" + (42).to_bytes(4, "big") + payload
+assert wire.hex(" ") == "00 00 00 00 2a 02 41 c4 13 06 45 55 52"
+order, p = take_str(payload, 0)
+amount, p = take_long(payload, p)
+currency, p = take_str(payload, p)
+assert (order, amount, currency, p) == ("A", 1250, "EUR", len(payload))
+# B writer adds union [null,string]: index 1 then string
+assert (payload + avlong(1) + avstr("WEB")).hex(" ") == (
+    "02 41 c4 13 06 45 55 52 02 06 57 45 42")
+print("avro-prefix", wire.hex(" "), "decoded", order, amount, currency)
+
+def length_field(number, value):
+    b = value.encode()
+    return uvarint((number << 3) | 2) + uvarint(len(b)) + b
+
+proto = length_field(1, "A") + uvarint(2 << 3) + uvarint(1250) + length_field(3, "EUR")
+assert proto.hex(" ") == "0a 01 41 10 e2 09 1a 03 45 55 52"
+assert length_field(4, "WEB").hex(" ") == "22 03 57 45 42"
+assert length_field(5, "").hex(" ") == "2a 00"
+print("proto", proto.hex(" "), "field4", length_field(4, "WEB").hex(" "),
+      "present-empty", length_field(5, "").hex(" "))
+```
+
+实际在 Python 3.12.16 执行通过：Avro 前缀 00 00 00 00 2a，payload 解码为 A 1250 EUR；Protobuf 本体 0a 01 41 10 e2 09 1a 03 45 55 52，#4 WEB 为 22 03 57 45 42，#5 显式空为 2a 00。真实 Avro/Protobuf 库、protoc 和 Registry 本轮不可用，相关兼容表、API 与生成类行为为规范和官方资料核对，不声称集成实测。
+
+## 6. JSON Schema：验证的是实例集合，不是自动补全模型
+
+Draft 2020-12 中，properties 描述存在时如何验证属性；required 才要求出现；additionalProperties 决定未被 properties/patternProperties 匹配的属性是否被允许。default 是注解，通常不改变输入对象。以老接口只要求 id 字符串为例：
+
+```json
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {"id": {"type": "string"}},
+  "required": ["id"],
+  "additionalProperties": false
+}
+```
+
+构造 S2：保留 S1，增加 channel 属性 {"type":"string","default":"WEB"}，不加入 required。再构造开放版本：将 S1、S2 的 additionalProperties 均改为 true。
+
+| JSON 实例 | S1 closed | S2 closed | S1 open | S2 open |
+| --- | --- | --- | --- | --- |
+| {"id":"A"} | ✓ | ✓ | ✓ | ✓ |
+| {"id":"A","channel":"WEB"} | ✗ | ✓ | ✓ | ✓ |
+| {"id":"A","channel":7} | ✗ | ✗ | ✓ | ✗ |
+| {"id":"A","channel":null} | ✗ | ✗ | ✓ | ✗ |
+
+封闭 S1 下新增可选字段：旧实例都能通过新验证（backward 方向的实例集合包含关系），但新实例含 channel 时被旧验证拒绝。开放 S1 下：旧 schema 原来允许 channel=7，新增同名 string 属性反而缩小可接受集合，backward 不成立；所有 S2 实例满足开放 S1，则 forward 方向成立。这里是实例集合推演，不是声称某版本 Registry 的 schema compatibility checker 对任何 JSON Schema 都能完全判定集合关系。Registry 支持的草案、策略（不同版本有差异）、serializer 是否实际启用实例验证均需另验。
+
+若 channel 加入 required，则第一行失败，default 不会补入 WEB。若 type 改成 ["string","null"]，第四行可通过新 closed schema，但缺失依旧允许，除非 required。数值范围、枚举、正则、联合规则也会收紧或拓宽集合；不能看到 optional 就判断所有格式兼容。
+
+以下实测使用 jsonschema 4.26.0 / Python 3.12.16，在本地无网络的隔离环境运行（schema 已内嵌）：
+
+```python
+from copy import deepcopy
+from jsonschema import Draft202012Validator as V
+
+def schema(closed, channel):
+    props = {"id": {"type": "string"}}
+    if channel:
+        props["channel"] = {"type": "string", "default": "WEB"}
+    return {"$schema": "https://json-schema.org/draft/2020-12/schema",
+            "type": "object", "properties": props,
+            "required": ["id"], "additionalProperties": not closed}
+
+schemas = [schema(True, False), schema(True, True),
+           schema(False, False), schema(False, True)]
+for s in schemas:
+    V.check_schema(s)
+rows = [{"id": "A"}, {"id": "A", "channel": "WEB"},
+        {"id": "A", "channel": 7}, {"id": "A", "channel": None}]
+expected = [[True,True,True,True], [False,True,True,True],
+            [False,False,True,False], [False,False,True,False]]
+actual = [[V(s).is_valid(row) for s in schemas] for row in rows]
+assert actual == expected
+assert rows[0] == {"id": "A"}
+required = deepcopy(schemas[1])
+required["required"].append("channel")
+assert not V(required).is_valid(rows[0])
+nullable = deepcopy(schemas[1])
+nullable["properties"]["channel"]["type"] = ["string", "null"]
+assert V(nullable).is_valid(rows[3])
+print("json matrix", actual, "default did not mutate input; required and null assertions passed")
+```
+
+输出为四行布尔矩阵，与上表一致；required、nullable、default 不改变输入的断言全部通过。需要特别区分 JSON Schema validator 和应用 mapper：即使验证器接受未知字段，某个严格反序列化器仍可能拒绝；验证器接受 null，业务代码若直接调用 string 方法也会失败。实际发布应以两级测试（结构 + 业务对象处理）确认。
+
+<!-- WIP: 以下原文仅为待重写参考 -->
 # 05. Schema Registry、事件版本与兼容性管理
 
 ## 1. Event Contract：跨团队、跨时间的承诺

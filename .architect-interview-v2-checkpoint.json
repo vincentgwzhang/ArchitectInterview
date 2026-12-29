@@ -3,11 +3,11 @@
   "path": "05-微服务架构/02-服务通信/05-Schema-Registry、事件版本与兼容性管理.md",
   "base_commit_sha": "854cbb4ff6239440c0c119467fcaab2fbea110cf",
   "base_blob_sha": "f49c1bd32354d96d95178773c29d22b1fa4bc84d",
-  "draft_blob_sha": "95e10d27d5b8644ef9b77499ea1711b6fd8ac8cb",
+  "draft_blob_sha": "09c44c4dadd08f067d1ad4c7454d9ef48ae9885a",
   "run_token": "v2-1798572879393-bz68d1thk3e",
   "lease_epoch": 41,
-  "checkpoint_seq": 2,
-  "previous_checkpoint_commit_sha": "5ca0b686f87ea42752463630b50fff4c25f7e0f2",
+  "checkpoint_seq": 3,
+  "previous_checkpoint_commit_sha": "4f5c6258e756e1b7e6f067a55eb821522b5fd04b",
   "knowledge_units": [
     {
       "id": "U1",
@@ -28,14 +28,18 @@
     {
       "id": "U3",
       "title": "Avro Writer/Reader、默认值与历史版本实证推演",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "Avro 1.12.0 complete schemas, binary, aliases/defaults/reader-writer matrix; Python wire subset verified, real Avro not run"
+      ]
     },
     {
       "id": "U4",
       "title": "Protobuf 编号、存在性、JSON Schema验证与实验",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "proto3 official encoding/presence/reserved/unknown; actual Python byte calculations + Draft202012Validator 4.26.0 assertions; real protobuf/registry unavailable"
+      ]
     },
     {
       "id": "U5",
@@ -51,8 +55,8 @@
     }
   ],
   "pending_issues": [
-    "U3-U6 尚未完成"
+    "U5-U6 尚未完成"
   ],
-  "next_action": "继续 Avro/Protobuf/JSON Schema 具体字节、实例与实测",
+  "next_action": "继续迁移、消费者观察、回滚、upcasting、面试及逐节验收",
   "final_review": "PENDING"
 }
