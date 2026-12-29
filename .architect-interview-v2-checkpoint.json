@@ -1,0 +1,54 @@
+{
+  "quality_standard_id": "mechanism-scenario-v2",
+  "path": "05-微服务架构/02-服务通信/04-消息顺序、重复消费、丢失处理与死信队列.md",
+  "base_commit_sha": "81aea2486bcf6f62459f9053eae34a1e397d6b87",
+  "base_blob_sha": "b8346d03ab19d20e5ae1eb21398932537226b2ed",
+  "draft_blob_sha": "b8346d03ab19d20e5ae1eb21398932537226b2ed",
+  "run_token": "v2-1798554586669-xv00vjy1m8q",
+  "lease_epoch": 40,
+  "checkpoint_seq": 1,
+  "previous_checkpoint_commit_sha": null,
+  "knowledge_units": [
+    {
+      "id": "U1",
+      "title": "投递语义与端到端持久责任、Outbox",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U2",
+      "title": "每实体顺序、版本缺口与连续提交水位",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U3",
+      "title": "稳定标识、并发原子去重与本地事务实验",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U4",
+      "title": "外部副作用、未知结果与fencing",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U5",
+      "title": "重试预算、Poison Message、死信转移及Replay",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U6",
+      "title": "对账、排障验证、面试练习及自测",
+      "status": "PENDING",
+      "checks": []
+    }
+  ],
+  "pending_issues": [
+    "U1-U6待整改"
+  ],
+  "next_action": "先重写投递语义和顺序/提交水位，再验证本地幂等实验",
+  "final_review": "PENDING"
+}
