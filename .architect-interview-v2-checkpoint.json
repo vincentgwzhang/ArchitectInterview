@@ -1,0 +1,54 @@
+{
+  "quality_standard_id": "mechanism-scenario-v2",
+  "path": "05-微服务架构/02-服务通信/02-API-Gateway、BFF、服务发现与负载均衡.md",
+  "base_commit_sha": "ed61a1fd31f7fc279683d1ac65a577e41a707e35",
+  "base_blob_sha": "b934c21e0fb382a538790fcc534c17860779d796",
+  "draft_blob_sha": "b934c21e0fb382a538790fcc534c17860779d796",
+  "run_token": "v2-1798518808530-5fkl70jbczb",
+  "lease_epoch": 38,
+  "checkpoint_seq": 1,
+  "previous_checkpoint_commit_sha": null,
+  "knowledge_units": [
+    {
+      "id": "U1",
+      "title": "请求路径、Gateway 路由/TLS/准入与安全边界",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U2",
+      "title": "BFF 聚合、契约与并发成本",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U3",
+      "title": "服务发现、Kubernetes 端点与健康/缓存",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U4",
+      "title": "负载均衡算法、L4/L7、粘性与重分布",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U5",
+      "title": "摘流、故障容量、配置与排障",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U6",
+      "title": "面试推演、自测、实验与整章验收",
+      "status": "PENDING",
+      "checks": []
+    }
+  ],
+  "pending_issues": [
+    "原文多为结论，缺少路由实际配置、端点状态和算法可推演实验"
+  ],
+  "next_action": "先完成 Gateway/BFF 机制与具体请求链",
+  "final_review": "PENDING"
+}
