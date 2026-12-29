@@ -3,11 +3,11 @@
   "path": "05-微服务架构/02-服务通信/02-API-Gateway、BFF、服务发现与负载均衡.md",
   "base_commit_sha": "ed61a1fd31f7fc279683d1ac65a577e41a707e35",
   "base_blob_sha": "b934c21e0fb382a538790fcc534c17860779d796",
-  "draft_blob_sha": "f80293663b9467602f0c09998f1bcf40844fd895",
+  "draft_blob_sha": "451ff5e93ff9f335ad186d8eaa7c95002ce92e1f",
   "run_token": "v2-1798518808530-5fkl70jbczb",
   "lease_epoch": 38,
-  "checkpoint_seq": 3,
-  "previous_checkpoint_commit_sha": "446d421aa087c957c01790ad03d0b36fe94d60fb",
+  "checkpoint_seq": 4,
+  "previous_checkpoint_commit_sha": "55386418402b1cc38bca0f9dc98de3388dcef5a1",
   "knowledge_units": [
     {
       "id": "U1",
@@ -44,19 +44,21 @@
     {
       "id": "U5",
       "title": "摘流、故障容量、配置与排障",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "Pod 删除/EndpointSlice/TERM 时序、30s与45s预算、单AZ失效容量、配置回退和重试乘积及排障对照核对；集群演练未运行"
+      ]
     },
     {
       "id": "U6",
       "title": "面试推演、自测、实验与整章验收",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "原文13节主题逐项映射，8组面试练习和12项自测附答案；Python 3.12.16 本地HTTP/1.1复用、模拟两类调度和哈希环断言通过；围栏、标题、仓库相对链接已核对；官方文档查证；NGINX/gRPC/K8s配置仅静态检查"
+      ]
     }
   ],
-  "pending_issues": [
-    "剩余摘流、可靠性、实验和面试"
-  ],
-  "next_action": "补足U5/U6并对全文逐节验收",
-  "final_review": "PENDING"
+  "pending_issues": [],
+  "next_action": "整章V2验收通过，核验当前默认分支租约与源blob后原子发布",
+  "final_review": "PASSED"
 }
