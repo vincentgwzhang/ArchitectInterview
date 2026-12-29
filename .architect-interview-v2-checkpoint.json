@@ -3,23 +3,27 @@
   "path": "05-微服务架构/02-服务通信/03-Kafka-RabbitMQ、Topic、Partition与Consumer-Group.md",
   "base_commit_sha": "e37a923d977fd9991b343b28adb0bd102f88680b",
   "base_blob_sha": "6dc248da5dbe8292492c2db238df6420404509cc",
-  "draft_blob_sha": "6dc248da5dbe8292492c2db238df6420404509cc",
+  "draft_blob_sha": "83e094a24d5039e7833017c7d0185f86502d518f",
   "run_token": "v2-1798536450917-vx6n2yb8bd",
   "lease_epoch": 39,
-  "checkpoint_seq": 1,
-  "previous_checkpoint_commit_sha": null,
+  "checkpoint_seq": 2,
+  "previous_checkpoint_commit_sha": "92c6d1fa1af686d09abf0bfdb15a0a73a6eef5fb",
   "knowledge_units": [
     {
       "id": "U1",
       "title": "消息生命周期、Kafka日志/保留与路由",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "两类模型、Topic/Partition/offset、segment、retention与compaction场景及CLI核验，未运行Broker"
+      ]
     },
     {
       "id": "U2",
       "title": "Kafka生产者、复制确认、分区与热点",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "Java producer配置、批次/重试/幂等、哈希迁移、热点和RF3/minISR2状态表核验，官方4.1文档核验"
+      ]
     },
     {
       "id": "U3",
@@ -47,8 +51,8 @@
     }
   ],
   "pending_issues": [
-    "U1-U6待整改"
+    "U3-U6待重写"
   ],
-  "next_action": "重写日志、分区与生产确认机制",
+  "next_action": "完善组再均衡、提交、RabbitMQ及失败边界",
   "final_review": "PENDING"
 }

@@ -1,36 +1,161 @@
 # 03. Kafka/RabbitMQ、Topic、Partition 与 Consumer Group
 
-## 1. 先选择消息生命周期
+> 本章目标：能根据实际消息状态而不是产品名称选择中间件，推演 Kafka 的 Partition、Offset、ISR、Consumer Group 和 RabbitMQ 的路由、投递、确认及流控。所有订单、容量与时间数字均为教学假设。Kafka 以 4.1 的普通分区消费组及 Java client 为例，RabbitMQ 以 4.1 AMQP 0-9-1/常规队列为例。
 
-Kafka 的核心模型是可保留、可定位读取的分布式日志（Distributed Log）；RabbitMQ 的常见队列模型围绕路由、投递与逐消息确认。选择时先问：消息是需要被多个系统长期独立重放的业务事实，还是由某个工作者处理后结束的任务？其次才比较吞吐、延迟、运维能力和成本。
+## 1. 首先明确消息生命周期与对象模型
 
-虚构场景：订单事实供分析、搜索和风控各自消费，适合评估 Kafka；生成发票任务按地区路由给工作者、逐条确认，适合评估 RabbitMQ。两者都能实现更多模式，不能把“Kafka 只能事件、RabbitMQ 只能任务”当产品限制。RabbitMQ 还有 Streams 日志模型，本章涉及 Ack 后删除的对比特指常规队列，不能推广到 Streams。
+假设订单服务在订单 O42 支付后发布事实 OrderPaid，搜索、分析各有自己的进度，审计希望在修复程序后重读最近 7 天；与此同时发票任务 GenerateInvoice 必须交给某个工作者处理，按地区路由，并区分处理成功与失败。
 
-云上简单任务队列也可选择 SQS 等托管服务，降低集群升级与值班负担，但要核对顺序、重复、可见性、吞吐、保留与计费的具体队列类型及版本。托管消除部分基础设施工作，不消除业务幂等、积压容量和故障恢复责任；本章不承诺任何云产品的当前额度或默认参数。
+~~~text
+Kafka:
+ producer -> topic order-events
+              P0: [0:E1][1:E4][2:E6] ...
+              P1: [0:E2][1:E3][2:E5] ...
+                       |                 |
+                search group        analytics group
+                自己的 offsets       自己的 offsets
 
-## 2. Kafka：Topic、Partition、Offset 怎样协作
+RabbitMQ:
+ producer -> exchange invoice (routing key invoice.eu)
+                 | binding invoice.eu   | binding invoice.#
+                 v                      v
+              queue eu-workers        queue audit
+              C1 或 C2 处理            A1 独立处理
+~~~
 
-主题（Topic）是命名的数据流，分区（Partition）是其中独立追加的有序日志。记录写入分区后获得偏移量（Offset），它是该分区内的位置，不是全局序号或业务时间。不同分区的 offset 100 不能相互比较大小来决定哪个订单事实更早发生。
+| 对象/行为 | Kafka 分区日志 | RabbitMQ 普通常规队列（Classic/Quorum） |
+| --- | --- | --- |
+| 目的地 | Topic 是多个分区组成的日志 | Exchange 负责路由；Queue 保存待投递/未确认消息 |
+| 并发分工 | 相同 group.id 的消费者分配分区；不同 group 独立读取 | 同一 queue 的消费者竞争投递，独立订阅需独立 queue |
+| 读取与保留 | 读不删除，保留由时间/大小/压缩策略决定 | 手动 ack 成功后该投递可结束，消息可被删除 |
+| 恢复 | 从已提交的 offset 或指定保留范围内位置再读 | 未确认消息在断连等情况下重投；已确认消息通常不再可读 |
+| 主要成本 | 多分区、副本、保存窗口、独立组读取网络 | 队列数量、每目标队列消息状态、未确认占用与复制 |
+| 选择 | 多用途事件流、CDC、历史重放、分区并行 | 灵活路由、工作队列、每条任务确认、失败隔离 |
 
-消费者读取不会自动删除记录。保留策略（Retention）独立决定日志何时过期，使不同消费者可以按各自进度读取并重放。重放要在记录仍可用的前提下进行；超过保留窗口的历史，必须依靠其他归档或权威数据重建，不能假设 Kafka 永远保存全部事件。
+RabbitMQ 还有 Streams（保留日志模型），Kafka 也能承接任务分配；不能把特定模型说成产品绝对限制。CDC（Change Data Capture）指从数据库变更生成事件，适合日志式消费；命令与事件的同步/异步选择参见 [上一章](01-同步REST-gRPC与异步消息的选择.md)。只有一个简单队列且不希望维护 Broker 集群时可评估托管 SQS，需检查队列类型、可见性、顺序及计费，业务幂等与积压责任仍存在。不要仅凭产品宣传断言哪个延迟更低；在相同消息大小、确认复制安全语义、批处理和端到端业务延迟下比较。
 
-适合高吞吐事件流（Event Streaming）、变更数据捕获（Change Data Capture，CDC，即从数据库变化生成下游数据）以及多个独立消费应用。顺序追加、批处理和分区并行有助于吞吐，但端到端延迟还受批等待、复制、消费者处理和存储影响，不能凭架构名称给出固定 benchmark。
+## 2. Kafka：记录如何进入可定位读取的日志
 
-Topic 应按业务语义、访问权限、保留与演进责任划分。例如订单状态事实与包含敏感支付详情的数据，未必适合同一保留和授权策略。每个租户一个 Topic 可强化部分隔离，却会增加元数据、分区与运维成本；统一 Topic 又需防止权限过宽和大租户挤占。先定义边界和规模，再选拆分方式。
+### 2.1 Topic、Partition、Segment、Offset 的关系
 
-日志压缩（Log Compaction）按键逐步清理旧值，适合维护状态恢复所需的最新值，但并不等于立即去重，也不等于完整事件审计历史。业务需要每一次状态变化时，不能仅依靠压缩后的日志；删除标记和恢复窗口也要配合实际配置设计。
+Kafka Broker 是保存/提供分区数据的服务节点；Controller 管理元数据和分区领导权（4.1 为 KRaft 控制面，此处不展开控制器选举）。一个 Topic 有若干 Partition，每个 Partition 自有 offset 空间，常态下由一位 leader 接收 produce，follower 从 leader 拉取复制数据。逻辑日志在磁盘上拆为多个 segment（日志段），配套 offset/time 索引用于定位文件中的位置，不需要从最早记录线性扫描。每个副本存储同一分区的逻辑位置，而不是副本各自生成不同业务编号。
 
-## 3. Key、顺序与分区热点
+~~~text
+order-events: Topic
+ P0: offset 0:O42/v1 | 1:O70/v1 | 2:O42/v2
+       B1 leader [segment ...] ----> B2 follower, B3 follower
+ P1: offset 0:O83/v1 | 1:O83/v2 ...
+       B2 leader ...
+~~~
 
-同一聚合（Aggregate，即需要共同维护一致性规则的一组业务状态，如一个订单）的事件通常使用同一稳定 Key，令其路由到同一分区。这里的保证有前提：相关生产者使用一致的分区策略和分区拓扑，生产顺序本身正确，重试配置没有破坏顺序。多个生产者并发更新同一订单时，Broker 的追加顺序也不自动等于领域版本顺序，需要权威版本或序列号识别冲突。
+offset 2 只定位 P0 的日志记录，不是事件 ID、时间戳、订单版本号，更不能与 P1 offset 1 比较业务先后。消费者 position 是下一条可能读取的 offset，fetch/poll 可跨越空洞（压缩、事务控制记录等）。业务事件应带独立 eventId、aggregateId 和 version。
 
-分区内日志有序，不意味着业务完成有序。消费者把版本 4 和版本 5 同时交给线程池，版本 5 可能先完成。要求同一订单顺序时，可按键串行处理、使用有界的键分组执行器，或用条件版本更新拒绝旧状态；不能一边并发处理所有记录，一边宣称分区已解决业务乱序。
+生产者通常先向 bootstrap.servers 中任一可用地址连接、获取集群元数据（Topic 分区及 leader 地址等），按 key/分区选择目标，然后向相应 broker 发送一批记录。不是所有请求都通过 bootstrap 地址代理。若 advertised.listeners 给客户端不可达地址，bootstrap 握手成功后仍可能无法 produce/fetch；需核对客户端网络和元数据公布地址。Leader 切换时客户端刷新元数据、在总时限内重试，原发送可能已成功，故另需下节的幂等/确认设计。
 
-增加分区可能改变 Key 到分区的映射，旧记录与新记录可能落在不同分区。严格顺序系统应安排迁移边界、停止或协调写入、处理旧积压并验证新路由，而非直接扩分区后假设同键历史仍在一条日志。
+### 2.2 Retention 与 Compaction：消费不是删除
 
-热点分区（Hot Partition）来自某键或某组键流量过大。增加消费者不能让传统消费组中的一个分区同时分配给更多消费者；随机加盐虽然分散写入，却会打破同聚合顺序。可按业务允许的子实体拆分、复制只读计算或独立隔离大客户，并明确结果如何合并。吞吐和顺序之间的约束必须显式接受。
+设 P0 最初保留 offset 0~99，group search 提交20、analytics提交80。search 一直不运行，Kafka 不因它停留20而无限保留。配置 delete 保留窗口 7 天，到期 segment 被清理后 log start offset（最早可读位置）变为40。此时 search 的20越界；auto.offset.reset=earliest 从40恢复，40之前不会被自动找回；latest 从可见末尾开始，连40~99也可能被跳过；none 则报错（具体客户端行为见第4节）。恢复需独立归档/权威数据重建，不把 retention 当消费者确认。
 
-全局顺序通常要求单分区或额外排序协调，因此限制并行与可用性。大多数业务只要求每订单、每账户等局部顺序；不要为展示方便要求所有租户共享一个全局序列。
+Kafka 4.1 的示例 CLI：仅用于已授权本地测试集群（本章未执行 Kafka CLI）。
+
+~~~bash
+kafka-topics.sh --bootstrap-server localhost:9092 --create \
+  --topic order-events --partitions 6 --replication-factor 3 \
+  --config min.insync.replicas=2 \
+  --config cleanup.policy=delete --config retention.ms=604800000
+kafka-topics.sh --bootstrap-server localhost:9092 \
+  --describe --topic order-events
+~~~
+
+前提是存在至少三台符合放置条件的 broker；describe 可看 partition/leader/replicas/ISR。retention.ms 单位毫秒；生产设置还要考虑 retention.bytes（分区级限制）、segment 滚动与删除检查时机，不是每条消息到第 604800000ms 准点删除。应用消费慢不能阻止策略清理。
+
+Compaction（日志压缩）是按 key 的逻辑清理，不是数据压缩 codec。假设状态 Topic 的 P0 是：
+
+| offset | key | value |
+| --- | --- | --- |
+| 0 | A | CREATED |
+| 1 | B | PAID |
+| 2 | A | PAID |
+| 3 | B | null（tombstone） |
+| 4 | C | CREATED |
+
+配置 cleanup.policy=compact 时，cleaner 在符合条件的日志段逐步清理被更新覆盖的旧值，A 的2、C 的4代表最新状态；B的删除标记会在一段保留窗口后也可被清理。可能阶段性仍读到0、1、2、3、4；清理后可能只读2、4，offset 不重编号。消费者从0读取不保证看到全历史，亦不能假定 tombstone 永远存在（delete.retention.ms 等约束清理）。压缩日志适合从足够完整的保留状态重建投影，不替代每次业务变化的长期审计，也不替代实时事件 ID 去重。可组合 compact,delete，但长期恢复边界受保留条件限制。
+
+Topic 划分：订单状态事实可保留7天，含敏感支付细节的事实不应无授权进入相同 Topic；权限边界、保留、契约不同则拆 Topic。每租户/每事件一 Topic 会增加分区、元数据及打开文件等资源；统一 Topic 又可能让只需读某租户的消费者取得所有数据（Broker ACL 通常不是按记录过滤），须明确权限和租户吞吐配额。
+
+## 3. Producer、复制、Key 与并行边界
+
+### 3.1 Producer 的 send 不等于服务端已经写入
+
+Java Kafka client 4.1 的教学片段（需 kafka-clients 4.1.x 与上节测试 Topic，未运行；生产 TLS/SASL 序列化与错误处理另配置）：
+
+~~~java
+Properties props = new Properties();
+props.put("bootstrap.servers", "localhost:9092");
+props.put("key.serializer",
+          "org.apache.kafka.common.serialization.StringSerializer");
+props.put("value.serializer",
+          "org.apache.kafka.common.serialization.StringSerializer");
+props.put("acks", "all");
+props.put("enable.idempotence", "true");
+props.put("max.in.flight.requests.per.connection", "5");
+props.put("delivery.timeout.ms", "120000");
+props.put("request.timeout.ms", "30000");
+props.put("linger.ms", "5");
+try (KafkaProducer<String,String> p = new KafkaProducer<>(props)) {
+    ProducerRecord<String,String> r =
+        new ProducerRecord<>("order-events", "O42",
+                             "{\"eventId\":\"E42\",\"version\":2}");
+    RecordMetadata m = p.send(r).get();
+    System.out.println(m.partition() + ":" + m.offset());
+}
+~~~
+
+send 将序列化记录放入分区对应待发送缓冲区（获取元数据/缓冲空间有 max.block.ms 等限制），返回 Future；后台 sender 以 batch 发送，不是每条都立即网络往返。get 等待结果；实际异步代码可用 callback 统计成功/失败，不要在调用成功返回前宣称发票已被处理。batch.size、linger.ms、compression.type 等决定批处理和吞吐/等待；Kafka Java 4.0 起 linger.ms 默认5ms，本例显式设置。若输入慢达到 linger 等待才发送，若很快填满 batch 则可提前送；若 broker 过载，缓冲还可能等待更久。delivery.timeout.ms 约束总体交付重试，普通网络请求另有 request.timeout.ms；超时并不一定说明 broker 没有追加。生产者发送失败需记录事件 ID 和最终错误，区分明确拒绝与未知结果；不能无限重发。
+
+### 3.2 Key 怎么选 Partition？为什么扩容改变顺序
+
+显式 partition 指定时用该分区；普通 Java 默认策略在非空 key 且未忽略 key 的配置下按序列化 key 的哈希映射到分区；无 key 时可用 sticky/自适应批量选择等策略，不能假定逐条严格 RR。不同语言或自定义 partitioner、序列化可能改变映射。为了演算，假设某 key O42 的非负 hash=13，分区数3，算法为 hash % N，得到 P1。
+
+| 时刻 | 分区数 | 操作 | 结果 |
+| --- | --- | --- | --- |
+| t1 | 3 | O42/v1 | P1 offset 7 |
+| t2 | 3 | O42/v2 | P1 offset 8 |
+| t3 | 4 | 扩分区 | 旧记录不迁移 |
+| t4 | 4 | O42/v3 | P1（13 % 4=1，恰巧不变） |
+| 另一 key O43 hash=14 | 3→4 | 旧事件→新事件 | P2→P2 也不变 |
+| key O44 hash=11 | 3→4 | 旧事件→新事件 | P2→P3，两个分区可独立处理 |
+
+哈希数为教学值，不是 O42/O43/O44 的真实 Murmur2。扩分区不能保证同 key 继续同分区，严格顺序迁移要协调写入、处理旧积压后切换路由，并用业务版本约束跨分区。即使固定分区，同一生产者有保证的发送顺序也不自动排列多个生产者的业务版本：v5 先到 leader、v4 后到时日志为 v5,v4。消费者可按业务语义拒绝旧版本或识别版本缺口；若每个增量必须执行，不能简单丢掉旧版本。
+
+热点：6 个分区，每个单消费者实测上限在此仅假设为200条/s，总流量900/s，但某 key 占500/s且都在 P0，其他5个分区平分400/s，P0 每秒积压300条。不管增加到8消费者或更多分区，单 key 在传统消费组的一条分区仍不能分给多个消费者。若业务允许按订单明细 ID 进一步拆分并独立处理，可将负载分散后按业务规则归并；若必须每账户严格串行，需降低单次处理成本、限制该 key 写入或独立隔离该业务。随机加盐能均衡却破坏原有同 key 顺序。全局顺序需单分区或额外排序协调，代价是吞吐和故障域。
+
+### 3.3 Leader、ISR、acks=all 与最小同步副本
+
+教学拓扑 RF=3（replication.factor）、min.insync.replicas=2，按普通 ISR 模型解释，未启用改变选主/ISR 语义的 Eligible Leader Replicas（ELR）特殊配置。B1 leader，B2、B3 followers；先假定三者 ISR 均在且初始 log end offset=10。发送新消息 E10。
+
+| 时间 | leader LEO | B2 LEO | B3 LEO | ISR | acks=all 结果 |
+| --- | ---: | ---: | ---: | --- | --- |
+| t0 | 10 | 10 | 10 | 1,2,3 | 尚未发送 |
+| t1 | 11 | 10 | 10 | 1,2,3 | 等待复制 |
+| t2 | 11 | 11 | 10 | 1,2,3 | 仍等待 B3，而不是仅达到2就成功 |
+| t3 | 11 | 11 | 11 | 1,2,3 | 满足确认条件 |
+| 变体：B3长期不同步移出 ISR，B1/B2仍同步 | 11 | 11 | 10 | 1,2 | 可在2副本符合条件时成功 |
+| 再变体：只剩1在 ISR | — | — | — | 1 | 新 acks=all 写入不能获得成功确认 |
+
+LEO（Log End Offset）此处指下一条追加位置。High Watermark 是已复制/可见边界（概念上下一条位置，正常 read_uncommitted 也不能读取未达复制可见条件的数据）；事务读还受 LSO 限制。ISR 是满足同步条件的集合，不必每个副本每时刻 LEO 都相等。B3 暂时落后不必立即移出，取决于同步条件、时间和版本。ISR 突然缩水可能在 append 前或后报 NotEnoughReplicas/NotEnoughReplicasAfterAppend 等错误，后者说明无法成功确认而不保证未追加。
+
+- acks=0：不等 broker 应答，客户端无法通过响应得知写入是否成功；面向不可轻易丢失业务不适合。
+- acks=1：leader 本地日志追加后应答，不等待 follower，确认后 leader 崩溃且 follower 未复制时有丢失风险。min.insync.replicas 不使 acks=1 等价于 all。
+- acks=all：等待当前 ISR 都满足相应复制确认且最小 ISR 约束成立；RF=3 并不等于每次必须3个在线。ISR不足不能成功确认要求 all 的写，牺牲写可用性换持久性边界。
+
+这里的复制追加不等同于每次写独立磁盘 fsync；相关故障下仍取决于同步副本、存储、选主策略。避免不安全的非同步副本选主，按独立故障域放副本，评估 RPO（恢复点）和 RTO（恢复时间），并另建归档/备份。错误事件或误删也会传播到副本；复制不是防误操作的备份。
+
+### 3.4 重试、幂等 producer 和顺序
+
+假设 B1 append E10 成功但确认响应丢失，producer 无法根据 timeout 判断 append 是否发生。若禁用幂等且重试同记录，可能追加第二份 E10，offset 分别10和11。若同分区有 A、B 两批同时在途，A失败、B成功、A再重试，则日志可能 B,A。Kafka 4.1 Java producer 幂等模式要求 acks=all、retries>0、max.in.flight.requests.per.connection<=5：Broker 依据 producer ID、epoch、每分区 sequence 等协议状态识别正常重试的已追加批次并维持同 producer/分区顺序。显式启用且配置冲突通常报配置异常；不能在禁用幂等时任意提升并发仍承诺顺序。
+
+若应用重启，新 producer 再次构造同业务 E10 并调用 send，这是新业务层发送，不必是协议重试；仍可能重复，消费者需按 eventId 幂等。即使 producer 顺序正确，消费者并行处理 v4 (2s) 与 v5 (10ms) 时 v5 也先提交业务效果；应按键串行或用版本条件更新，提交水位另看第4节。Kafka 的事务 producer 进一步允许原子写多个 Kafka 分区及消费 offset，但不自动包含外部数据库，详见下节。
 
 ## 4. Consumer Group：并行、广播与再均衡
 
