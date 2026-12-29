@@ -3,11 +3,11 @@
   "path": "05-微服务架构/02-服务通信/05-Schema-Registry、事件版本与兼容性管理.md",
   "base_commit_sha": "854cbb4ff6239440c0c119467fcaab2fbea110cf",
   "base_blob_sha": "f49c1bd32354d96d95178773c29d22b1fa4bc84d",
-  "draft_blob_sha": "09c44c4dadd08f067d1ad4c7454d9ef48ae9885a",
+  "draft_blob_sha": "dd4c228c8d2f3f38decc15cf89e09b91e9367cfa",
   "run_token": "v2-1798572879393-bz68d1thk3e",
   "lease_epoch": 41,
-  "checkpoint_seq": 3,
-  "previous_checkpoint_commit_sha": "4f5c6258e756e1b7e6f067a55eb821522b5fd04b",
+  "checkpoint_seq": 4,
+  "previous_checkpoint_commit_sha": "efd5f0557b05bb10a9d860b0acea60cf74bd317c",
   "knowledge_units": [
     {
       "id": "U1",
@@ -44,19 +44,21 @@
     {
       "id": "U5",
       "title": "迁移、消费者可见性、契约测试与回滚",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "具体迁移 t0-t4、读写者回滚、双发 ack 丢失和去重，历史样本及消费者可见性/CI/Sunset 检查；四个相对链接实时目录验证"
+      ]
     },
     {
       "id": "U6",
       "title": "Upcasting、故障恢复、面试及自测",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "Upcast Python 3.12.16 确定性/缺失/未知版断言通过；分层故障处理、连续面试练习和14个扫雷题；全文13节按原主题与V2自足验收，全部JSON解析、围栏、内部链接、bash -n及三组Python实测通过；外部Registry/真实Avro/Protobuf未运行并标注"
+      ]
     }
   ],
-  "pending_issues": [
-    "U5-U6 尚未完成"
-  ],
-  "next_action": "继续迁移、消费者观察、回滚、upcasting、面试及逐节验收",
-  "final_review": "PENDING"
+  "pending_issues": [],
+  "next_action": "整章验收通过，核验WIP并CAS发布正文及进度",
+  "final_review": "PASSED"
 }
