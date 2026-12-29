@@ -3,11 +3,11 @@
   "path": "05-微服务架构/02-服务通信/03-Kafka-RabbitMQ、Topic、Partition与Consumer-Group.md",
   "base_commit_sha": "e37a923d977fd9991b343b28adb0bd102f88680b",
   "base_blob_sha": "6dc248da5dbe8292492c2db238df6420404509cc",
-  "draft_blob_sha": "83e094a24d5039e7833017c7d0185f86502d518f",
+  "draft_blob_sha": "dd2af2e22e55fa9abf304b593b6c5d5a321451fd",
   "run_token": "v2-1798536450917-vx6n2yb8bd",
   "lease_epoch": 39,
-  "checkpoint_seq": 2,
-  "previous_checkpoint_commit_sha": "92c6d1fa1af686d09abf0bfdb15a0a73a6eef5fb",
+  "checkpoint_seq": 3,
+  "previous_checkpoint_commit_sha": "63ba4cd7de95ee50f45fbdd797af695794e90d60",
   "knowledge_units": [
     {
       "id": "U1",
@@ -28,14 +28,18 @@
     {
       "id": "U3",
       "title": "消费组、分配、位置、再均衡与提交",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "6分区双组、poll/position/commit、崩溃及rebalance时序与事务范围逐段核对，Java 4.1 nextOffsets/API核验"
+      ]
     },
     {
       "id": "U4",
       "title": "RabbitMQ路由、confirm/ack、prefetch及复制",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "Exchange路由表、mandatory/confirm、manual ack/批确认、prefetch和Quorum多数派推演，RabbitMQ 4.1官方核验；Java片段未连接Broker"
+      ]
     },
     {
       "id": "U5",
@@ -51,8 +55,8 @@
     }
   ],
   "pending_issues": [
-    "U3-U6待重写"
+    "U5-U6待重写及全章核验"
   ],
-  "next_action": "完善组再均衡、提交、RabbitMQ及失败边界",
+  "next_action": "完善TTL/DLX、Schema、容量、实验及面试",
   "final_review": "PENDING"
 }

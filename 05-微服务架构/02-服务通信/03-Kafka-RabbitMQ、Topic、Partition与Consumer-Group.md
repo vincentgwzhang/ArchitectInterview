@@ -157,60 +157,239 @@ LEO（Log End Offset）此处指下一条追加位置。High Watermark 是已复
 
 若应用重启，新 producer 再次构造同业务 E10 并调用 send，这是新业务层发送，不必是协议重试；仍可能重复，消费者需按 eventId 幂等。即使 producer 顺序正确，消费者并行处理 v4 (2s) 与 v5 (10ms) 时 v5 也先提交业务效果；应按键串行或用版本条件更新，提交水位另看第4节。Kafka 的事务 producer 进一步允许原子写多个 Kafka 分区及消费 offset，但不自动包含外部数据库，详见下节。
 
-## 4. Consumer Group：并行、广播与再均衡
+## 4. Consumer Group：分配、位置、提交和再均衡
 
-消费组（Consumer Group）代表一个独立处理应用。Kafka 传统分区消费组模型中，一个分区在同一组内同一时刻分配给一个消费者，消费者可负责多个分区；不同组可以独立读取同一 Topic。分析与搜索应使用不同组，搜索内部多个实例使用同一组来分担分区。
+### 4.1 同一 Topic，两组如何互不影响
 
-虚构例子：一个 Topic 有 6 个分区，组内 3 个消费者通常可以各承担约 2 个；增加到 8 个消费者，最多 6 个有分区，其他空闲。分配未必严格平均，处理成本也未必相同。分区数限制的是该模型的分区分配并行度，不是进程内绝对线程数；应用可以并行处理，但必须自行维护顺序与提交安全。Kafka 新版本的其他组模型不应混入此规则，本章聚焦传统 Consumer Group。
+传统 Kafka partition consumer group（使用 subscribe，不包括 Kafka Share Group 等其他模型），组协调器维护成员、分配及 offset 元数据；组内同一个分区在有效分配中最多归一个消费者，消费者可持有多个分区。组内不是按消息逐条平均分配，普通 KafkaConsumer 是非线程安全客户端。
 
-再均衡（Rebalance）在成员或订阅等变化时重新分配分区。它可能造成暂停、重复处理和延迟抖动。长时间处理导致客户端未按要求持续 poll，也可能失去分配。应限制批量、管理处理预算、监控再均衡频率，并在撤销分区时停止接受该分区新工作、协调在途任务与提交。
+设 Topic 6 个分区 P0~P5，Search 组有 A/B/C，Analytics 组有 X/Y，各订阅整个 Topic；一份可能的分配（算法与订阅不同则结果可能不同）：
 
-分区撤销后旧工作线程可能仍在调用数据库，与新消费者同时处理同一业务。仅“提交 offset 失败”不能阻止外部副作用。需要数据库唯一约束、事件去重、业务版本或隔离旧持有者的 fencing 机制；fencing 是让旧工作凭证失效的机制，不能只在日志里标记旧实例已退出。
+| 组 | 消费者 | 分区 |
+| --- | --- | --- |
+| search | A | P0,P1 |
+| search | B | P2,P3 |
+| search | C | P4,P5 |
+| analytics | X | P0,P1,P2 |
+| analytics | Y | P3,P4,P5 |
 
-## 5. Kafka 持久性与处理语义
+P1 的 E42 被 A 用于搜索，X 用于分析。若 A 提交 P1=11、X 提交 P1=6，二者互不影响；服务分别持有自己的处理责任，不能用相同 group.id 实现广播。Search 再加入 D/E/F/G/H，总计8个，最多6个分配到分区，两个空闲；仍允许应用线程池并行但需维护每分区业务顺序及安全提交。若只见 lag 在 P1，扩消费者到超过分区数不能拆 P1 的热点。
 
-复制因子（Replication Factor）表示分区副本数量。同步副本集合（In-Sync Replicas，ISR）跟踪满足相应同步条件的副本；生产者 acks=all 与最小同步副本数 min.insync.replicas 配合，约束成功接受写入的条件。虚构配置复制因子 3、最小 ISR 2 时，ISR 不足 2 会拒绝要求该保证的写入，用写可用性换取持久性边界。它不是每次都等待所有配置副本无条件在线，单独配置 min ISR 也不能替代正确生产者确认配置。
+Consumer Group 的管理可采用 classic 协议（本章推演采用此协议）或 Kafka 4.x 新 consumer 协议，成员、分配、心跳和增量协调细节不同；不把 classic 的客户端 session 参数当新协议的参数。普通 subscribe 通过 poll 触发加入和处理分配；assign(Collection) 手动分配时不参与动态组管理，多个实例手动 assign 同分区可能同时处理并争用提交，必须自己协调。
 
-复制不等于备份。错误删除、错误事件和压缩策略会复制到副本；机房相关故障、磁盘容量和不安全主副本切换策略仍需治理。需要定义恢复点目标和恢复时间目标、独立备份或归档、恢复演练及跨故障域放置，而非只报“有三副本”。
+### 4.2 Position、Committed Offset 和真正业务完成不是同一值
 
-消费者提交的 offset 通常表示下一条待读取的位置。例如处理完 0 到 9 后提交 10。提交不是与业务数据库自动组成事务：
-- 先提交再更新数据库，崩溃可能跳过未完成业务；
-- 先更新数据库再提交，崩溃后可能重新处理，产生重复；
-- 最少一次处理通常选择可靠业务提交后提交进度，并通过幂等消除重复效果。
+假设 P1 的连续可见记录 offset 10,11,12，end offset=13，search 已提交10。
 
-事件 ID 去重记录与本地业务更新应放入同一本地事务。若调用外部支付，去重表不能自动与支付系统原子提交，仍需支付幂等键、权威查询和对账。Kafka 幂等生产者抑制的是相应生产协议中的重复写入，不等于应用重启后用新业务 ID 重发也被去重；Kafka 事务对消费—处理—写回 Kafka 等有明确范围，不能自动覆盖任意外部数据库和邮件。
+| 操作 | 本地 position | broker 持久 group offset | 外部业务 |
+| --- | ---: | ---: | --- |
+| 初始 | 10 | 10 | 10~12 未处理 |
+| poll 返回10,11,12 | 13 | 10 | 尚未更新 |
+| 业务事务完成10 | 13 | 10 | 10完成 |
+| 业务事务完成11 | 13 | 10 | 10,11完成 |
+| commitSync(P1→12) 成功 | 13 | 12 | 12未处理 |
+| 进程崩溃重启 | 12 | 12 | 重新处理12 |
 
-并行批处理提交尤其危险：offset 10 尚未完成，11 已完成，不能提交 12 后让重启跳过 10。应维护每分区连续完成水位，仅越过已可靠处理的连续前缀；失败记录是否阻塞后续、转入重试流后是否允许乱序，必须按业务约束决定。
+提交值表示下次读取位置，不是最后处理的记录。poll 返回数据时 position 已推进，不等于应用完成；enable.auto.commit=true 的周期性提交也不会检查业务事务/线程池结果。若把 poll 的批次交给后台线程，可能提前确认未处理的任务。可靠业务通常关闭自动提交，并在可靠处理之后提交明确的分区位置。
 
-## 6. Schema 演进与重放契约
+Java 4.1 客户端的同步单线程批处理片段（需 Kafka 客户端、已建 Topic 和实现可靠业务的 processInLocalTransaction；本次静态核对，非可直接生产运行应用）：
 
-Schema 是字段、类型及约束，Schema Registry 用于集中登记和校验兼容策略。它通常是配套组件或产品能力，不能假定 Apache Kafka Broker 自动提供同一套 Registry。后向兼容通常关注新读者能否读取旧数据，前向兼容关注旧读者能否读取新数据；具体编码与 Registry 对兼容模式的定义须按实现核对。
+~~~java
+Properties props = new Properties();
+props.put("bootstrap.servers", "localhost:9092");
+props.put("key.deserializer",
+          "org.apache.kafka.common.serialization.StringDeserializer");
+props.put("value.deserializer",
+          "org.apache.kafka.common.serialization.StringDeserializer");
+props.put("group.id", "search");
+props.put("enable.auto.commit", "false");
+props.put("auto.offset.reset", "earliest");
+props.put("max.poll.records", "50");
+props.put("max.poll.interval.ms", "300000");
 
-增加带合理默认值的可选字段通常比删除或改变字段含义更易演进。结构兼容仍不等于语义兼容：金额从“分”改成“元”但类型仍为整数，校验可能通过而业务出错。事件应说明单位、时区、枚举未知值、事件 ID、聚合 ID 和版本。
+try (KafkaConsumer<String,String> c = new KafkaConsumer<>(props)) {
+    c.subscribe(List.of("order-events"));
+    while (true) {
+        ConsumerRecords<String,String> batch =
+                c.poll(Duration.ofMillis(500));
+        for (TopicPartition tp : batch.partitions()) {
+            for (ConsumerRecord<String,String> r : batch.records(tp)) {
+                processInLocalTransaction(r); // 失败抛出，不提交此分区批次
+            }
+            c.commitSync(Map.of(tp, batch.nextOffsets().get(tp)));
+        }
+    }
+}
+~~~
 
-长期重放时运行的是新代码、读取的是旧事件。需要兼容旧 Schema、权限与删除要求，并区分重建投影和重做外部副作用。重放历史订单构建搜索索引通常合理，重新发送所有扣款命令则危险；重放模式要能关闭不应重复的通知和资金动作，并保留审计。
+完整批次处理后 nextOffsets() 包含该批次对应的下一位置/leader epoch 元数据，更稳妥地处理因压缩/事务出现的 offset 空洞。若实际返回[10,12]（11已不存在或不可见），安全连续前缀是这次 fetch 顺序中的已处理记录，不是要求业务等待一个永远不存在的11。没有处理完整批次时，要提交第一条未完成记录的位置而不是盲用 nextOffsets。异常退出后下次从已提交位置重新读，已做业务的记录需幂等；不要 catch 处理失败然后继续提交该分区整个批次。生产需要有限关闭/取消、错误分类和重试预算。
 
-## 7. RabbitMQ：Exchange、Queue、Binding
+auto.offset.reset=earliest、latest、none 影响没有有效已提交 offset（新组或越界）时的选择；并不是每次重启都重置。group.id 改名代表另一个进度空间。可使用 assign+seek、seekToBeginning/seekToEnd 进行受控独立重放；seek 只是移动本地读取位置，不自动提交。CLI（只读诊断，未在 Broker 上运行）：
 
-生产者通常向交换机（Exchange）发布，绑定（Binding）决定记录进入哪些队列（Queue）。Direct 交换机按路由键精确匹配，Topic 交换机按绑定模式匹配，Fanout 交换机广播给绑定队列。RabbitMQ 的 Topic Exchange 是路由规则，不等同 Kafka Topic 的分区日志。
+~~~bash
+kafka-consumer-groups.sh --bootstrap-server localhost:9092 \
+  --describe --group search
+~~~
 
-同一队列的多个消费者通常竞争处理任务；要让通知与审计各收到一份，应为它们创建独立队列并绑定，而不是把两个消费者放进同一队列后期待广播。一个消息匹配多个目标队列时，存储和处理成本也随副本数增长。
+CURRENT-OFFSET 是该组已提交位置，LOG-END-OFFSET 与 LAG 用于估计距离，不能以 LAG=0 判定业务成功。不同指标/隔离级别对可读末端有差异；后续容量部分再算。
 
-常规队列中，可靠消费完成并确认后，消息可以从队列删除，因此历史重放不如保留日志自然。需要长期审计可另存事件或评估 Streams，而不是把所有已处理消息故意保持 unacked。未确认占用资源，连接关闭后还可能重投。
+### 4.3 Rebalance（再均衡）与旧执行者
 
-无法路由的消息必须明确处置。发布确认不自动表示至少一个业务队列收到消息；应用应结合拓扑声明、路由策略及需要时的 mandatory 返回处理，检测“发布成功但没有匹配队列”。更不能把 TCP 写入成功当 Broker 已可靠接受。
+承接初始分配：Search 的 A 持有 P1，已提交10，poll 得到10~12。此时 A 因长时间 DB 阻塞停止 poll，B/C 正常。Classic 组有两个不同的活性约束：
 
-## 8. RabbitMQ Ack、Prefetch 与队列可靠性
+- heartbeat/session.timeout.ms：组协调器在一定时间内收不到成员心跳会判失联；
+- max.poll.interval.ms：即使后台心跳曾正常，应用太久没有再调用 poll 也可能失去成员资格（静态成员 group.instance.id 超时后的移交行为有差异）。
+- max.poll.records：限制每次 poll 返回给应用的记录数，不是 broker fetch/客户端全部缓冲条数的精确上限。若每条处理200ms且单线程每批50条，处理约10s＋提交开销；若每条6s则约300s，达到300000ms预算边界，不应盲设批量过大。
 
-发布确认（Publisher Confirm）是 Broker 向生产者确认接受处理，消费确认（Consumer Acknowledgement）是消费者向 Broker 确认该投递可结束。两者独立：生产者收到 confirm 不代表消费者已经完成业务，消费者 ack 也不证明生产者已经知道发布结果。
+具体时序（假设普通动态成员与实际发生再均衡）：
 
-需要可靠业务处理时选择手动确认，在可靠业务提交后 ack。提交后 ack 丢失或连接断开会重投，所以消费者必须幂等。投递标签（Delivery Tag）属于相应 Channel，不应拿到其他 Channel 确认；并行处理后使用批量确认也可能误确认尚未完成的较早消息，除非维护了安全完成边界。
+~~~text
+t0  A: poll P1 10~12, position=13; committed=10
+t1  A: 10 的 DB 事务完成，尚未提交 Kafka；11 的异步工作阻塞
+t2  超过 max.poll.interval，A 失去 P1；group 新分配 P1 给 B
+t3  B: 从 committed=10 读 10，去重发现已完成；继续 11
+t4  A 的旧后台任务恢复，可能尝试写 11；原 group ownership 已失效
+~~~
 
-Prefetch 限制一定范围内可同时投递而尚未确认的消息数，有助于限制在途量并让工作分配更均衡。具体作用于消费者还是 Channel，要按 RabbitMQ 与客户端配置理解。过小可能让消费者等待网络，过大可能使慢消费者囤积任务、增加内存和恢复重投量。还要限制进程内部队列、并发与消息大小，不能仅设置 prefetch 后继续无界缓存。
+A 的过期组提交可遭 CommitFailedException 等，但无法撤销 A 在数据库、邮件、支付上的外部副作用。应用接收 ConsumerRebalanceListener 的 onPartitionsRevoked 时停止分区新任务、在有界时间内完成/取消在途并提交确知安全的位置；onPartitionsLost 表示已丧失分区，不能假设还能提交。Eager 与 Cooperative（增量协作）分配策略的停顿范围不同，不能承诺无中断。需要对旧执行者使用业务唯一键、版本条件更新或下游授权 epoch fencing，确保过期 worker 即使继续执行也不能破坏数据。
 
-持久消息、耐久队列、复制队列和发布确认承担不同职责，应联合设计。Quorum Queue 以多数派复制机制提供持久复制队列；失去多数派时不能靠少数副本继续承诺相同安全写入。副本数增加也增加存储、复制和恢复成本。RabbitMQ 4.0 起经典镜像队列已移除，不能把旧版 mirrored classic queue 配置作为 4.x 高可用方案；本章以 4.x 基本模型说明，具体功能和默认值按部署小版本核对。
+处理耗时不稳定时可采用一个 poll 线程持有 consumer，分区内有序的有界工作队列，达到容量后 pause(tp)，仍定期 poll 并消费完成通知/协调事件，容量恢复后 resume(tp)。pause 停止该分区后续 poll 交付，不是撤销已返回记录，且仍需处理分配变化。commit/seek/pause 由 consumer 所属线程操作，不跨线程共享。rebalance 后清理已撤销任务状态并重新建立安全位置；不能让旧线程写入新 owner 的内存完成水位。
 
-Connection 是网络连接，Channel 是其上的逻辑通道。复用有助于减少连接成本，但两者都需有界；每条消息新建连接会浪费握手和资源，无限创建 Channel 也会耗尽服务端内存。共享客户端对象的线程安全范围取决于库，应按文档使用，不随意跨线程共享确认状态。
+### 4.4 业务事务和提交：从崩溃窗口推导至少一次
+
+假设 P1 offset10 对应 eventId=E10，业务计数从100加到101。三种时序：
+
+| 处理步骤 | 崩溃点 | 重启结果 |
+| --- | --- | --- |
+| commit offset11 -> DB 从100变101 | 两者之间 | 从11开始，E10 未执行，发生业务丢失 |
+| DB 更新到101 -> commit offset11 | 两者之间 | 从10重读，若无幂等，重复更新到102 |
+| DB 事务内唯一键插入 E10 + 计数更新 -> commit offset11 | 两者之间 | 从10重读，唯一键拒绝重复更新，结果仍101 |
+
+第三种是可恢复的至少一次投递+幂等业务效果，不代表消息只被投递一次。检查去重表和业务更新必须同一数据库事务。若分别提交，崩溃可能写了去重标记但没业务效果，后续重读被误判完成；反过来则重复副作用。外部支付/邮件不可直接并入本地事务：需下游幂等键、权威查询/对账，超出 Broker offset 能力。
+
+并行 offset10耗时2s，11耗时20ms，12耗时10ms。假设11/12都已可靠完成但10未完成，安全 commit 仍为10；如果错误提交13，崩溃就跳过10。10完成后连续安全位置13；维持每分区水位和完成集合，回收已越过前缀。若10/11是同订单的两个增量，再要求业务顺序还要按 key 串行（仅水位保证不跳过，不保证执行顺序）。下一节专章 [消息顺序、重复消费、丢失处理与死信队列](04-消息顺序、重复消费、丢失处理与死信队列.md) 深入恢复设计。
+
+### 4.5 Kafka 事务的精确范围
+
+对于 Kafka input -> 处理 -> Kafka output，可使用事务 producer 把输出记录和消费 group offset 放入同一 Kafka 事务；设置 transactional.id（每个逻辑处理实例稳定且互斥），initTransactions(), beginTransaction(), send(), sendOffsetsToTransaction(offsets, consumer.groupMetadata()), commitTransaction()；消费端 enable.auto.commit=false、isolation.level=read_committed。在异常处理中按 API 区分可重试、可 abort 和 fatal/fencing 错误，不无条件重试 commit 或继续使用旧 producer。
+
+设 input group committed=10，事务 T 读取10并输出 E10'，将待提交 offset11 纳入 T。
+
+- T commit 成功：输出 E10' 变为 committed，组位置11更新；重新启动不应再次从10处理。
+- T abort：read_committed 下游不返回 T 中的输出；group仍10。消费进程本地 position 曾前进，需要 seek 回已提交位置或重建消费者/分配，才能真正重处理；abort 不自动倒带本地状态。
+- 旧实例尚存而相同 transactional.id 的新实例 initTransactions：协调器通过 producer epoch fencing 旧实例的事务能力，不给两个实例同时提交同一事务身份的机会。不同逻辑实例不应共用 ID。
+- 假设输出日志 high watermark=30，open transaction 从 offset25开始，LSO（Last Stable Offset）可能为25：read_committed 只能读到该边界以前（且过滤 aborted 数据），后面已复制的非事务记录也可能暂时等候。read_uncommitted 不做这类事务过滤；长事务会影响可见延迟。
+
+这个模式保证范围内 Kafka 写入及 Kafka offset 的原子结果，并有消费隔离条件。不覆盖独立 SQL、邮件、第三方付款等副作用，不是所有消费者都必然只调用业务一次。事务异常恢复和外部事件发布边界另见 [Transactional Outbox、CDC 与可靠事件发布](../03-分布式数据一致性/03-Transactional-Outbox、CDC与可靠事件发布.md)。
+
+## 5. RabbitMQ：Exchange、Queue、Binding 和路由
+
+RabbitMQ AMQP 0-9-1 的生产者使用 Connection（网络/TCP连接）上的 Channel（逻辑通道）发布。一个 Connection 可复用多个 Channel，避免逐消息握手；Channel 持有独立的投递及 confirm 序号，客户端的线程安全及自动恢复按库约束，避免无限分配或无序共享通道。Exchange 不等于存储队列；binding 指定如何从交换机选择队列。RabbitMQ topic exchange 的 topic 是路由类型，不等同 Kafka Topic。
+
+假设 exchange order-route 类型 topic；三个队列绑定如下：
+
+| 队列 | binding key | 含义 |
+| --- | --- | --- |
+| eu-invoice | invoice.eu.* | 地区 EU 且恰有一个后缀 |
+| audit | invoice.# | invoice 开头，后缀零个或多个单词 |
+| paid | order.paid | 精确的两个单词 |
+
+路由以点分隔单词，* 匹配一个，# 匹配零或多；演算：
+
+| routing key | 已匹配队列 |
+| --- | --- |
+| invoice.eu.created | eu-invoice、audit |
+| invoice.eu.created.retry | audit |
+| invoice | audit |
+| order.paid | paid |
+| invoice.us.request | audit |
+| order.cancelled | 无匹配 |
+
+Direct exchange 使用完整 routing key 与 binding key 相等；以相同的字符串作为 direct binding 时 invoice.eu.* 中 * 只是普通字符。Fanout 忽略 routing key，把消息路由到所有绑定队列。默认 exchange 名字为空字符串，是预声明的 direct 交换机，通过队列名称路由到相应队列。一个消息匹配多个独立队列产生多份处理责任；同一队列 multiple matching bindings 不代表同一队列必须收到多份相同发布（路由目标按队列去重）。如果 eu-invoice 有 C1/C2 两个消费者，它们竞争该队列的一份任务；audit 独立完成。普通先进先出队列也不是严格业务完成顺序：优先级、多消费者并行、重投可改变观察/完成顺序。
+
+Java RabbitMQ client 教学片段（已授权隔离测试 vhost/连接和合法 credentials 为前提，不在真实 Broker 运行；需 amqp-client 5.x）：
+
+~~~java
+// ch 是已打开的 Channel；以下创建持久 topology
+ch.exchangeDeclare("order-route", "topic", true);
+ch.queueDeclare("eu-invoice", true, false, false,
+        Map.of("x-queue-type", "quorum"));
+ch.queueDeclare("audit", true, false, false,
+        Map.of("x-queue-type", "quorum"));
+ch.queueBind("eu-invoice", "order-route", "invoice.eu.*");
+ch.queueBind("audit", "order-route", "invoice.#");
+ch.confirmSelect();   // 该发布 Channel 启用 confirm
+ch.addReturnListener(ret -> {
+    // mandatory 未路由：按 messageId 关联原发送，
+    // 标记 routing failure，不当作业务成功
+    System.err.println("unroutable: " + ret.getProperties().getMessageId());
+});
+AMQP.BasicProperties p = new AMQP.BasicProperties.Builder()
+        .messageId("E42").deliveryMode(2).build();
+ch.basicPublish("order-route", "invoice.eu.created", true,
+        p, "E42".getBytes(StandardCharsets.UTF_8));
+ch.waitForConfirmsOrDie(5000); // 等待本通道未确认发布；不是返回路由结果
+~~~
+
+此处 true 的 publish 参数为 mandatory；它只保证未路由情况由返回机制暴露，不保证所有期望订阅存在（例如 eu-invoice binding 误删，但 audit 仍匹配）。持久声明的属性需要与已有资源一致，否则 Broker 会拒绝不兼容重新声明（例如同名队列不同类型）。确认动作和返回处理需在调用方状态机中统一跟踪 messageId/序号、超时、nack、连接中断；片段只打印 return，不是完整可靠发布器。单靠 waitForConfirmsOrDie 返回正常不能证明路由到了任何队列：对于 mandatory 未路由，Broker 通常先 basic.return 后 producer confirm ack。mandatory=false 且无其他路由可能直接丢弃未路由消息；可配置 Alternate Exchange 做额外路由。不存在的 exchange 则属于协议错误而非普通无匹配返回。
+
+## 6. RabbitMQ 可靠性：Confirm、Ack、Prefetch、Quorum Queue
+
+### 6.1 两个独立的确认方向
+
+~~~text
+发布者 -- publish seq=1, E42 --> 交换机 --> Queue
+发布者 <-- publisher confirm -- Broker  (队列按类型/持久性接受)
+                                             |
+                                          delivery tag=7
+                                             v
+                                          消费者
+                                             |
+                                  DB commit + consumer ack tag=7
+~~~
+
+publisher confirm 由 Broker 回给发布者，consumer ack 则由消费端回给 Broker。没有一个能替代另一个。Confirm 的序号与消费 delivery tag 是不同通道上的编号，不是可跨重试稳定的 eventId。网络 socket write 成功不代表 broker 接收；收到 confirm 不代表业务完成。对持久消息路由到耐久队列，确认取决于对应队列的持久化/复制条件；多个目标须满足相应确认条件。异步 confirm 可用 getNextPublishSeqNo 与 confirm listener 维护未确认发布集合，multiple=true 表示该序号及此前待确认发布范围；不应假设回调严格按发布顺序。超时/断开后未确认发布结果未知，重发同 messageId 仍可能重复；业务去重另做。
+
+### 6.2 basicAck、basicNack、basicReject 的对象和失败窗口
+
+状态表：Q 中初始 M1/M2/M3 均 Ready，C1 订阅使用 manual ack。投递后移入 Unacked，Broker 保留该消息的处理责任直至收到确认。
+
+| 操作 | Ready | Unacked | 结果 |
+| --- | --- | --- | --- |
+| C1 取得 M1(tag=1), M2(tag=2) | M3 | M1,M2 | 尚未结束 |
+| M2 完成，basicAck(2,false) | M3 | M1 | 仅结束 M2 |
+| C1 连接丢失 | M1,M3（顺序不承诺） | 无 | M1 可重投，带 redelivered 提示 |
+| 改为 M2 完成后 basicAck(2,true) | M3 | 无 | 同时确认尚未完成的 M1，有业务丢失风险 |
+
+delivery tag 仅在对应 Channel 有效；另一通道 tag=1 可属于完全不同消息。错通道或重复 ack 会触发 unknown delivery tag 等 channel error。redelivered 是提示而非可靠去重 ID，首次投递也可能是生产端重复发布的同业务事件。
+
+- basicConsume(queue, false, callback, cancelCallback) 的 false 为 autoAck=false；autoAck=true 时 Broker 发出消息即不再等待处理确认，消费者接收/处理前断开可能造成业务丢失。
+- basicAck(tag,false) 确认单条；true 批量确认该通道上<=tag的未确认投递，必须已保证全部完成。
+- basicNack(tag,false,true) 拒绝单条并 requeue，可能立即被再次投递；basicNack(tag,false,false) 不重入原队列，有 DLX 时按规则死信，否则丢弃。basicReject(tag,requeue) 为单条拒绝，不能执行批量。
+- 正常先完成 DB 事件去重及业务原子事务再 ack；DB commit 后 ack 丢失可能重投，业务状态应不变。先 ack 后 commit 则可能跳过。详细用第4节相同 E10 推演即可。
+
+### 6.3 Prefetch 是未确认上限，不等于线程数或总队列长度
+
+RabbitMQ 4.1 AMQP 0-9-1 中 basicQos(2) 默认 per-consumer（global=false）；两个 consumer 各有独立额度。假设 C1 慢、C2 快，初始6条 M1..M6，两个 consumer 均手动 ack，按一种可能的分配：
+
+| 操作 | C1 unacked | C2 unacked | Ready |
+| --- | --- | --- | --- |
+| 初始分配 | M1,M3 | M2,M4 | M5,M6 |
+| C2 完成 M2，ack | M1,M3 | M4,M5（额度释放后补送） | M6 |
+| C2 完成 M4，ack | M1,M3 | M5,M6 | 0 |
+| C1 断连 | 空 | M5,M6 | M1,M3 可重入 |
+
+每次 ack 释放一个信用额度，快消费者可继续拿新任务，慢消费者不会因为已经未确认两个而仍无限获得任务；实际调度顺序由 broker 决定。prefetch=0 表示无限制（产品/队列类型还可能有特定上限），不是零条。prefetch=1000、100个 consumer、平均消息大小1KB 理论上可让约100,000条/100MB 原始正文同时 unacked，还没算客户端解码、对象、复制与应用队列；断连恢复范围也大。过低则在网络延迟下可能使处理 worker 等待，需根据 RTT、处理时长、可用内存估算和测量。Prefetch 只限制未确认，不能提前 ack 后将工作无限堆进本地内存。
+
+若普通队列使用 global QoS，可能形成 Channel 聚合上限；Quorum Queue 不支持此 global prefetch 形式（4.1），用 per-consumer 配置。应用每个 consumer 实际 worker 数量与并发、内部队列应有单独预算。对处理速度差异大的任务，通过有限 prefetch 减少慢 worker 囤积。若要求某 key 顺序，常规竞争消费者不是同 key 分区保证；应显式按业务键路由分片或单活消费者并管理重投/版本条件。
+
+### 6.4 Durable、Persistent、Quorum 与确认不是一件事
+
+Durable 队列/交换机表示其定义能跨 Broker 重启保存（非临时拓扑）；持久消息 deliveryMode=2 表达消息持久要求；经典队列单副本不能因 durable 就变为复制容灾队列。Quorum Queue 用 Raft 多数派复制（4.1 默认应评估的高可用常规队列类型）；Quorum Queue 本身必须耐久，不使用经典镜像队列，镜像经典队列功能自 RabbitMQ 4.0 移除。
+
+设单个 Quorum Queue 有 B1/B2/B3 成员，B1 leader。多数派要求 floor(3/2)+1=2。E42 由 leader 复制，达到多数派并确认后，若 B3 落后/不可用但 B1、B2 仍连通，可以继续；若只剩 B1，则无法形成多数派，不能承诺同样安全写入/消费可用。若旧 leader 隔离，剩余两节点能选 leader 并继续；不能把孤立少数派上的旧状态拿来当权威。5 副本需3个多数派，可承受2成员故障（假设多数派连通），成本是更多存储/网络/恢复工作。与 Kafka ISR ack=all 不同，Quorum Queue 是多数派复制机制，不能把 Kafka 的 min ISR 参数照搬到 RabbitMQ。
+
+选择 Quorum 用于必须可靠完成的任务，配合 durable topology、正确的 producer confirm、manual ack 与幂等、容量监控；瞬态可丢数据或独立重放业务需要不同时可以评估经典队列或 Streams。任何单个设置都不提供任意外部支付 exactly once，也不能把副本当独立备份。
 
 ## 9. TTL、死信、毒消息与失败预算
 
