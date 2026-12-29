@@ -3,23 +3,27 @@
   "path": "05-微服务架构/02-服务通信/04-消息顺序、重复消费、丢失处理与死信队列.md",
   "base_commit_sha": "81aea2486bcf6f62459f9053eae34a1e397d6b87",
   "base_blob_sha": "b8346d03ab19d20e5ae1eb21398932537226b2ed",
-  "draft_blob_sha": "b8346d03ab19d20e5ae1eb21398932537226b2ed",
+  "draft_blob_sha": "d3d57713e9a4466f553ad99003090297249c319c",
   "run_token": "v2-1798554586669-xv00vjy1m8q",
   "lease_epoch": 40,
-  "checkpoint_seq": 1,
-  "previous_checkpoint_commit_sha": null,
+  "checkpoint_seq": 2,
+  "previous_checkpoint_commit_sha": "6d22263dc7c2f1b3f5c3709d21a69aa4d7e83b9b",
   "knowledge_units": [
     {
       "id": "U1",
       "title": "投递语义与端到端持久责任、Outbox",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "逐个状态推演确认前后崩溃；Kafka 4.1 producer/broker 与 RabbitMQ confirm 官方核验；Outbox责任链"
+      ]
     },
     {
       "id": "U2",
       "title": "每实体顺序、版本缺口与连续提交水位",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "分区扩容、并行倒序、版本缺口、提交水位及 rebalance 推演；Kafka 4.1 consumer API 核验"
+      ]
     },
     {
       "id": "U3",
@@ -47,8 +51,8 @@
     }
   ],
   "pending_issues": [
-    "U1-U6待整改"
+    "U3-U6 尚待正文重写及实验"
   ],
-  "next_action": "先重写投递语义和顺序/提交水位，再验证本地幂等实验",
+  "next_action": "本地去重事务、外部副作用及失败恢复",
   "final_review": "PENDING"
 }
