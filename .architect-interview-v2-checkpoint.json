@@ -1,0 +1,54 @@
+{
+  "quality_standard_id": "mechanism-scenario-v2",
+  "path": "05-微服务架构/03-分布式数据一致性/03-Transactional-Outbox、CDC与可靠事件发布.md",
+  "base_commit_sha": "c78a320879e5edc21fa63712a26ecefd3a45e651",
+  "base_blob_sha": "3bedace5840bd9c4e0b8da2d86d4edbd23c9e5b8",
+  "draft_blob_sha": "3bedace5840bd9c4e0b8da2d86d4edbd23c9e5b8",
+  "run_token": "v2-1798626662289-bmjn0s9w8bd",
+  "lease_epoch": 44,
+  "checkpoint_seq": 1,
+  "previous_checkpoint_commit_sha": null,
+  "knowledge_units": [
+    {
+      "id": "U1",
+      "title": "双写、事务发件箱、业务事件与请求幂等",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U2",
+      "title": "轮询认领、租约、故障窗口与 Kafka 确认",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U3",
+      "title": "CDC WAL、LSN/复制槽、快照和 Debezium 路由",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U4",
+      "title": "顺序、幂等消费、毒记录与重放",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U5",
+      "title": "清理、容量、SLO、故障切换、安全演进选型",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U6",
+      "title": "实验、面试、自测及整章复审",
+      "status": "PENDING",
+      "checks": []
+    }
+  ],
+  "pending_issues": [
+    "原文核心机制均待逐节核查；尚未完成V2改写"
+  ],
+  "next_action": "先重写U1-U2",
+  "final_review": "PENDING"
+}
