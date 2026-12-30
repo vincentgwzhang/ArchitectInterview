@@ -1,0 +1,54 @@
+{
+  "quality_standard_id": "mechanism-scenario-v2",
+  "path": "05-微服务架构/03-分布式数据一致性/02-Saga编排、事件协同与补偿事务.md",
+  "base_commit_sha": "2215e6ff180f9e8822c497a8a97c223131052b38",
+  "base_blob_sha": "aaf8a4c0aa9da5f53c13be64455b6ecdd4e09353",
+  "draft_blob_sha": "aaf8a4c0aa9da5f53c13be64455b6ecdd4e09353",
+  "run_token": "v2-1798609016556-7nu1e7gveba",
+  "lease_epoch": 43,
+  "checkpoint_seq": 1,
+  "previous_checkpoint_commit_sha": null,
+  "knowledge_units": [
+    {
+      "id": "U1",
+      "title": "Saga 语义、资源所有权、不变量、隔离与具体正向/取消路径",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U2",
+      "title": "持久编排状态机、消息协议、CAS、并发与可靠恢复",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U3",
+      "title": "Choreography 的事件拓扑、终态责任与混合选型",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U4",
+      "title": "超时、稳定操作键、未知结果、迟到与补偿/pivot",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U5",
+      "title": "版本演进、人工介入、对账、安全、容量与选型",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U6",
+      "title": "可运行实验、面试追问、自测、来源和整章复审",
+      "status": "PENDING",
+      "checks": []
+    }
+  ],
+  "pending_issues": [
+    "原文多处概括，需具体订单协议、状态机、消息/失败推演、版本和实测"
+  ],
+  "next_action": "先重写 U1-U2",
+  "final_review": "PENDING"
+}
