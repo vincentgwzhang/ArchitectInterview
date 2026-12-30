@@ -3,11 +3,11 @@
   "path": "05-微服务架构/03-分布式数据一致性/03-Transactional-Outbox、CDC与可靠事件发布.md",
   "base_commit_sha": "c78a320879e5edc21fa63712a26ecefd3a45e651",
   "base_blob_sha": "3bedace5840bd9c4e0b8da2d86d4edbd23c9e5b8",
-  "draft_blob_sha": "197aa4e4b8e5fe6ba8bbe306b94119cb62761777",
+  "draft_blob_sha": "79a7b950245e4e5f76f2274bb5b3de53e19daa66",
   "run_token": "v2-1798626662289-bmjn0s9w8bd",
   "lease_epoch": 44,
-  "checkpoint_seq": 3,
-  "previous_checkpoint_commit_sha": "fe7e1ed78609b77363d807e9aad91a1f67000eee",
+  "checkpoint_seq": 4,
+  "previous_checkpoint_commit_sha": "6950ddac955dad2e1d711294431a844a86bb4f9e",
   "knowledge_units": [
     {
       "id": "U1",
@@ -44,19 +44,21 @@
     {
       "id": "U5",
       "title": "清理、容量、SLO、故障切换、安全演进选型",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "U5 原主题保留：轮询/CDC 清理、分区约束、容量与恢复 200/s→500/s、LSN/Failover/灾备、Schema、权限及选型；PG18 与 Debezium 3.4 一手文档"
+      ]
     },
     {
       "id": "U6",
       "title": "实验、面试、自测及整章复审",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "U6 全文逐节自足性/原主题覆盖/顺序与反例/6组面试追问及14道自测；13组 Markdown 围栏及相对链接、实验代码一致；Python3.12.16 SQLite3.55.0 实际5组断言通过，真实PG/Kafka/CDC未执行明确标注"
+      ]
     }
   ],
-  "pending_issues": [
-    "U5-U6 尚待重写、官方故障切换核验、隔离实验与整章检查"
-  ],
-  "next_action": "清理、容量与恢复 U5；实验及面试 U6",
-  "final_review": "PENDING"
+  "pending_issues": [],
+  "next_action": "WIP整章通过；重新读取默认分支、核验当前 token/epoch、base blob 和 WIP 后原子发布；不得覆盖他人修改",
+  "final_review": "PASSED"
 }

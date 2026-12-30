@@ -37,7 +37,7 @@ HTTP create(K7)
           订阅者自身事务
 ~~~
 
-API 的 201 仅承诺 O7 被持久受理以及发布责任落盘，不承诺库存已经预留。若业务要求在库存确认后才能接受订单，应定义 PENDING 等状态并使用后续业务协调（见同目录 Saga 章节），而不是让 Outbox 假装跨服务 ACID。若动作都在同一个数据库，本地事务通常足够；若通知确实允许丢失，可明确用 best effort（尽力而为）。
+API 的 201 仅承诺 O7 被持久受理以及发布责任落盘，不承诺库存已经预留。若业务要求在库存确认后才能接受订单，应定义 PENDING 等状态并使用后续业务协调（见同目录 [Saga 章节](02-Saga编排、事件协同与补偿事务.md)），而不是让 Outbox 假装跨服务 ACID。若动作都在同一个数据库，本地事务通常足够；若通知确实允许丢失，可明确用 best effort（尽力而为）。
 
 ## 2. 从表、事务和请求键构造稳定的 Integration Event
 
@@ -189,16 +189,16 @@ token 对 DB 状态具有 fencing（隔离旧持有者）效果，但 Broker 并
 
 ### 3.3 Kafka 确认具体是什么（Kafka 4.1）
 
-示例 topic orders，复制因子 3（L 为 leader，F1/F2 为 follower），min.insync.replicas=2，客户端 acks=all、enable.idempotence=true。ISR（In-Sync Replicas）是当前同步副本集合，并不是所有配置副本的固定列表。acks=all 要求全部当前 ISR 确认；ISR 数量小于 min.insync.replicas 时写入不能获得该成功保证。
+示例 topic orders（常规 ISR 模式，未启用改变确认语义的 Eligible Leader Replicas 特性），复制因子 3（L 为 leader，F1/F2 为 follower），min.insync.replicas=2，客户端 acks=all、enable.idempotence=true。ISR（In-Sync Replicas）是当前同步副本集合，并不是所有配置副本的固定列表。acks=all 要求全部当前 ISR 确认；ISR 数量小于 min.insync.replicas 时写入不能获得该成功保证。
 
 - ISR={L,F1,F2}：这条记录复制至当前 ISR 后确认，A 才允许更新 PUBLISHED。异步 send 返回 Future 不是 ACK；客户端仅接受进缓冲区也不是发送成功。需等待成功 callback 或 Future.get，并处理异常、超时未知结果。
 - ISR={L,F1}：F2 落后，仍满足 2；若只剩 L（不满足门槛），请求失败或超时，A 进入重试/租约恢复；不能为了清空积压改 PUBLISHED。
 - 改 acks=1：leader 本地日志接收后即可响应，随后 leader 故障且其未复制记录被新 leader 遗失时可能丢失；不应把它和上述持久接受条件混为一谈。
 - 改 acks=0：不等待服务器确认，更不适合这里的可靠发布语义。
 
-Kafka 幂等 producer 使用 producer ID、epoch、分区序列号识别协议重试；Kafka 4.1 配置要求 acks=all、retries>0、max.in.flight.requests.per.connection<=5（且不与幂等设置冲突），但应用重新调用 send 或新 producer 生命周期中的同一业务事件不自动由 event_id 去重。Kafka transactions 可为 Kafka 内 consume-transform-produce 提供协调的记录和 offsets 提交语义（消费者选择 read_committed），不自动让 PostgreSQL 事务或外部支付加入该事务。详见仓库 Kafka 与消费者专题。
+Kafka 幂等 producer 使用 producer ID、epoch、分区序列号识别协议重试；Kafka 4.1 配置要求 acks=all、retries>0、max.in.flight.requests.per.connection<=5（且不与幂等设置冲突），但应用重新调用 send 或新 producer 生命周期中的同一业务事件不自动由 event_id 去重。Kafka transactions 可为 Kafka 内 consume-transform-produce 提供协调的记录和 offsets 提交语义（消费者选择 read_committed），不自动让 PostgreSQL 事务或外部支付加入该事务。详见 [Kafka 与消费者专题](../02-服务通信/03-Kafka-RabbitMQ、Topic、Partition与Consumer-Group.md)。
 
-官方版本依据：[PostgreSQL 18 SELECT（锁与 SKIP LOCKED）](https://www.postgresql.org/docs/18/sql-select.html)、[Kafka 4.1 Producer Configs](https://kafka.apache.org/41/configuration/producer-configs/)、[Kafka 4.1 Broker Configs](https://kafka.apache.org/41/configuration/broker-configs/)。等价业务模式参考 [AWS Transactional Outbox pattern](https://docs.aws.amazon.com/prescriptive-guidance/latest/cloud-design-patterns/transactional-outbox.html)。
+官方版本依据：[PostgreSQL 18 INSERT（ON CONFLICT）](https://www.postgresql.org/docs/18/sql-insert.html)、[Transaction Isolation](https://www.postgresql.org/docs/18/transaction-iso.html)、[Date/Time Functions](https://www.postgresql.org/docs/18/functions-datetime.html)、[PostgreSQL 18 SELECT（锁与 SKIP LOCKED）](https://www.postgresql.org/docs/18/sql-select.html)、[Kafka 4.1 Producer Configs](https://kafka.apache.org/41/configuration/producer-configs/)、[Kafka 4.1 Broker Configs](https://kafka.apache.org/41/configuration/broker-configs/)。等价业务模式参考 [AWS Transactional Outbox pattern](https://docs.aws.amazon.com/prescriptive-guidance/latest/cloud-design-patterns/transactional-outbox.html)。
 
 ## 4. CDC：理解日志、复制槽、快照，而不是把数据库当消息队列
 
@@ -252,7 +252,7 @@ CREATE TABLE outbox_cdc (
   aggregate_version bigint NOT NULL,
   schema_version integer NOT NULL
 );
--- 在业务事务中写订单 O7 与下面事件。
+-- 在业务事务中写订单 O7 与下面事件（此片段只展示事件 INSERT；建表与 publication 由管理员事先完成）。
 INSERT INTO outbox_cdc VALUES (
   '00000000-0000-4000-8000-000000000007',
   'orders','["T1","O7"]','OrderAccepted',
@@ -292,7 +292,7 @@ transforms.outbox.route.topic.replacement=outbox.event.${routedByValue}
 ~~~text
 一致快照（边界 P）：  E1 --------> snapshot READ E1
 P 后提交 WAL：          E2 ------> stream CREATE E2
-~~~ 
+~~~
 
 Debezium 3.4 snapshot.mode=initial 在无存储 offset 时进行初始快照，扫描可见记录并生成 READ (r) 事件，完成后继续从日志边界传输后续变化。若 E1 先前通过轮询已投递过，快照可能重放；部署时需验证 EventRouter 的快照消息实际转换结果，消费者按 id 幂等。若错误地先 SELECT 到 E1，随后从 E2 之后的最新 WAL 位置启动，E2 不在旧快照又被跳过，产生漏发。snapshot.mode=no_data 不复制现存行，仅从可用的日志位置捕获变化；若老 E1 对应 WAL 已被移除，就没有 E1 的发送保障。initial_only 完成快照后不继续增量，不适用持续发布。when_needed 可在缺少 offset/位置失效时触发快照，但新快照不能复活已被清理的 E7，必须对账。不要在未了解位置与表保留责任时重置 offset 或 slot。具体一致快照、隔离级别、重试及 schema 变化使用部署版本支持的组合，不能任意拼接自制快照+tail WAL。
 
@@ -365,102 +365,256 @@ E8 v2 的 payload amountCents="abc" 不符合 schema；E9 v3 合法。Broker 连
 
 CDC 的 source offset 可能代表批次/事务/位置，不能用“跳一条 offset”想当然解决毒记录，可能漏同批正常记录。先保存源记录和部署配置、准确定位 ID/LSN、broker offset，确认可恢复范围；通过修转换或受控重放，核对业务 ID 和目标消息，避免把连接器 reset 到日志末尾。普通重放仍使用稳定 ID；若确实要重建新 projection，使用隔离的新 consumer_scope、目标存储和完整的数据起点，而非清生产 Inbox 让所有历史支付再执行。
 
-<!-- WIP: 以下原文尾部尚待复审 -->
-## 9. Cleanup、Partition 与恢复窗口
+## 6. Cleanup、容量与恢复：什么时候才可以删除发送责任？
 
-轮询模式常按确认发布状态和保留窗口清理，必须确保没有尚未完成的发送责任。PUBLISHED 的具体定义应是已满足 Broker 持久接受条件，而不是进入本地发送队列。后续消费者仍可能失败，因此 Broker 保留与业务对账不能因为 Outbox 清理而取消。
+### 6.1 轮询与 CDC 采用不同的删除证明
 
-CDC 模式未必存在逐行 published_at，清理可能依据已确认的连接器水位与安全窗口。水位必须代表目标路径的可靠交付边界，不能只看“数据库日志已被读出”。重置连接器后是否需要旧行重新快照，也影响可清理范围。
+轮询表的 PUBLISHED 表示获得了约定的 Broker ACK，不表示所有消费组完成。一个清理批次的教学 SQL：
 
-按时间分区便于整分区归档或删除，但一个旧分区可能仍含未发送毒记录。删除前检查未完成责任、连接器进度、恢复和审计需求；不能因为超过 7 天就机械删除所有事件。留存全部历史也有数据库膨胀、索引和备份成本，应明确可靠归档与期限。
+~~~sql
+WITH expired AS (
+  SELECT event_id FROM outbox
+  WHERE status='PUBLISHED'
+    AND published_at < now() - interval '7 days'
+  ORDER BY published_at,event_id
+  LIMIT 1000 FOR UPDATE SKIP LOCKED
+)
+DELETE FROM outbox o USING expired e
+WHERE o.event_id=e.event_id AND o.status='PUBLISHED'
+RETURNING o.event_id;
+~~~
 
-有些 CDC 连接器会捕获 Outbox 的更新、删除或快照记录，路由器需配置只将适当记录当业务事件，避免清理 DELETE 被消费者误解为“订单被取消”。本文不指定某产品默认处理，部署时必须验证其实际转换行为。
+7 天是假设的操作重放窗口，不是通用最佳值。按小批次提交减少长事务；生产中根据批量耗时、表死元组、autovacuum、复制和查询计划调整。E7 发布 8 天，E8 8 天前创建但 QUARANTINED，E9 发布 2 天：只有 E7 符合上述条件。若依赖 E7 重建已过期的 Kafka 记录，必须另外验证归档责任；不能把“已清理”当作所有订阅者处理成功。Inbox 去重期限也需覆盖可能的历史重放；如果 Kafka 保留 14 天但 Inbox 仅 3 天，第 4 天的重放可能重复扣库存。
 
-## 10. 容量、SLO 与故障切换
+CDC append-only 表普遍没有 published_at。需由系统建立可证明交付的水位：例如保留经确认发布的 event_id 审计/归档，并记录对应数据库源位置、Kafka 目标位置、快照边界，再删除已确认且超过恢复窗口的行。仅看到源端 confirmed_flush_lsn=0/900，不能直接把 created_at < 某时间的整表删除：行时间不等于提交 LSN，长事务和快照会跨时间边界；槽反馈也不能证明所有下游消费。若只有按时间删除策略，应明确保留窗口、失效后恢复来源和对账，并验证截止点之前所有待传事实能够恢复，不要假设读过就安全。删除动作产生 WAL，CDC 转换器必须过滤 cleanup delete（按实际版本/配置集成测试）。slot 所需 WAL 与表行保留是两回事：删除行不会立即消除滞后槽的 WAL，槽失效后被删行也无法靠新快照复活。
 
-虚构估算：业务每秒写入 200 个事件，平均 Payload 2 KB，一小时原始正文约 1.44 GB，按十进制计算。还没计行头、索引、WAL、复制与备份。Broker 故障数小时会把发送积压留在数据库或日志保留里，因此要为故障而非只为正常吞吐规划容量。
+时间分区的另一个约束：PostgreSQL 18 分区表全局 UNIQUE/PK 要包含全部分区键；按 created_at 分区时不能直接假设原 event_id 单列全局唯一约束无改动可用。可选独立未分区 ID registry（同事务写入）或调整分区/幂等设计；先论证身份保证。只在整个旧分区没有未完成责任、迟到记录或重放需求时，才归档/drop 分区；E8 在旧分区会阻止整体删除。不能因 E8 一个失败就删除分区，也不必无期限留全部事件：可以先持久归档并证明责任、维护修复队列。参考 [PostgreSQL 18 Partitioning Limitations](https://www.postgresql.org/docs/18/ddl-partitioning.html#DDL-PARTITIONING-DECLARATIVE-LIMITATIONS)。
 
-旧未发布年龄（Oldest Unpublished Age）比单纯数量更能暴露单条卡住。还需监控待发数量、发布错误率、重试、最老认领年龄、连接器 Lag、日志保留量、毒记录和清理失败。年龄定义要固定起点，created_at 可能早于提交且依数据库时间语义，需说明指标测量范围。
+### 6.2 从基线输入推算积压、追赶时间和容量
 
-受理成功 SLO 与发布完成 SLO 分开。若 API 持续成功而事件延迟已违反库存业务目标，应限流、降低承诺或进入明确恢复，不能用“最终会发”无限接受。Broker 恢复后限速追赶，避免发送与消费者同时打满下游。
+假设平均每秒 200 条，每条 payload 2,000 字节，均匀到达；无发布能力持续 2 小时；恢复后总发布能力每秒 500 条且接收端能跟上。计算采用十进制 GB，不是实测吞吐。
 
-主库故障切换、备份恢复和连接器迁移需要演练共同恢复点。数据库恢复到较早位置而 Broker 已有后续事件，可能形成下游孤立事实；连接器位置来自另一时间点，也可能跳过或重发。制定恢复顺序、事件 ID 与权威业务对账，不能只验证数据库能启动。
+| 项目 | 推导 | 结果 |
+| --- | --- | --- |
+| 1 小时原始 payload | 200 × 2000 × 3600 | 1.44 GB |
+| 2 小时积压 | 200 × 7200 | 1,440,000 条 / 2.88 GB |
+| 恢复净速率 | 500 - 200 | 300 条/s |
+| 理想排空时间 | 1,440,000 / 300 | 4800s = 80 分钟 |
+| 恢复能力改为 200/s | 200 - 200 = 0 | 原积压不会下降 |
+| 恢复能力改为 150/s | 每秒新增 50 | 积压继续增长 |
 
-## 11. 安全、演进与替代方案
+实际容量还要测量行头、JSONB 编码、索引、WAL、表膨胀、物理副本和备份；WAL 含其他表事务，不必与 2.88GB 成比例。假如数据库只有 2GB 可安全使用空间，单纯按 payload 估算已不足以撑过 2 小时。明确 API 是否允许继续受理：若投递 SLO 为 30 秒内到 Kafka，oldest_pending_age=2h 时即使订单 API 99.9% 成功也不满足此目标。业务需选择限流、暂停特定需要及时通知的入口或显式接受更长 SLA，而不能靠忽略告警维持受理成功。恢复限速按最慢下游能力设置；如果库存只能消化 250/s，发布加速到 500/s 只是把积压推到 Kafka；应估算消费保留期和磁盘空间。
 
-发布器和 CDC 账号仅授予所需表、日志及 Topic 权限，日志访问可能暴露大量数据，不能因为“只是复制”就赋予任意权限。Payload、错误日志与隔离记录按敏感等级保护，身份凭证不作为长期事件字段保存。
+SLO（Service Level Objective）针对不同链路分别计量：例如受理成功率；从业务提交到 Kafka ACK 的 p99 与超时比例；从受理到库存可见的时延。created_at 是事务开始附近的代理指标，不能精确替代提交时刻；若使用，指标须注明起点，避免长事务导致误判。至少监控未发布条数/最老年龄、PENDING/IN_FLIGHT/QUARANTINED 各分布、lease 回收与错误、发送 ACK 延迟、Connect source lag/槽 WAL 位差及磁盘、Kafka 消费者 lag、Inbox/修复队列。若 1 个 E8 卡 5 小时而其余 10 万条都正常，数量告警可能沉默，最老年龄和按类型/分片指标可定位。
 
-Schema 演进需同时考虑业务写入、Outbox 表、连接器转换与消费者。新增数据库列不应自动改变公共事件；改变已有字段单位即使编码兼容也会破坏语义。先测试旧记录与新代码、新记录与旧消费者，再灰度发布和验证回滚路径。
+### 6.3 主库切换、槽同步与业务数据时间线
 
-轮询适合规模可控、追求简单且能接受额外查询的团队；CDC 适合已有可靠变更平台、需要更连续传输或减少轮询的环境。CDC 运维、日志保留和权限成本可能超过小业务节省的查询成本，不应只按“先进”选型。2PC 等强协调方案仅在参与资源和业务条件支持时评估；直接尽力发送则只适合明确允许丢失的通知。
+假设 primary P 的 O7/E7 已提交且 Kafka 有 E7；physical standby S 只复制到 E6 前（异步复制）。若直接 promote S，订单 O7 不存在而 Kafka 仍有 E7，即使新的 connector 运行健康，也已形成孤立事实。RPO（Recovery Point Objective，可接受的数据时间损失）必须覆盖订单数据库、源日志、持久 offset 与消息保留的组合，而不能单独规定数据库 RPO。若 S 数据已追到 E7 但没有正确的逻辑槽，随手在新主库创建槽从“现在”开始会跳过旧未发布 E8（若 E8 已在其 WAL 中）。
 
-Outbox 也不是事件溯源（Event Sourcing）的自动实现。事件溯源以事件为权威状态来源，需要完整事件生命周期、重建与版本策略；Outbox 可以是短期传输责任表，清理后仍以业务数据库为权威。混淆二者会让团队错误删除唯一历史证据。
+PostgreSQL 18 支持 failover logical slots；Debezium 3.4 slot.failover=true 用于创建 failover 槽（PG 16 及以前不具备该方式）。配置不是一行就自动无损：主库指定 synchronized_standby_slots 对应物理复制槽，目标 standby 配置槽同步（sync_replication_slots=true），物理复制槽、hot_standby_feedback、primary_conninfo 中必要的数据库连接信息与权限按 PG18 要求配置。同步异步进行，应在切换前验证目标 standby 上目标槽已同步、仍有效且持有必要 WAL；待晋升节点必须达到所需复制进度。用 pg_replication_slots 查 failover/synced/temporary/invalidation_reason/restart_lsn/confirmed_flush_lsn；非临时、synced 且有效才可作为可用候选，仍需比对 connector offsets 与具体故障点。同步位置不同可能重发，事件 ID 不变。强制故障转移无法确保预检查成功时，停用自动发布、对账权威状态、从可靠归档/快照恢复，不盲目复建新槽。旧主库需 fencing，不能双主同时发布同一实体的新业务事实。
 
-## 12. 故障验证与排障
+备份恢复也有同样问题：如果 DB 从 t=120 恢复到 t=100 而 Kafka 已有 t=101..120 的事件，不能把这些 Kafka 事实简单抹去或让重放自动修复。需要冻结流量，确定权威恢复点，按订单 request_key/event_id 检查缺失、孤立事实和消费者结果，补发确认缺的、对错误外部效果作业务补偿，保存修复记录；如果允许重复消费要维持身份一致。验收时演练具体 connector 重启、快照、slot WAL 缺口、主库故障，分别验证数据、消息与业务效果不变量。
 
-至少验证本地提交前后崩溃、Broker 接受后断确认、标记前崩溃、重复认领、租约过期旧线程继续、并发事务反序提交、连接器重启与快照、日志缺口、毒记录、清理竞争及主库切换。每个测试断言业务事实对应持久事件责任和可解释下游结果。
+版本依据：[PostgreSQL 18 Logical Replication Failover](https://www.postgresql.org/docs/18/logical-replication-failover.html)、[Logical Decoding Slot Synchronization](https://www.postgresql.org/docs/18/logicaldecoding-explanation.html)、[Debezium 3.4 PostgreSQL Connector](https://debezium.io/documentation/reference/3.4/connectors/postgresql.html)。未执行真实故障切换。
 
-排障先按业务请求键查订单，再查 Outbox 行或 CDC 位置、发布确认与 Broker 记录，最后查消费者去重和结果。找不到消息可能是未提交、未发、路由到其他 Topic、已过保留期或消费者已确认删除，不能直接归因“Kafka 丢消息”。
+### 6.4 选型、安全、Schema 演进：从机制选择而非技术标签
 
-验证关键不变量：未提交业务不得发布事实，已提交的必发事实不得无责任消失，重复不能多产生效果，允许重放范围内证据可恢复。压测还需看主库延迟、锁、连接、日志和清理成本，而不是只报每秒发出多少条。
+假设服务 A 每秒 5 个事件、目标 3 秒内发布、无现成 CDC 平台：可先用两 worker 短事务轮询、1 秒间隔和有界批量，实测是否满足主库开销与时延。服务 B 每秒 2000 条、已具备由平台维护的 Kafka Connect 及槽监控、低延迟目标：优先评估日志型 CDC，避免频繁轮询更新写放大，但需验证 WAL、恢复、Schema 和 Connector 的能力；若 B 的主库不允许逻辑复制或不能接受槽风险，规模并不自动令 CDC 成为唯一解。对承诺实时原子交易、且所有参与资源真正支持协调式 2PC（two-phase commit，两阶段提交）的场合，可评估协调事务与阻塞/可用性成本；Outbox 适用于业务允许最终完成的发布责任。不是所有 Kafka 与数据库驱动都共享 XA。若通知允许丢失，可省 Outbox；同库变更先用本地事务。
 
-## 13. 面试完整回答与追问
+安全划分：应用角色只 INSERT 本服务 outbox 并更新业务表；轮询角色仅 SELECT/受控 UPDATE/DELETE 必要 Outbox 行；CDC 使用范围尽量窄的 publication 与权限，但逻辑复制接口的权限可能非常敏感，table.include.list 是连接器过滤配置而非独立安全边界。Broker 发布者只获目标 topic 写权限，消费者按 topic、group 限权；不要将登录 Token、凭证或完整个人信息放入可长时间保留和重放的 payload/日志。多租户隔离须校验 tenant 与 key，不能仅相信客户端提供的 tenant 字符串。
 
-### 13.1 Outbox 为什么能解决双写问题？
+Schema 场景：v1 amountCents=1200，v2 直接把同字段改为 amountEUR=12 的语义会让旧消费者误解。先发布兼容的新字段（明示单位和默认值），允许新消费者理解旧消息，再观察旧消费者升级与历史窗口，最后停旧字段；如果必须不兼容，使用新 schema_version、明确转换或不同契约，不能在原 field 名下悄悄改单位。测试新 producer/旧 consumer、旧历史/新 consumer、connector converter、回滚、清理及重放。Schema Registry 的结构兼容检查不能自动发现字段单位变化；内部 ORM 增列与公共 event schema 分离。
 
-回答：“业务变化与事件意图在同一本地事务提交，所以不会出现业务已提交却没有任何待发责任的窗口。后台通过轮询或 CDC 传输，发送失败可恢复。它不把 Broker 加入数据库原子提交，发送成功但进度未保存仍会重复，因此消费者要幂等。”
+Outbox 不是 Event Sourcing（事件溯源）：订单数据库是权威状态，Outbox 仅记录发送责任，可清理；事件溯源把完整事件历史当作权威，重建状态可能需要从起点或已知快照+增量开始，不能用普通 Outbox 清理窗口删除唯一历史。CQRS（Command Query Responsibility Segregation）则将写模型与读取模型按用途分离，也不要求一定使用事件溯源。本章不抢跑其投影建模，详见 [CQRS 与 Event Sourcing](04-CQRS、Event-Sourcing与读写模型分离.md)。补偿和幂等设计详见 [Saga](02-Saga编排、事件协同与补偿事务.md)、[幂等键与一致性校验](05-幂等键、去重表与一致性校验.md)、[Kafka 分区和 Consumer Group](../02-服务通信/03-Kafka-RabbitMQ、Topic、Partition与Consumer-Group.md)。
 
-追问：直接在事务提交后发消息够吗？不够，提交后回调执行前进程可能退出；持久 Outbox 把责任从内存变为可恢复数据。
+## 7. 排障：给定 O7 存在但库存无记录，逐层缩小范围
 
-### 13.2 轮询与 CDC 怎么选？
+| 查找对象 | 若看到的证据 | 下一步 |
+| --- | --- | --- |
+| 业务 tenant+request_key | O7 不存在或事务回滚 | 核对 response/commit 未知结果，不立即补发 OrderAccepted |
+| Outbox E7 | PENDING 且 next_attempt_at 到期 20 min | 查 poll worker 健康、认领 SQL、索引和锁；若 IN_FLIGHT lease 过期，检查接管和旧 token |
+| CDC slot、LSN/connector offset | slot inactive、required WAL 不可读 | 先保留证据和可重建来源、核实快照/offset，不能 reset 到最新 |
+| Broker topic/key/partition/offset | E7 已存在 offset 42、43 | 重复发送有可能正常；验证可靠 ACK 与有效 EventRouter 目标 |
+| consumer group | lag 高 / offset 已过 43 | 查事务错误、rebalance、offset 是否提前提交，核对 Inbox/reservation |
+| consumer 业务状态 | Inbox 有 E7 但 reservation 无 | 检查是否分成两个事务或记录错误；核对权威数据和修复责任 |
 
-回答：“轮询简单可控、方便限速，但增加查询更新和延迟；CDC 读提交日志，适合连续变化传输，却需要日志位置、快照、权限和故障切换治理。二者都可以发布业务写入的稳定 Outbox 事件，按真实规模、目标时延和团队运维能力选择。”
+当 E7 已过 Kafka retention（消息保留期限），日志查询不到并不自动证明从未发送。排查需关联 ID/时间/位置和归档证据，而非只看最终 topic。正常验证应检查：未提交业务无事实、已提交必发意图仍有恢复责任、重复投递无重复本地效果、关键顺序缺口可发现和补齐、允许重放范围内能定位责任。性能测试另外测主库写入/查询 p95、WAL、复制、锁、清理、消费者能力；本章没有生产 benchmark。
 
-追问：CDC 是否天然只发一次？不能假定，崩溃恢复、快照和位置重置可能重发，具体强保证也有实现与配置边界。
+## 8. 隔离可运行实验：原子回滚、租约与重复、Inbox、版本逆序
 
-### 13.3 自增 ID 能否保证事件顺序？
+下面 Python 标准库 SQLite 脚本实际于 2026-12-30 在 Python 3.12.16 / SQLite 3.55.0 执行。仅在内存创建数据，用确定时序模拟崩溃、broker append/ACK 丢失和租约重领；P/I/D 分别表示 PENDING/IN_FLIGHT/PUBLISHED。不是 PostgreSQL SKIP LOCKED 并行锁实验，也不是实际 Kafka、CDC、网络或 failover 集成实验。实验 request_key 只检验同键重复，未模拟请求摘要冲突处理；gap set 只是状态机演示，生产暂存必须持久化。读者可以直接运行 python3 复制下段：
 
-回答：“不能单独保证，它的分配顺序不一定等于事务提交和网络到达顺序，多发布器与重试还会重排。需要同一聚合的权威版本、受控发布调度和消费者条件处理，避免为所有实体强加全局序。”
+~~~python
+import sqlite3
 
-追问：同 Kafka Key 是否够？它不修复到达 Broker 前的版本颠倒，也不约束消费者并行完成顺序。
+# :memory: fixture; process crashes and broker ACK loss are simulated
+db = sqlite3.connect(":memory:")
+db.executescript("""
+CREATE TABLE orders (id TEXT PRIMARY KEY, req TEXT UNIQUE);
+CREATE TABLE outbox (id TEXT PRIMARY KEY, status TEXT,
+                     owner TEXT, lease INTEGER);
+CREATE TABLE inbox (scope TEXT, id TEXT, PRIMARY KEY(scope,id));
+CREATE TABLE effects (counter INTEGER);
+INSERT INTO effects VALUES (0);
+""")
+broker = []
+def create(order, key, event):
+    with db:
+        inserted = db.execute(
+            "INSERT INTO orders VALUES (?,?) ON CONFLICT(req) DO NOTHING",
+            (order, key)).rowcount
+        if inserted:
+            db.execute("INSERT INTO outbox VALUES (?,'P',NULL,NULL)",
+                       (event,))
+    return inserted
 
-### 13.4 Outbox 如何清理才安全？
+assert create("O7","K7","E7") == 1
+assert create("other","K7","E7-new") == 0
+try:
+    create("O8","K8","E7")  # duplicate event causes rollback
+    raise AssertionError("expected constraint failure")
+except sqlite3.IntegrityError:
+    pass
+assert db.execute("SELECT id FROM orders").fetchall() == [("O7",)]
+assert db.execute("SELECT id FROM outbox").fetchall() == [("E7",)]
+print("atomic write + request retry: O7/E7 only")
 
-回答：“先明确可靠发布确认与恢复水位。轮询按已确认状态和窗口清理，CDC 按可靠交付进度及重建需要制定策略。旧分区含未发记录不能直接删除，还要匹配 Broker 保留、备份、审计和对账。清理本身不能产生错误公共事件。”
+def claim(owner, now):
+    with db:
+        return db.execute("""
+          UPDATE outbox SET status='I',owner=?,lease=?
+          WHERE id='E7' AND (status='P' OR (status='I' AND lease<=?))
+        """, (owner, now+30, now)).rowcount
 
-追问：连接器停机很久会怎样？积压可能保留日志并增加存储压力，达到保留边界后还可能需要重建，应监控年龄、日志空间和恢复责任。
+def mark(owner):
+    with db:
+        return db.execute("""
+          UPDATE outbox SET status='D',owner=NULL,lease=NULL
+          WHERE id='E7' AND status='I' AND owner=?
+        """, (owner,)).rowcount
 
-### 13.5 Outbox 是否等于事件溯源？
+assert claim("A",1) == 1
+broker.append("E7")  # broker accepted; ACK lost, A abandoned
+assert claim("B",30) == 0
+assert claim("B",32) == 1
+broker.append("E7")
+assert mark("A") == 0
+assert mark("B") == 1
+assert broker == ["E7","E7"]
+print("lease expiry: two deliveries, stale mark=0, new mark=1")
 
-回答：“不等于。Outbox 通常保存发送责任，权威状态仍在业务表，可以按规则清理；事件溯源把事件作为权威历史，需要完整重建和版本治理。若把短期 Outbox 当唯一事件库却照常清理，会丢失恢复依据。”
+def consume(event, crash=False):
+    with db:
+        n = db.execute("""
+            INSERT INTO inbox VALUES ('inventory',?)
+            ON CONFLICT DO NOTHING
+        """, (event,)).rowcount
+        if n:
+            db.execute("UPDATE effects SET counter=counter+1")
+            if crash:
+                raise RuntimeError("before commit")
+    return n
 
-追问：Payload 只存 ID 可以吗？可以设计引用式通知，但必须承认读取的是当前或有版本约束的资源；不能动态查当前状态后伪造不可变历史事实。
+try:
+    consume(broker[0], crash=True)
+except RuntimeError:
+    pass
+assert db.execute("SELECT counter FROM effects").fetchone()[0] == 0
+assert db.execute("SELECT count(*) FROM inbox").fetchone()[0] == 0
+assert [consume(e) for e in broker] == [1,0]
+assert db.execute("SELECT counter FROM effects").fetchone()[0] == 1
+print("inbox + effects: rollback=0, after two deliveries=1")
 
-## 14. 扫雷自测与完整答案
+version, gap, history = 0, set(), []
+for incoming in [2,1,2]:
+    if incoming > version:
+        gap.add(incoming)
+    while version+1 in gap:
+        version += 1
+        gap.remove(version)
+        history.append(version)
+assert history == [1,2] and not gap
+print("version 2,1,2 -> applied 1,2 once")
 
-1. **先发消息后写库是否消除双写？** 没有，只把遗漏事件风险换成幽灵事实风险，需要原子持久意图。
-2. **Outbox 写失败但订单成功能继续提交吗？** 对必须发布的变化不能，二者应同事务回滚，否则责任空隙仍在。
-3. **Broker 确认丢失后该换新事件 ID 吗？** 不应，未知结果可能实际已接受，保留逻辑 ID 才有利去重。
-4. **租约过期是否停止旧发布器？** 不会强制停止旧线程，需要认领令牌防旧标记、消费者幂等吸收重复。
-5. **进入生产者内存缓冲就能标已发布吗？** 不能，它不等于 Broker 满足持久确认，进程崩溃仍可能丢失。
-6. **Outbox+CDC 是否矛盾？** 不矛盾，Outbox 表达业务事实并原子保存，CDC 负责传输已提交变化。
-7. **先拿自增 ID 的事务一定先发布吗？** 不一定，它可能后提交，多工作者网络完成也可反序。
-8. **CDC 初始扫表后从当前日志末尾开始安全吗？** 不能这样假定，期间变化可能遗漏，需要受支持的一致快照与增量衔接。
-9. **按日期删除旧分区是否总安全？** 不安全，仍可能有未发事件或重建所需数据，要检查进度与保留责任。
-10. **200/s、2KB、1小时正文多少？** 十进制约1.44GB，即200×2,000×3,600字节；实际还需索引日志复制空间。
-11. **CDC 读出日志是否证明下游业务完成？** 不是，读取、Broker接受和消费业务提交是不同阶段，需分别确认。
-12. **删除字段后重放旧事件为何可能失败？** 新代码、Schema或转换配置可能不再理解旧数据，应在允许重放范围内保留解析能力和证据。
+# Negative control: incorrect mark-before-send, then crash
+assert create("O9","K9","E9") == 1
+with db:
+    db.execute("UPDATE outbox SET status='D' WHERE id='E9'")
+# no broker.append("E9")
+assert "E9" not in broker
+assert db.execute("SELECT id FROM outbox WHERE status='P'").fetchall() == []
+print("negative control: E9 falsely marked done and never delivered")
+~~~
 
-## 15. 速记、一手来源与验证边界
+实际输出（所有 assert 通过）：
 
-- 双写顺序无法消除窗口；本地事务同时保存业务与事件意图。
-- 轮询是可恢复认领队列，CDC 是日志传输；Outbox 可以同时配合二者。
-- 发送确认后进度丢失会重复，消费者幂等不可省。
-- 自增 ID 不等于提交序，同键日志也不等于业务执行序。
-- 清理看可靠确认、水位和恢复窗口，旧日期不是删除证明。
-- 监控最老未发年龄、数量、错误、连接器Lag、毒记录、日志和Cleanup。
-- Outbox 不自动提供跨系统恰好一次，也不自动成为事件溯源库。
+~~~text
+atomic write + request retry: O7/E7 only
+lease expiry: two deliveries, stale mark=0, new mark=1
+inbox + effects: rollback=0, after two deliveries=1
+version 2,1,2 -> applied 1,2 once
+negative control: E9 falsely marked done and never delivered
+~~~
 
-一手资料于 2026-12-09 核验：[AWS Transactional Outbox](https://docs.aws.amazon.com/prescriptive-guidance/latest/cloud-design-patterns/transactional-outbox.html)、[PostgreSQL 18 Logical Decoding Concepts](https://www.postgresql.org/docs/18/logicaldecoding-explanation.html)。PostgreSQL 的日志、复制槽与恢复说明限定18文档语境；其他数据库与连接器的快照、offset、故障切换及转换语义需按部署版本核验。AWS 模式说明不应扩大为“所有队列永不丢”或“只靠时间戳就自动全局有序”。
+改变实验：把 mark 的 owner=? 条件删掉，A 接到迟来的 ACK 时可能将 B 的认领提前标记完成（即使 B 尚未确定提交），因此 stale mark=0 的断言失效。将 Inbox 预先独立提交再模拟效果失败，重试会被 Inbox 拦住，效果仍为 0。真实 PostgreSQL/Kafka/Debezium 配置和 SQL 为静态核查、官方版本核验与时序推演；本环境没有 PostgreSQL/Kafka/容器服务，未实际执行真实锁、复制槽、broker 或故障切换。部署前应以两个 PG 连接验证认领互斥、暂停 A 后重取和条件更新；用测试 broker 故障注入/断 ACK、Connect 重启与快照、日志保留边界、隔离修复和切换验证端到端结果。
 
-所有业务与容量参数均为虚构教学假设。已静态核对原知识点全部覆盖、所有正文自足性、1.44GB算术、SQL逻辑与发布恢复窗口、Markdown围栏标题表格链接；未运行SQL、发布器、CDC、Broker、压测或故障实验，不将示例视为生产验证。
+## 9. 面试练习（非公司官方题）及连续追问
+
+### 9.1 API 201 能否声明库存已预留？
+
+**答：**不能。201 的本章契约是 O7 和 E7 同事务持久化；发布器、Kafka、库存消费者仍有独立状态。若库存是业务确认前置，返回受理状态，等库存结果推进 Saga 状态，或不同的强事务方案；不能把 Outbox 当跨服务事务。
+**追问：**DB 提交后服务进程马上退出，为什么仍能发布？E7 是持久记录，不是被进程持有的回调。**再问：**客户端没收到响应如何重试？按同一 tenant+K7 唯一键核对内容并返回 O7；不能生成新请求键，否则可能产生第二个合法订单。
+
+### 9.2 给出 E7 lease A 至 31s，B 在 32s 接管，A 34s 再 ACK；执行结果？
+
+**答：**A/B 都可能向 Broker 发送。A 的 DB 更新带 owner_token=A，B 接管已改为 B，A 影响 0 行。B 收到 ACK 后可 mark，消费者 E7 去重；这不是全链路 exactly-once。
+**追问：**若加 lease_until>now() 能防重复吗？只能拒绝旧/过期 DB 更新，无法撤销早已发出的网络请求；成功但过期会促成重投。**再问：**SKIP LOCKED 能保证顺序吗？不能，它会跳过忙行，B 后认领的记录可能先到达；依据业务版本实现所需顺序。
+
+### 9.3 复制因子=3、ISR=1、min.insync.replicas=2、acks=all，发布者应该做什么？
+
+**答：**不能把本次 send 当持久成功，应处理写失败/超时未知，保持 E7 ID，退避/reclaim。min.insync.replicas 在 acks=all 下要求足够 ISR；改 acks=1 增大单 leader 确认后丢失窗口。
+**追问：**enable.idempotence=true 是否能去掉 Inbox？不能，它处理 Kafka producer 协议重试，不负责新 producer 的重发或外部 DB 效果。**再问：**Kafka transaction 呢？范围在 Kafka 协调资源，PostgreSQL 订单或库存事务不能因配置它就自动加入。
+
+### 9.4 CDC 源位置已达到 0/100，库存为什么还没有结果？
+
+**答：**观察/确认 WAL 位置、持久 Connect offset、Kafka topic/offset、consumer group offset、Inbox/业务结果是不同阶段。需要按 E7 查消息、分组 lag、消费失败、业务提交；不能以 pg_replication_slots 位差小为完成证据。
+**追问：**停机，max_slot_wal_keep_size 截断历史怎么继续？若所需 WAL 不在，不能无损直接续读；保存可用证据、判断旧表记录/归档能否补齐，采用一致快照+增量并对账。**再问：**新主库怎么处理？检查 standby 数据及同步 failover slot、offset 和 WAL 可恢复性，而不是建新槽从当前位置开始。
+
+### 9.5 同 key 记录 v2 在 offset50，v1 在51，如何避免错误状态？
+
+**答：**Kafka 顺序以日志到达为准。若每步效果必须执行，v2 持久暂存，安全转移责任后继续读 v1，应用 v1 后按连续版本应用 v2；重复用 Inbox/已应用版本处理。若直接拒绝 v2 并永远停 50，v1 永远读不到，若无条件覆盖状态则最终倒退。对只关心最新快照型 projection，可用更大版本覆盖，但不能跳过业务增量。
+**追问：**自增 ID、created_at 可替代业务 version 吗？不能，分配时间/事务起始时间≠提交时间，多发布器又会重排。**再问：**如果 v2 毒记录？隔离并保留原证据，暂停对应聚合或维护明确缺口，其他聚合继续，修复后按版本恢复。
+
+### 9.6 轮询、CDC、Event Sourcing 选什么？
+
+**答：**有简单低频发布、无日志平台时先验证有界轮询；高持续吞吐且有可靠日志平台时验证 CDC，特别核算 WAL 和故障恢复。二者都是传输 Outbox，短期传输表不是永久领域历史；只有业务状态由完整事件历史权威重建时才是事件溯源。
+**追问：**记录 8 天前创建能否直接删除？不能；看 PUBLISHED/确认水位、未发隔离记录、重放/审计窗口，且 CDC 清理动作不应被解释为业务取消。**再问：**只存 ID/URL 再读当前订单？适用于明确的当前状态通知或有版本约束的资源引用；v1 事实不能从 v3 当前状态伪造，明确对象生命周期与权限。
+
+## 10. 扫雷自测（答案与理由）
+
+1. **业务和 Outbox 各用一个数据库连接但相同线程，能证明原子吗？**不能。事务上下文而非线程决定提交边界；第二连接独立提交可能留下半份数据。
+2. **HTTP 响应丢失，换 event_id 重试能保证不重复订单吗？**不能。event_id 唯一约束只能识别同一逻辑事件的重复，业务需 tenant+request_key 唯一和请求内容校验。
+3. **事务 T1 分配 ID10，T2 分配 ID11；T2 先提交，轮询会违反数据库规则先读 11 吗？**不会违反。只有提交可见，序列分配≠事务提交；全局 ID 并不保证领域顺序。
+4. **A 成功发 E7 但未 mark，B 认领后再发送 E7 是错误吗？**不一定，至少一次的正常恢复窗口；业务重复由 stable event_id 和 Inbox 吸收。
+5. **只使用队列 ACK，不需要 Inbox？**错误。ACK 是 Broker 接受，不是消费者事务提交；ACK/offset 丢失或重平衡仍会导致重复。
+6. **消费者先 commit offset=43，再处理 42，故障如何？**可能从 43 恢复、永久跳过 42 的效果。应在本地效果事务提交/持久责任转移之后推进连续前缀。
+7. **复制因子 3、ISR 只剩 leader、acks=all/minISR=2 可以标记已发吗？**不能，以该配置无法得到所要求的成功确认；需要保留责任重试。
+8. **CDC 初次扫描表后才读当前最新 LSN，为何可能丢 E2？**E2 在扫描一致视图之外、但已位于开始读取点之前。需一致快照与日志衔接。
+9. **confirmed_flush_lsn 很新是否意味着 restart_lsn 也同位置、库存已完成？**否。restart_lsn 可能因解码需要保留更早 WAL，二者均不是消费者业务结果。
+10. **8 天前分区有 E8 QUARANTINED，7 天保留可 drop 吗？**不能仅依据日期。需证明未发/修复责任已可靠转移、归档或完成。
+11. **200/s、2 KB、1h 是多少？2h 故障恢复能力500/s多久排空？**十进制 1.44 GB/小时；2h 产生 144 万条，净速率300/s，理想80分钟，实际需测。
+12. **删除字段后为什么重放旧 schema 可能失败？**解析代码、SMT 与消费者对字段含义/格式假设不同。维护旧消息可解析策略并测新旧组合；不能将历史 payload 随意改写。
+13. **外部支付成功、本地事务失败，Inbox 是否能自动撤销扣款？**不能。外部操作不在本地事务；固定支付业务幂等键、查询状态、对账补偿。
+14. **主库异步切换后旧 E7 存 Kafka 而 O7 不在新主库，重新快照能消除库存孤立事实吗？**不能。快照只读当前状态，已经执行的下游效果需依据业务权威恢复点对账/补偿。
+
+## 11. 速记
+
+- 原子边界：业务数据 + durable outbox，同事务；提交后网络传输仍独立。
+- 业务 request_key ≠ event_id ≠ attempt token ≠ LSN ≠ Kafka offset。
+- 轮询：短事务认领 → 可靠 ACK → token 条件 mark；先 mark 后 send 是漏发反例。
+- CDC：WAL/slot/publication → consistent snapshot + stream → durable offset；槽滞后有主库空间代价，故障切换要有同步槽及恢复证据。
+- 同键 Kafka 日志顺序 ≠ 业务版本顺序 ≠ 并行执行完成顺序；按版本、持久缺口与隔离恢复。
+- 可靠发布允许重复但不允许无责任丢失；Inbox 与效果同事务，外部副作用另做幂等。
+- 清理看确认、重放窗口与归档，不靠日期或读取 LSN；容量看净排空速率，SLO 分开计量。
+
+一手来源按各机制段落列出，2026-12-30 核验；主要实现版本 PostgreSQL 18、Kafka 4.1、Debezium 3.4。全部业务场景及吞吐数字为教学假设；除第 8 节隔离实验外，其余 SQL、部署配置、负载与真实故障场景未运行，不构成生产性能或可用性保证。
