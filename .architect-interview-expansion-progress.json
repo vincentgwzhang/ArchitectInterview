@@ -2525,16 +2525,7 @@
       "07-AWS云架构/08-成本优化与FinOps/04-Spot、Savings-Plans、Reserved-Instances的组合策略.md",
       "07-AWS云架构/08-成本优化与FinOps/05-单位经济成本、成本异常检测与FinOps文化.md"
     ],
-    "active": {
-      "path": "05-微服务架构/03-分布式数据一致性/02-Saga编排、事件协同与补偿事务.md",
-      "base_commit_sha": "2215e6ff180f9e8822c497a8a97c223131052b38",
-      "base_blob_sha": "aaf8a4c0aa9da5f53c13be64455b6ecdd4e09353",
-      "wip_branch": "architect-interview/v2-wip/031381d85571438a",
-      "run_token": "v2-1798609016556-7nu1e7gveba",
-      "lease_epoch": 43,
-      "lease_until": "2026-12-30T06:05:25.107Z",
-      "last_checkpoint_commit_sha": "c7cbb9a36ce1b712796cec402f5fb314ebdb7edd"
-    },
+    "active": null,
     "lease_epoch": 43,
     "lease_duration_seconds": 900,
     "lease_renew_interval_seconds": 300,
@@ -3742,6 +3733,34 @@
         ],
         "commit_sha": null,
         "checkpoint_commit_sha": "338efcf3b78a305d401ad756af02b07fc215fa71"
+      },
+      "05-微服务架构/03-分布式数据一致性/02-Saga编排、事件协同与补偿事务.md": {
+        "path": "05-微服务架构/03-分布式数据一致性/02-Saga编排、事件协同与补偿事务.md",
+        "status": "REWRITTEN",
+        "quality_standard_id": "mechanism-scenario-v2",
+        "reviewed_at": "2026-12-30T05:50:55.153Z",
+        "base_blob_sha": "aaf8a4c0aa9da5f53c13be64455b6ecdd4e09353",
+        "content_blob_sha": "6cf8b79619e832682ac86366022861a9f1fce1cb",
+        "coverage": [
+          "Saga 语义、资源所有权、不变量、隔离与具体正向/取消路径",
+          "持久编排状态机、消息协议、CAS、并发与可靠恢复",
+          "Choreography 的事件拓扑、终态责任与混合选型",
+          "超时、稳定操作键、未知结果、迟到与补偿/pivot",
+          "版本演进、人工介入、对账、安全、容量与选型",
+          "可运行实验、面试追问、自测、来源和整章复审"
+        ],
+        "checks": [
+          "S42/O42/R42/P42 具体对象、数量金额、6步本地提交、库存守恒、2PC边界、并发库存 SQL+语义锁及过期竞争；PG18 官方核验，SQL未运行",
+          "命令/事件协议、稳定键、持久表、状态/取消门禁、版本CAS、Inbox/Outbox 同事务、崩溃及旧worker fencing；整节静态推演",
+          "同一五步编排/协同拓扑、订阅表、乱序/取消前后到达、关闭墓碑与终态责任；AWS 官方协同模式核验",
+          "外部付款稳定幂等动作ID、超时未知与NOT_FOUND反例、查询/封闭、12秒预算、抖动、持久timer、补偿证据、依赖图与pivot；MS官方补偿模式核验",
+          "运行态v1/v2迁移、rollback/旧timer，AWS Standard StartExecution/版本和Retry/Catch官方API核验；对账表、人工CAS安全、容量/积压算术与架构选择；云示例未运行",
+          "Python 3.12.16 BFS 简化模型96可达状态/1确认/6取消，取消+迟到和闭合断言通过；去掉close guard实测触发AssertionError",
+          "SQLite 3.55.0 两独立连接竞争仅1推进1失配，commit前rollback、commit后重投、取消先胜及Outbox断言通过",
+          "全章10节、7组面试链及20道自测逐节审核；旧主题覆盖、3个仓库相对链接存在、13个围栏平衡、2个JSON示例解析、最终文中2段Python实测；SQL/AWS/真实集成未执行并明确标注"
+        ],
+        "commit_sha": null,
+        "checkpoint_commit_sha": "c7cbb9a36ce1b712796cec402f5fb314ebdb7edd"
       }
     },
     "checkpoint_protocol": {
