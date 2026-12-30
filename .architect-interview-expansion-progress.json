@@ -2525,16 +2525,7 @@
       "07-AWS云架构/08-成本优化与FinOps/04-Spot、Savings-Plans、Reserved-Instances的组合策略.md",
       "07-AWS云架构/08-成本优化与FinOps/05-单位经济成本、成本异常检测与FinOps文化.md"
     ],
-    "active": {
-      "path": "05-微服务架构/03-分布式数据一致性/04-CQRS、Event-Sourcing与读写模型分离.md",
-      "base_commit_sha": "244705fd9fed22e3068c4dc7fdbd165f85fc6505",
-      "base_blob_sha": "6d9129725f75050dacc342712faa3a9fd28bb56a",
-      "wip_branch": "architect-interview/v2-wip/8440226506b46434",
-      "run_token": "v2-1798644586961-skp3r8i4aif",
-      "lease_epoch": 45,
-      "lease_until": "2026-12-30T15:59:41.477Z",
-      "last_checkpoint_commit_sha": "49076e89f3990389bbbdc4c1f53b6e5064ddbab2"
-    },
+    "active": null,
     "lease_epoch": 45,
     "lease_duration_seconds": 900,
     "lease_renew_interval_seconds": 300,
@@ -3796,6 +3787,32 @@
         ],
         "commit_sha": null,
         "checkpoint_commit_sha": "fc93da63ae0b8cb8ee1218253f61bd2f9f3349a7"
+      },
+      "05-微服务架构/03-分布式数据一致性/04-CQRS、Event-Sourcing与读写模型分离.md": {
+        "path": "05-微服务架构/03-分布式数据一致性/04-CQRS、Event-Sourcing与读写模型分离.md",
+        "status": "REWRITTEN",
+        "quality_standard_id": "mechanism-scenario-v2",
+        "reviewed_at": "2026-12-30T15:45:23.175Z",
+        "base_blob_sha": "6d9129725f75050dacc342712faa3a9fd28bb56a",
+        "content_blob_sha": "1839fd6ef36f07a7c65df54f6530a41fcce8bc31",
+        "coverage": [
+          "CQRS 逻辑/物理模型、业务不变量与读存储选型",
+          "ES 事件流、decide/apply、权威重建及并发原子追加/命令幂等",
+          "发布与投影：连续水位、去重、缺口、读己之写",
+          "Snapshot、Temporal Query、重建与切换的可恢复协议",
+          "事件演进、隐私安全、容量灾备、迁移和工程选型",
+          "隔离实验、面试练习、自测、逐节最终验收"
+        ],
+        "checks": [
+          "原主题 1-2：三项决策、同库 SQL/DTO/并发条件更新、读库延迟、索引和权限取舍；官方 CQRS/PG18",
+          "原主题 3-4：event/stream/fold/decide-apply、可执行 DDL/事务协议、预期版本冲突及重试、命令结果、跨流边界；PG18 静态核验",
+          "原主题 5-6：源位置/流版本/事件身份区别、投影事务、gap buffer 与已接管/已应用水位、重平衡 fencing、读己之写具体预算",
+          "原主题 7-9.1：精确 snapshot/尾部与反例、双时间口径、重建向量/增量追赶/并行切换回退、重放副作用范围",
+          "原主题 9.2-10：明确 schema/upcaster、语义演进与回滚、删除/授权、容量/RPO/RTO、诊断、迁移和退出；Python upcaster 2成功/3拒绝实测",
+          "整章原主题覆盖逐节验收；6组连续面试练习、18道自测与答案、速记、相对链接与围栏/标题核对、算术核验；Python 3.12.16/SQLite3.55.0 实测五组事务/状态断言通过；未运行真实PG/Kafka与灾备，明确标注"
+        ],
+        "commit_sha": null,
+        "checkpoint_commit_sha": "49076e89f3990389bbbdc4c1f53b6e5064ddbab2"
       }
     },
     "checkpoint_protocol": {
