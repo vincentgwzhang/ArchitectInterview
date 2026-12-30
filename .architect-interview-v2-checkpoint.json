@@ -3,11 +3,11 @@
   "path": "05-微服务架构/03-分布式数据一致性/01-分布式事务、2PC与最终一致性.md",
   "base_commit_sha": "06f734cc74e3b0a4c539ae19751de44227c63d9c",
   "base_blob_sha": "420f51d936a5d09b63f0c7762ff24e4a4f437ded",
-  "draft_blob_sha": "4efa63d55df50e9195b478839ac7affe6a1b72dd",
+  "draft_blob_sha": "565a9d3f4b924c637e90cdc2cb2ffc97c7aedde1",
   "run_token": "v2-1798590506933-w28mqi6f5j",
   "lease_epoch": 42,
-  "checkpoint_seq": 2,
-  "previous_checkpoint_commit_sha": "ec8fe4381076efdd0f62d257207e84700979ce2b",
+  "checkpoint_seq": 3,
+  "previous_checkpoint_commit_sha": "0a7d976367da7070a9eb86b2b75c2f65f39b69f3",
   "knowledge_units": [
     {
       "id": "U1",
@@ -28,14 +28,18 @@
     {
       "id": "U3",
       "title": "PostgreSQL 2PC SQL、阻塞与容量运维",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "PostgreSQL18 真实配置/SQL/锁、pg_prepared_xacts/WAL与容量推演，官方文档核验，环境无PostgreSQL未运行SQL"
+      ]
     },
     {
       "id": "U4",
       "title": "最终一致性、局部不变量与订单状态/竞争",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "最终一致性边界、强不变量、Saga/Outbox区别；PostgreSQL READ COMMITTED 条件更新并发推演、重复/释放；待执行 SQLite 等价小实验"
+      ]
     },
     {
       "id": "U5",
@@ -51,8 +55,8 @@
     }
   ],
   "pending_issues": [
-    "U3-U6 待完整整改"
+    "U5-U6 尚未完成，补实验"
   ],
-  "next_action": "下一步 PostgreSQL 实际命令与资源锁、容量；最终一致性权威写约束",
+  "next_action": "订单状态/竞争、SLO、补偿和对账，编写并运行故障/本地事务实验，面试及验收",
   "final_review": "PENDING"
 }
