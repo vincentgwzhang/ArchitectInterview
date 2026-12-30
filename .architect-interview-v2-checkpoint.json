@@ -3,23 +3,27 @@
   "path": "05-微服务架构/03-分布式数据一致性/05-幂等键、去重表与一致性校验.md",
   "base_commit_sha": "50c8c58d32a352860b2ee5f356bd1ee6a2bcd0b1",
   "base_blob_sha": "c2dda3f76431c80c7b182e0c03fb62514c153a02",
-  "draft_blob_sha": "c2dda3f76431c80c7b182e0c03fb62514c153a02",
+  "draft_blob_sha": "5dcb9c8943defec74a165f285815a0ec34fb940a",
   "run_token": "v2-1798662860794-zl6xyuk20lq",
   "lease_epoch": 46,
-  "checkpoint_seq": 1,
-  "previous_checkpoint_commit_sha": null,
+  "checkpoint_seq": 2,
+  "previous_checkpoint_commit_sha": "dd22c2b5cefce13acf2ee79bbf5af033442b98ef",
   "knowledge_units": [
     {
       "id": "U1",
       "title": "业务效果、HTTP语义、幂等键作用域与请求指纹",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "HTTP RFC 9110 §9.2.2；请求/事件/业务 ID 及 scope，hash v1、载荷/权限反例逐项推演"
+      ]
     },
     {
       "id": "U2",
       "title": "同库短事务、并发唯一约束、结果重放",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "PostgreSQL 18 INSERT、READ COMMITTED 官方校验；余额条件与双唯一约束、commit 响应丢失及 savepoint 推演；PG 实例未运行"
+      ]
     },
     {
       "id": "U3",
@@ -53,8 +57,8 @@
     }
   ],
   "pending_issues": [
-    "原文已通读，U1-U7待整改及实验"
+    "U3-U7待整改及实验"
   ],
-  "next_action": "U1-U2：确定操作身份、请求指纹、同库事务并发推演",
+  "next_action": "U3-U4：长任务、外部不确定窗口、Inbox和自然幂等",
   "final_review": "PENDING"
 }
