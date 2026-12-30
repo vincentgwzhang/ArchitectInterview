@@ -1,0 +1,54 @@
+{
+  "quality_standard_id": "mechanism-scenario-v2",
+  "path": "05-微服务架构/03-分布式数据一致性/04-CQRS、Event-Sourcing与读写模型分离.md",
+  "base_commit_sha": "244705fd9fed22e3068c4dc7fdbd165f85fc6505",
+  "base_blob_sha": "6d9129725f75050dacc342712faa3a9fd28bb56a",
+  "draft_blob_sha": "6d9129725f75050dacc342712faa3a9fd28bb56a",
+  "run_token": "v2-1798644586961-skp3r8i4aif",
+  "lease_epoch": 45,
+  "checkpoint_seq": 1,
+  "previous_checkpoint_commit_sha": null,
+  "knowledge_units": [
+    {
+      "id": "U1",
+      "title": "CQRS 逻辑/物理模型、业务不变量与读存储选型",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U2",
+      "title": "ES 事件流、decide/apply、权威重建及并发原子追加/命令幂等",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U3",
+      "title": "发布与投影：连续水位、去重、缺口、读己之写",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U4",
+      "title": "Snapshot、Temporal Query、重建与切换的可恢复协议",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U5",
+      "title": "事件演进、隐私安全、容量灾备、迁移和工程选型",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U6",
+      "title": "隔离实验、面试练习、自测、逐节最终验收",
+      "status": "PENDING",
+      "checks": []
+    }
+  ],
+  "pending_issues": [
+    "原文已通读，U1-U6 需要具体机制及可运行验收"
+  ],
+  "next_action": "U1-U2；其余按原文覆盖继续",
+  "final_review": "PENDING"
+}
