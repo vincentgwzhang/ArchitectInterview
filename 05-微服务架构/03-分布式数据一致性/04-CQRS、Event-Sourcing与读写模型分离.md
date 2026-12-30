@@ -198,75 +198,217 @@ K1=取8000，提交 E8 但响应断开；客户端以相同 tenant/stream/comman
 
 来源：[Microsoft Azure Architecture Center — Event Sourcing](https://learn.microsoft.com/en-us/azure/architecture/patterns/event-sourcing)（事件权威、快照与冲突）；[PostgreSQL 18 SELECT 行锁](https://www.postgresql.org/docs/18/sql-select.html)、[Transaction Isolation](https://www.postgresql.org/docs/18/transaction-iso.html)、[Explicit Locking](https://www.postgresql.org/docs/18/explicit-locking.html)。实际 PG 并发 SQL 未运行，本章末使用 SQLite 独立隔离模拟 CAS 与完整事务。
 
+## 3. 投影不是事实：可靠订阅、处理进度和读己之写
+
+### 3.1 三个成功边界，不要把消息确认当业务提交
+
+~~~text
+command -> event store (authority, committed v8)   -> success to client
+                    |
+        durable subscription / outbox + CDC
+                    |
+                 broker     (accept + offset)
+                    |
+        projection worker -> read DB (view_v8 + checkpoint in same txn)
+                    |
+                query API
+~~~
+
+本章返回 command accepted result 指**权威事件已按持久性契约提交**。若只是把取款命令入队尚未校验，则最多返回 202 Accepted 和 operationId，稍后可查最终拒绝/成功，不可宣称已扣款。提交后直接发送消息会遇到进程崩溃间隙；可靠订阅要从持久可恢复的源位置读取；若使用 Outbox 则与事件同事务持久化发送意图。不同事务数据库之间双写不自动可靠。领域内部事件（可能含恢复字段）不一定等于对外 Integration Event（稳定事实契约）。前一章 [Outbox/CDC](03-Transactional-Outbox、CDC与可靠事件发布.md) 已解释可靠 ACK、租约、故障窗口，本章只关心投影正确处理事实。
+
+源位置、流版本、消息 ID 是三个维度：
+
+| 标识 | 范围 | 能用于什么 | 不能推出什么 |
+| --- | --- | --- | --- |
+| stream_seq=8 | 租户+账户流 | 版本冲突、连续投影 | 全库事务顺序 |
+| event_id=E8 | 逻辑事实 | 重放去重、对账 | 单独不能检查缺失事实 |
+| partition=2, offset=42 | 一个 broker 主题分区 | 恢复该传输日志位置 | 领域版本顺序、其他分区进度 |
+
+PostgreSQL sequence 即使递增，也可能先分配 id10 的事务后提交，id11 先提交并被读到。若订阅只执行 SELECT WHERE id>lastId 并推进到11，会漏后来提交的10；不要把普通自增序列当全局提交水位。应使用有明确持久顺序/提交语义的事件订阅 API、CDC 或发布协议；分区后使用位置向量（vector of positions），不要制造虚假的全局时间。Kafka offset 是分区位置且可有间隙（如事务控制记录等），不是业务事件数量；以下时序假设普通非压缩、无控制记录、连续可见位置以便计算，不将例子当成 Kafka 必须密集的规范。
+
+### 3.2 增量投影：视图、事件身份、已转移责任的位置应共同提交
+
+单个账户视图 balance_view 只需余额、币种和 last_version。初始 A7 已投影到 v7，余额10000分；broker P2 下一条可读位置42，42 为 E8 取8000，43 为重复 E8，44 为 E9 存1500。假设源每个聚合路由至同一分区（稳定 key 由 tenant+stream 构成），一个分区的记录按顺序处理，允许明确控制的重试/换 worker；每个分区 checkpoint 代表已经持久接管的连续前缀。
+
+~~~sql
+-- PostgreSQL 18 教学 schema；同一读模型 generation 使用独立表或 schema
+CREATE TABLE balance_view (
+ tenant_id text NOT NULL, stream_id text NOT NULL,
+ balance_minor bigint NOT NULL, currency text NOT NULL,
+ last_version bigint NOT NULL,
+ PRIMARY KEY(tenant_id,stream_id)
+);
+CREATE TABLE projection_event (
+ tenant_id text NOT NULL, stream_id text NOT NULL,
+ seq bigint NOT NULL, event_id uuid NOT NULL UNIQUE,
+ event_hash text NOT NULL, body jsonb NOT NULL,
+ status text NOT NULL CHECK (status IN ('BUFFERED','APPLIED')),
+ PRIMARY KEY(tenant_id,stream_id,seq)
+);
+CREATE TABLE projection_checkpoint (
+ source_partition integer PRIMARY KEY,
+ next_offset bigint NOT NULL,
+ owner_epoch bigint NOT NULL
+);
+-- 初始 fixture 已处理 v1..v7，保存相应 APPLIED 身份记录，
+-- balance_view(A7)=10000,v7，P2 next_offset=42。
+~~~
+
+每个分区只有当前 owner 获准提交；DB 中 owner_epoch 由受控认领更新，旧 worker 被 fencing（隔离旧持有者）。不能仅依赖 broker rebalance 认为旧线程已停止；旧 worker 即使继续执行也要在投影 DB 的 checkpoint 行锁内比较 epoch。若所有 worker 处理同一分区是严格串行的，SQL+应用分支：
+
+~~~text
+onRecord(p, offset, nextPosition, event, myEpoch):
+  BEGIN (read model DB)
+    lock projection_checkpoint[p] FOR UPDATE
+    require owner_epoch == myEpoch
+    if offset is already before next_offset: ignore (already durable)
+    else require this record belongs to next unprocessed source prefix
+      # 本例 offset == next_offset；真实 Kafka 按实际可见记录顺序处理，
+      # 而不是等待一个不可见的数值 offset。
+      lock or initialize balance_view[tenant,stream]
+      find by event_id and (tenant,stream,seq)
+      if identity already known:
+          require same seq, type/payload hash and stream
+      else:
+          insert projection_event(..., status='BUFFERED')
+      # 只有连续 next stream version 才执行 reducer：
+      while buffered event with seq == view.last_version+1 exists:
+          apply immutable fact to view
+          set status='APPLIED', last_version=event.seq
+      update next_offset=nextPosition
+  COMMIT
+  # 若使用 Kafka group offset，仅在 DB COMMIT 后再提交已持久前缀。
+~~~
+
+读模型第一条开户应初始化为不存在/空态，再处理 AccountOpened 创建合法币种和余额；上面的运行例从已有 v7 开始。所有去重、累计、缓冲、连续版本和源位置在**一个本地事务**内提交，身份冲突（相同 seq 不同 ID/hash）视为数据错误，不当重复照吞。去重字段与消费 scope/generation 一起保存，不能为节省空间直接清掉仍可能重放的身份记录。源码位置 checkpoint 单独由读库持久化（不是 Kafka group offset 参与 DB 原子事务）；重新分配后恢复时从该 DB checkpoint seek/replay，若 Broker 已删除位置而无可靠源则判定不可直接恢复。若同时使用 group offsets，禁用随 poll 自动提前提交，提交值不领先 DB；对并行批处理只提交连续已可靠接管前缀。一条后完成的记录不能让前面的未完成记录失去责任。
+
+为具体原子更新，假设锁内取到应应用的 E8、view.last_version=7：
+
+~~~sql
+-- PostgreSQL SQL 片段，属于上述同一投影事务。
+UPDATE balance_view
+SET balance_minor=balance_minor-8000,last_version=8
+WHERE tenant_id='T1' AND stream_id='A7' AND last_version=7;
+-- 必须返回影响行数 1，才把该已持久 BUFFERED 事件设 APPLIED
+UPDATE projection_event SET status='APPLIED'
+WHERE tenant_id='T1' AND stream_id='A7' AND seq=8 AND status='BUFFERED';
+UPDATE projection_checkpoint SET next_offset=43
+WHERE source_partition=2 AND owner_epoch=10 AND next_offset=42;
+-- 检查影响行数；失败全部回滚。
+~~~
+
+| 时序 | 余额 / last_version | DB checkpoint P2 | 结果 |
+| --- | --- | --- | --- |
+| 初始 | 10000 / 7 | 42 | 尚未处理 E8 |
+| 处理42，SQL 更新余额后崩溃但事务未提交 | 10000 / 7 | 42 | 三项均回滚 |
+| 重读42、事务成功，随后 worker 在 broker commit 前退出 | 2000 / 8 | 43 | DB已接管，重投安全 |
+| 重启从 DB 43 读取；或 broker 42 重投后被 DB checkpoint 拦下 | 2000 / 8 | 43 | 不会再次扣款 |
+| 处理43（新 offset 但相同 E8） | 2000 / 8 | 44 | 身份去重后推进位置 |
+| 处理44，E9 存1500 | 3500 / 9 | 45 | 完成 |
+
+反例：先存 checkpoint=43 后再更新余额，崩溃后恢复从43开始，丢 E8；先把余额减8000并提交、不保存任何去重/版本，重投后再减8000，得 -6000。Kafka producer idempotence/transactions 的范围不是读库事务；即使 broker 不重复，数据库提交结果未知也需上述协议。实际 SQL 未在 PostgreSQL/Kafka 集群运行，末尾隔离实验校验等价状态与事务。
+
+### 3.3 缺口、顺序及两种不同的 watermark
+
+变更输入：P2 offset42 被错误重排成 E9(v9, +1500)，offset43 才是 E8(v8,-8000)。如果把 v9 应用后直接设 last_version=9，此后 v8 当旧事件跳过，余额变 11500（真实应3500）。若一直阻塞在 offset42 等 v8，v8 位于下一个 offset，可能永远无法处理。因此对**每个事实都要应用**的增量投影，可持久暂存缺口并将位置定义为已接管而不是已完成业务：
+
+| 接收记录 | view/version | projection_event | next_offset |
+| --- | --- | --- | --- |
+| 42: v9 | 10000/7 | E9 BUFFERED | 43 |
+| 43: v8 | 应用 E8→2000/v8，再 E9→3500/v9 | E8/E9 APPLIED | 44 |
+| 44: v8 重复 | 3500/9 | E8 已存在同 hash | 45 |
+
+如果 v8 永远不来，checkpoint 可能追平而 view 仍 v7，需监控缺口的最老年龄、按流查权威源补齐。不要把 BUFFERED 误标 APPLIED；处理异常记录保留 ID、位置、原 payload、错误与责任状态。暂存是持久责任转移，需要额外空间/恢复逻辑；更简单的策略是按聚合顺序发送并从权威 event store 拉缺失版本，不能盲目增 offset 丢事实。消费者内部并行、重试、rebalance 可能破坏完成顺序，固定 key/单分区本身还不够。Kafka 分区机制见 [Kafka 与 Consumer Group](../02-服务通信/03-Kafka-RabbitMQ、Topic、Partition与Consumer-Group.md)。
+
+对完整状态事件（例如 AccountBalanceSnapshot(v9,balance=3500) 包含此 view 所需全部字段）可用版本条件 last_version < incoming_version 覆盖，晚来的 v8 不必回退；这不是对每条 MoneyWithdrawn(amount) 累计的正确算法，也不能用于审计每笔扣款。跨流报表若 P0 next=100、P1 next=200，用 [100,200] 作为传输向量；不能写 max(100,200)=200 再从所有分区200起步，也不能以 A7=v9 证明 B7 已处理。即使走到向量，也必须验证无未解决的相关 BUFFERED/错误事件；跨聚合原子一致报表需要业务结算切点或源/投影的更强一致快照契约。
+
+### 3.4 Read-your-writes：写已成功，但用户下一次 GET 为什么还是旧余额？
+
+假设 t=0 取款提交 A7 到 v8，命令响应含 accountId=A7、streamVersion=8、balanceAfter=2000、operationId=K1。投影仍 v7=10000，t=450ms 才应用 E8。业务接受读延迟 SLO 500ms，但某次网络异常拖到 5000ms。
+
+| 请求策略 | 具体步进（t=30ms GET） | 边界 |
+| --- | --- | --- |
+| 返回命令结果 | 客户端立即展示已接受2000分；GET 可能返回 v7 | 只能解释该次结果，之后别的合法交易可能改变余额 |
+| minimum version（最小版本读取） | GET A7?minVersion=8; wait budget=200ms；到230ms仍 v7，返回同步中 | 不能返回 v7 当新余额、不能当取款失败；到450ms后再查询可得 v8 |
+| 权威查询 fallback | 只对已获授权的 A7 从 event store 恢复到至少 v8 | 成本由长流与 snapshot 决定；不适合全文检索/全体报表 |
+
+Read-your-writes 指会话之后读取至少包含自己确认的写入版本，不要求整套系统 linearizable（线性一致）或所有用户都立即看到它。若客户端允许后续状态 v9，返回3500也是满足 minVersion=8，不是承诺一定仍2000。返回 contract 示例：成功 200 {balanceMinor:3500, version:9, projectionGeneration:"g2"}；仍未达标时 202 {state:"SYNCING", requiredVersion:8, observedVersion:7, retryAfterMs:200}（此处 202 是本应用明确约定的等待状态；HTTP Retry-After 的标准语法不是毫秒，这里是业务字段），或应用定义的明确待同步结果。命令不会因查询等待超时而回滚，不诱导客户换键再扣款。
+
+版本检查与返回数据必须出自同一原子读（比如 SELECT balance_minor,last_version WHERE tenant_id=:tenant AND stream_id=:stream AND last_version>=:minVersion）；不能在 replica A 看 v8 再从落后 B 返回 v7。版本令牌与 tenant/stream/操作语境绑定，服务端校验权限和可接受范围，限制等待时间/并发并用通知或短轮询而不长期持有事务/连接；不能靠客户端传 999999999 占满线程。切换投影代次后，领域流版本仍有意义，但要明确代次/算法兼容，检查新 view 实际版本和状态。授权即时撤销本身不能依赖长时间滞后的读视图，须从当前权威授权/有定义的短租约判断。
+
+## 4. Snapshot、Temporal Query 与 Projection 重建
+
+### 4.1 Snapshot 优化恢复，而非另一份真相
+
+以第二节的 A7 v1..v3 为例，增加 v4 MoneyDeposited 500分、v5 MoneyWithdrawn 1000分：
+
+| 切点 | 余额 |
+| --- | ---: |
+| v1 开户 | 0 |
+| v2 存10000 | 10000 |
+| v3 取3000 | 7000 |
+| v4 存500 | 7500 |
+| v5 取1000 | 6500 |
+
+snapshot(A7,v3,balance=7000,currency=CNY,open=true,schema=1) 恢复时只读 v4/v5，得到6500；从 v3 重放三条（重复扣3000）会得到3500；若从 v5 才开始，漏 v4，得到6000。精确切点与连续尾部是正确性前提。
+
+~~~sql
+CREATE TABLE account_snapshot (
+ tenant_id text NOT NULL, stream_id text NOT NULL,
+ last_event_version bigint NOT NULL,
+ format_version integer NOT NULL,
+ state jsonb NOT NULL,
+ state_checksum text NOT NULL,
+ PRIMARY KEY(tenant_id,stream_id,last_event_version)
+);
+-- 在一致读事务得到当前 head N，取 <=N 的可理解最新快照
+SELECT last_event_version,format_version,state,state_checksum
+FROM account_snapshot WHERE tenant_id=$1 AND stream_id=$2
+  AND last_event_version<=$3
+ORDER BY last_event_version DESC LIMIT 1;
+-- 校验身份、格式、完整性后，在同一快照读 v_snap 之后到 N 的连续事件；
+-- 不选超过目标版本的快照。无有效快照时从头重放。
+~~~
+
+生成快照先固定目标 n（如 head=3），只折叠 1..n，再 INSERT (stream,n,state)；即使生成期间 v4/v5 提交，也不把旧 state 标 v5。校验 checksum 防止存储损坏，但错误 reducer 也能产生匹配 checksum，抽样全量重放校验同版本状态才验证语义。状态格式和事件格式独立。新代码不理解旧 snapshot 格式，从可信较旧 snapshot 或完整事件回放；若历史已经删，则它不再是可丢的缓存，而成为恢复所必需的权威根，必须纳入备份、校验、审计和历史恢复范围。
+
+性能计算示例（非基准）：长流 head=1030，snapshot=1000，尾部30条，重放工作量从1030降到30，加快照读取/解码；若每事件平均成本 c、snapshot I/O 成本 s，近似重放成本为 1030c vs s+30c，只有 s<1000c 才理论节省，实际看缓存、批量与网络。频率用 p95/p99 恢复时间、分布长度、快照写放大及存储测量，不机械每100条；不一定每个流都需要快照。单个聚合快照只保存状态，不含全部交易明细，不能用余额快照重建过去每月收支报表。
+
+### 4.2 Temporal Query：流版本与两条时间线
+
+给定 v1..v3，可以 restoreAtVersion(2) 得10000，不受后续取款影响；v4/v5 已存也不能选 v5 的 snapshot 来回答 v2。按顺序应用事件事实，不能任意按时间戳排序；业务录入时间与实际生效时间可不同。虚构退款例，初始截至12月1日账户报表余额7000分：
+
+| 事件 | seq | effective date（生效） | 业务记录日（当时可知） | 变化 |
+| --- | --- | --- | --- | ---: |
+| RefundReceived | 6 | 12-02 | 12-05 | +2000 |
+| FeeCharged | 7 | 12-03 | 12-06 | -100 |
+
+以简化增量报表、无其他记录为前提：
+- 12月3日当时掌握的信息（截至03日记录切点）：7000；退款/手续费尚未记录。
+- 12月6日重新结算12月3日有效余额（含已录入且 effective≤03日）：7000+2000-100=8900。
+- 按流版本6恢复的账本处理状态：9000；不是按12月2日截断所有事件的“当时已知”。
+
+两条时间线常称 bitemporal（双时间：记录/系统可知、业务有效）。上例只对可加总事实有效；对于开户/关闭等非交换状态转换，不能把有效时间过滤/重排后直接复用聚合 apply；需要业务定义的时态读模型和切点。PG recorded_at 字段若为 INSERT 时间，并不证明记录当时已提交（长事务可跨日）；严格“当时已知”需要定义可证明的已提交日志位置、处理批次或事务可见切点，非仅 timestamp。多流要用明确的全局已提交位置或一致的向量/业务批次，而不是各节点 wall clock（时间戳不保证因果顺序）。若历史从未记录地区，不能凭重放得到交易当时地区；用今天地区是新的统计口径，需要显式标注。
+
+### 4.3 不停机重建：新代次、追增量、证明一致、切换、可回退
+
+需要把 balance_v1 升级为 balance_v2（统一使用最小货币单位，另新增月度计算）。源有 P0、P1 两分区，旧视图在向量 [100,200]，仍在线消费。初始定义每个位置为下一条待处理；假设源历史完整、保留足够，所有已提交历史只有一个可靠订阅协议，按流版本可查。
+
+| 时刻 | v1 serving | v2 新独立读库/代次 | 要核查什么 |
+| --- | --- | --- | --- |
+| T0 | [100,200] | [0,0]，固定 reducer/schema 解释版本 | 从 source origin 开始，历史未截断 |
+| T1 | [110,220] | [100,200] | v2 只追到 T0，不算已追平当前流量 |
+| T2 | [115,225] | [115,225] | 同一可证明切点；核对状态、各流版本、未处理 gap/毒记录 |
+| T3 | [116,226] | [116,226] | 转换读路由到 v2，保留 v1 消费 |
+| T4 | [120,230] | [120,230] | 如新算法出错可回 v1；v1 若停了需先补齐和检查契约 |
+
+源持续写时，简单各库 SELECT 当前余额可能读不同版本；对账需要一致切点上的证据（例如暂时固定 checkpoint、采用快照/版本化状态或专门验证进程）而不是要求系统静止直到全量重放结束。验证每流最后版本、余额/总额、缺口/错误状态、样本业务事实、权限与查询契约。两个消费队列各消费100条并不意味着处理同100条或算法一致；若期待 v2 算法有意改变统计口径，需要预先定义差异和可解释样本。切换通过配置指针/路由原子改变 generation，单次请求读一个代次并返回它；用户持有 minVersion 令牌时不能回退到不满足的副本；确认新代次可提供目标读协议后切流。旧版若停止消费，回退前必须重新追平，不能因还保存旧表直接回退。
+
+Snapshot+tail 也可用于重建，但要求快照恰好覆盖目标结构和源位置、按同一完整边界继续 tail。余额状态快照不能重建交易明细；若用主库快照初始化搜索索引，必须捕获扫描期间的新提交，不可扫描完成后直接从最新位置订阅（遗漏窗口）。若使用独立历史任务与实时任务，先持久化切点，写入同一排序/去重契约或先缓冲实时增量再按顺序交接。重放不调用付款、发邮件、发货；采用纯 reducer + 只授予目标读库权限，禁用外部凭据及网络出口。缺失业务动作独立审核并使用原业务幂等键恢复，不让 replay 自动触发。这与修复投影算法不同于纠正错误领域事实同理。
+
+主要来源： [Azure Event Sourcing — snapshots/replay](https://learn.microsoft.com/en-us/azure/architecture/patterns/event-sourcing)、[PostgreSQL 18 Transaction Isolation](https://www.postgresql.org/docs/18/transaction-iso.html)、[Kafka 4.1 KafkaConsumer API](https://kafka.apache.org/41/javadoc/org/apache/kafka/clients/consumer/KafkaConsumer.html)（分区位置、提交、seek 的产品语义；示例自定义 DB checkpoint 协议）。
+
 <!-- WIP: 以下为尚待复审的原文，非发布稿 -->
-## 五、事件持久化、发布与投影：分别确认成功
-
-### 5.1 成功边界和可靠传播
-
-本文设计中，命令成功意味着权威事件已按持久性契约提交，不意味着所有读视图已更新。若命令先入队而尚未落权威事件，只能返回“已受理”的操作 ID，并提供最终状态查询，不能返回“已扣款”。
-
-事件提交后再直接发消息会出现提交成功但发布失败的窗口。可以读取事件存储的可靠订阅日志，或把发布意图与事件在同一事务内持久化，再由发布器重试。后者是事务发件箱（Transactional Outbox）。若事件存储与发件箱分属不可原子提交的数据库，就不能声称解决了双写。
-
-Broker 确认只说明相应消息系统接受消息；不代表读模型已提交。通常按至少一次投递设计，投影端必须能承受重复。内部领域事件与对外集成事件也可不同：后者只发布稳定业务契约，避免内部恢复字段成为所有消费者的长期依赖。
-
-### 5.2 投影更新、去重与进度要一起提交
-
-增量余额投影不能每次收到取款就减一次。可在读模型数据库的一个事务中检查事件去重记录、更新余额和已处理版本、保存检查点（Checkpoint），成功后才确认消费。检查点是已可靠处理到哪里的恢复位置；先存检查点再更新数据会永久跳过更新，先提交数据但不保存去重则可能重复扣减。
-
-单流增量投影可约定：收到版本 v+1 才应用；v 或更早的重复事件先核对身份并跳过；大于 v+1 表示缺口，暂存或从权威源补齐。不能跳过版本缺口再宣布追平。若事件携带完整状态，允许按版本覆盖可能是另一种算法，但不能把它直接用于增量金额累计。
-
-有序分区也可能因消费者内部并发、重试和重新分配出现完成乱序。分区检查点只能推进到连续完成的位置。跨流报表若需要跨分区水位，应保存位置向量或使用经过定义的全局日志位置，不能拿某一个账户版本作为“全库已更新”的证据。坏事件要保留错误、位置、版本和责任人；跳过它是有损业务决策，不是技术上“恢复正常”。
-
-## 六、读到刚写的数据：选择明确的一致性契约
-
-异步投影意味着最终一致性（Eventual Consistency）：在写入停止、传播恢复且处理逻辑正确时，投影最终趋向权威事实。它没有天然的最大延迟保证，必须监控并设计恢复目标。
-
-虚构场景中，取款提交后返回 accountId、streamVersion=8 和命令结果。界面可立即显示已接受的取款结果，再查询余额。三种常用策略如下：
-
-| 策略 | 怎样工作 | 边界与代价 |
-|---|---|---|
-| 返回命令结果 | 响应给出提交后状态或变化 | 只覆盖该命令语境，不能证明整个报表新鲜 |
-| 最低版本读取 | 查询带 minVersion=8，读侧等到该账户投影至少8 | 有等待上限；超时返回待同步状态，不能无限占用连接 |
-| 临时读权威侧 | 对单个聚合从权威存储恢复读取 | 增加写侧负载，不能用来替代所有搜索查询 |
-
-读己之写（Read-your-writes）是该客户端后续读取至少包含自己已提交写入的保证，不代表所有客户端立即一致。版本令牌需和租户、流、投影代次及权限绑定，不信任客户端伪造的巨大版本来制造无限等待。多副本查询要保证版本检查与返回数据来自一致快照，不能在 A 节点检查水位、去落后的 B 节点读数据。
-
-若同步预算耗尽，应说明“取款已提交，余额视图同步中”，给出查询入口；不能把读模型超时改成“扣款失败”诱导重复提交。安全权限则不宜盲目接受投影延迟：已撤销权限时，应有当前授权校验或明确的短租约失效契约，不能把旧权限副本当永久授权。
-
-## 七、重建 Projection：从可重放到可运营
-
-新增“客户月度收支”视图时，可以用历史事件重建，这要求历史仍完整、事件语义可解释、外部引用可解析。若早期事件从未记录地区，不能凭重放还原“交易发生时地区”；补入当前地区会变成另一个统计口径。
-
-安全重建应使用新的投影代次，例如 balance_v2，避免清空在线读表导致所有请求失败：
-
-1. 固定投影代码和事件解释版本，创建隔离存储，记录起始位置。
-2. 从可覆盖完整历史的位置回放，或从有一致切点的快照起步，并持续追增量。快照切点与增量之间不得有缺口。
-3. 同一日志统一处理历史和实时增量，或设计不会遗漏/双算的交接水位。对重复保持幂等，对缺口停止推进。
-4. 比较每流版本、余额、总额和抽样业务状态；“消费条数相同”不能证明计算正确。
-5. 到达约定水位且延迟达标后，切换读路由。保留旧视图一段验证期及可执行回退计划，再退役旧资源。
-
-重放必须禁用付款、发邮件和发货等外部副作用。投影构建器仅更新目标视图；若确需补执行业务动作，应独立列出缺失操作，审核后以原业务幂等标识恢复，不能靠播放历史“顺便修好”。测试环境也必须隔离凭据与网络出口，避免重放触达生产外部系统。
-
-回退前要确认旧投影仍在消费且足够新；若停止过，先补齐。投影修复不需要改权威事件，但错误事件需要经过业务审核追加纠正事实。两种修复混用会使对账无法解释。
-
-## 八、Snapshot：缩短恢复路径，不改变事实权威
-
-快照（Snapshot）保存某个聚合在流版本 n 时的状态，加载时读取快照再应用 n 之后的事件。它减少长流的恢复延迟，代价是额外写入、存储和版本治理。
-
-快照至少关联 streamId、tenantId、lastEventVersion、快照格式版本和必要校验信息。生成时必须确保状态恰好对应版本 n：可以先恢复到固定 n 后保存，不能一边读取变化中的状态一边用另一个最新版本号标记。恢复时尾部必须从 n+1 开始，重复应用 n 或漏掉 n+1 都会算错余额。
-
-快照内容损坏、来源不匹配或代码不兼容时，丢弃它并从事件恢复；前提是事件仍然可获得。若删除历史、只留快照，它已成为恢复所必需的权威检查点，不再只是可丢缓存，必须重新定义数据保留、备份和审计承诺。
-
-频率应由实测恢复延迟、事件量与存储成本决定，不机械规定“每100条”。例如快照到版本1000，流当前版本1030，只重放后30条；这个算例只说明加载范围，不是性能基准。快照格式升级可以重建，不能因此要求改写原始领域事实。
-
-## 九、历史查询与事件演进：长期成本如何控制
-
-### 9.1 Temporal Query 必须解释“当时”
-
-时间查询（Temporal Query）可按流版本恢复“处理完第 n 个事实时”的状态，也可按已定义的时间切点恢复。但事件发生时间、记录时间与业务生效时间不同：昨天发生的退款今天才录入，按昨天“当时已知”的报表与按昨天“最终归属”的报表会不同。
-
-需要回答两种历史问题时，应保存必要的生效时间与记录信息并明确口径。不同节点的时间戳不保证全局因果顺序；同一聚合按流版本恢复，多聚合历史一致视图需要一致切点或更强的存储契约。单个事件流不能自动提供全公司在任意时刻的原子快照。
-
 ### 9.2 Upcaster、兼容读取与新事件类型
 
 上转换器（Upcaster）在读取旧事件时，把旧格式映射成当前可处理的内存表示，不覆盖原记录。例如 v1 的 amount 本来就明确表示“分”，v2 改名 amountMinor，可以无损映射；若旧事件的币种从未记录且无法从固定业务约束推导，不能随意填 CNY。无法确定应显式隔离并制定业务迁移方案。

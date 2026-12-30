@@ -3,11 +3,11 @@
   "path": "05-微服务架构/03-分布式数据一致性/04-CQRS、Event-Sourcing与读写模型分离.md",
   "base_commit_sha": "244705fd9fed22e3068c4dc7fdbd165f85fc6505",
   "base_blob_sha": "6d9129725f75050dacc342712faa3a9fd28bb56a",
-  "draft_blob_sha": "190a1be4fbc2987de1cb63863bdb69441c68e78c",
+  "draft_blob_sha": "1527fc2732f4c9d4c74fe281b8dafe4614b8d293",
   "run_token": "v2-1798644586961-skp3r8i4aif",
   "lease_epoch": 45,
-  "checkpoint_seq": 2,
-  "previous_checkpoint_commit_sha": "812a249eb98771890e3f5c7790f4e42a23e9e96d",
+  "checkpoint_seq": 3,
+  "previous_checkpoint_commit_sha": "35e4b4a3a8cb41c531c8ea3aace443a36b9f3bf5",
   "knowledge_units": [
     {
       "id": "U1",
@@ -28,14 +28,18 @@
     {
       "id": "U3",
       "title": "发布与投影：连续水位、去重、缺口、读己之写",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "原主题 5-6：源位置/流版本/事件身份区别、投影事务、gap buffer 与已接管/已应用水位、重平衡 fencing、读己之写具体预算"
+      ]
     },
     {
       "id": "U4",
       "title": "Snapshot、Temporal Query、重建与切换的可恢复协议",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "原主题 7-9.1：精确 snapshot/尾部与反例、双时间口径、重建向量/增量追赶/并行切换回退、重放副作用范围"
+      ]
     },
     {
       "id": "U5",
@@ -51,8 +55,8 @@
     }
   ],
   "pending_issues": [
-    "U3-U6 尚待原位重写和实验验证"
+    "U5-U6 待重写/实验、全章正式验收"
   ],
-  "next_action": "下一组 U3-U4：投影、读己之写、Snapshot/Temporal Query、重建",
+  "next_action": "事件演进、安全、灾备、迁移；隔离验证、面试与速记",
   "final_review": "PENDING"
 }
