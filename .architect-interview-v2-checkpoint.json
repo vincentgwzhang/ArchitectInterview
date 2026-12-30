@@ -1,0 +1,60 @@
+{
+  "quality_standard_id": "mechanism-scenario-v2",
+  "path": "05-微服务架构/03-分布式数据一致性/05-幂等键、去重表与一致性校验.md",
+  "base_commit_sha": "50c8c58d32a352860b2ee5f356bd1ee6a2bcd0b1",
+  "base_blob_sha": "c2dda3f76431c80c7b182e0c03fb62514c153a02",
+  "draft_blob_sha": "c2dda3f76431c80c7b182e0c03fb62514c153a02",
+  "run_token": "v2-1798662860794-zl6xyuk20lq",
+  "lease_epoch": 46,
+  "checkpoint_seq": 1,
+  "previous_checkpoint_commit_sha": null,
+  "knowledge_units": [
+    {
+      "id": "U1",
+      "title": "业务效果、HTTP语义、幂等键作用域与请求指纹",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U2",
+      "title": "同库短事务、并发唯一约束、结果重放",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U3",
+      "title": "长任务与外部副作用、UNKNOWN和fencing",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U4",
+      "title": "消费者Inbox、业务唯一身份、自然幂等与乱序",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U5",
+      "title": "留存、重放、灾备和容量",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U6",
+      "title": "对账切点、差异定位、修复闭环",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U7",
+      "title": "实际实验、观测选型、练习及逐节验收",
+      "status": "PENDING",
+      "checks": []
+    }
+  ],
+  "pending_issues": [
+    "原文已通读，U1-U7待整改及实验"
+  ],
+  "next_action": "U1-U2：确定操作身份、请求指纹、同库事务并发推演",
+  "final_review": "PENDING"
+}
