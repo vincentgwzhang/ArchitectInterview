@@ -3,23 +3,27 @@
   "path": "05-微服务架构/03-分布式数据一致性/02-Saga编排、事件协同与补偿事务.md",
   "base_commit_sha": "2215e6ff180f9e8822c497a8a97c223131052b38",
   "base_blob_sha": "aaf8a4c0aa9da5f53c13be64455b6ecdd4e09353",
-  "draft_blob_sha": "aaf8a4c0aa9da5f53c13be64455b6ecdd4e09353",
+  "draft_blob_sha": "0d93ccb8519c50b50bdbe9a94ed07c2b7a823de9",
   "run_token": "v2-1798609016556-7nu1e7gveba",
   "lease_epoch": 43,
-  "checkpoint_seq": 1,
-  "previous_checkpoint_commit_sha": null,
+  "checkpoint_seq": 2,
+  "previous_checkpoint_commit_sha": "3c18d3cd32ab90dacd72bc41db8b2bb5b7d05f5e",
   "knowledge_units": [
     {
       "id": "U1",
       "title": "Saga 语义、资源所有权、不变量、隔离与具体正向/取消路径",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "S42/O42/R42/P42 具体对象、数量金额、6步本地提交、库存守恒、2PC边界、并发库存 SQL+语义锁及过期竞争；PG18 官方核验，SQL未运行"
+      ]
     },
     {
       "id": "U2",
       "title": "持久编排状态机、消息协议、CAS、并发与可靠恢复",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "命令/事件协议、稳定键、持久表、状态/取消门禁、版本CAS、Inbox/Outbox 同事务、崩溃及旧worker fencing；整节静态推演"
+      ]
     },
     {
       "id": "U3",
@@ -47,8 +51,8 @@
     }
   ],
   "pending_issues": [
-    "原文多处概括，需具体订单协议、状态机、消息/失败推演、版本和实测"
+    "待U3协同、U4超时/补偿、U5版本运营、U6实验面试及逐节验收"
   ],
-  "next_action": "先重写 U1-U2",
+  "next_action": "重写协同拓扑和故障补偿",
   "final_review": "PENDING"
 }
