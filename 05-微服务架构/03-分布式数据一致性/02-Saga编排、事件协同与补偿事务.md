@@ -188,82 +188,163 @@ COMMIT;
 
 > 后续 [Transactional Outbox、CDC 与可靠事件发布](03-Transactional-Outbox、CDC与可靠事件发布.md) 详解发布链路，本节只保留 Saga 状态 + 发送意图的原子性和恢复路径。
 
+## 3. Choreography：谁决定下一步？谁知道整个流程已经结束？
+
+### 3.1 相同业务目标，两种控制拓扑
+
+编排（Orchestration）是一个持久控制器主动发每一步命令，事件协同（Choreography）是各领域服务订阅上游事实，按本地策略完成下一动作并发布新事实。两种都可能走消息队列，也都可以有同步 API；是否异步不是区分标准。以下同样使用第 1 节的 S42。事件主题名/消费组为教学协议。
+
+~~~text
+编排：
+Order/Saga --Reserve--> Inventory --Reserved--> Order/Saga
+Order/Saga --Authorize--> Payment --Authorized--> Order/Saga
+Order/Saga --Allocate--> Inventory --Allocated--> Order/Saga
+Order/Saga --Capture--> Payment --Captured--> Order/Saga -> Confirm
+
+协同：
+OrderRequested -> Inventory.Reserve -> InventoryReserved
+InventoryReserved -> Payment.Authorize -> PaymentAuthorized
+PaymentAuthorized -> Inventory.Allocate -> InventoryAllocated
+InventoryAllocated -> Payment.Capture -> PaymentCaptured
+PaymentCaptured -> Order.TryConfirm -> OrderConfirmed
+~~~
+
+Choreography 的每个箭头都需要本地消息消费事务及 Outbox，不能把前一个事件仅当异步 RPC callback。一张可用于设计/测试的订阅表（同一 Saga 事件可扇出给多个 consumer group）：
+
+| 事实 | 核心订阅者与守卫 | 新事实 |
+| --- | --- | --- |
+| OrderRequested(S42,R42,P42,amount,qty) | Inventory：请求合法且不存在同一 reserve 操作 | InventoryReserved 或 InventoryRejected |
+| InventoryReserved(S42,R42,expiresAt) | Payment：按固定意图授权；尚未关闭且 tenant/金额合法 | PaymentAuthorized 或 PaymentDeclined |
+| PaymentAuthorized(S42,P42,A42) | Inventory：用 R42 一次性分配，未过期 | InventoryAllocated 或 AllocationRejected |
+| InventoryAllocated(S42,R42) | Payment：匹配已授权意图，捕获一次 | PaymentCaptured 或 CaptureDeclined |
+| PaymentCaptured(S42,C42,R42) | Order：已有库存分配和付款证据、决议尚未取消 | OrderConfirmed 或 OrderCancelRequested |
+| 任一明确失败 | Order：记录 cancel 决议，发布恢复意图；其他领域观察并关闭/补偿自己的操作 | InventoryClosed/PaymentClosed |
+| OrderConfirmed | Fulfillment 创建 F42，通知、分析独立消费 | FulfillmentAccepted 等 |
+
+Event Type 表示事实，OrderCancelRequested 是 Order 已持久记录取消这一事实，而不是它已经知道所有副作用撤销。事件只携带最少必要业务数据，金额来自受信订单或付款记录。库存绝不能因为收到 PaymentAuthorized 事件就相信事件 payload 中任意一项 sku/qty 并扣库；查 R42 的归属和原请求。
+
+### 3.2 无中央控制并不等于无状态，也不消除取消竞态
+
+**Scenario A：正常事件可能乱序到达同一观察者。** 09:00:00 R42 HELD；09:00:01 PaymentAuthorized；09:00:02 InventoryAllocated；09:00:03 PaymentCaptured。Order 同时订阅 inventory 与 payment 两条结果流，因 topic/重投，Captured 先于 Allocated 到。若 handler 仅订阅 Captured 后立刻写 CONFIRMED，则可能误用不同订单的库存证据。正确做法：按 sagaId+operationId 保存各事实，确认 guard 要求二者属于同一合法意图。先到任何一个，记录但不确认；另一个到达后 CAS 确认。若只信 PaymentCaptured 隐含 allocated，那么 Payment 服务必须严格保证其因果证据、不可变引用及撤回协议；不能凭毫秒时间戳猜因果。
+
+**Scenario B：取消与事件交错。** InventoryReserved 已经发出，用户取消，Order 先记录 CANCEL_REQUESTED；Payment 尚未消费取消事件却已消费 Reserved。此时授权可能成功。仅广播 OrderCancelled 就让 UI 说“无资金影响”是不可靠的；取消消息可能落在另一个分区之后。一个可实现的协同合同如下：
+
+- Order 是取消与确认的唯一判决权威。发布 CancelRequested(S42, decisionVersion) 后确认 guard 永久拒绝这次正向流程。
+- Inventory 在自己的事务里把 R42 关闭并释放未发货量，保存 **关闭墓碑**（Tombstone），拒绝之后迟到 Reserve/Allocate；若已经发生效果，执行补偿后发 InventoryClosed。
+- Payment 本地关闭意图，阻止新 worker 启动授权/捕获；但已交给外部提供方的调用可以迟到。只有在核实所有在途操作获得终定结果、完成撤销/退款、没有后续可执行请求，才发 PaymentClosed。查询暂未找到不是闭合证据（第 4 节）。
+- Order 必须收到两份针对该取消决议的 Closed 证据，或得到等价可证明的无副作用事实，然后才能写 CANCELLED。若一个无法证明，进入人工/待定，不得按“所有监听器都没报错”终结。
+
+如果关闭事件恰好先于初始请求到 Inventory，仍需要创建以 R42 为键的墓碑，而不是因为数据库里无预留记录而忽略；否则迟到 Reserve 会重新占库。若关闭合同需保留 7 天，而 broker 允许 30 天后重放旧命令，墓碑 TTL 过短会产生资源复活，需保留到重放窗口结束或让永久业务 ID 拒绝过期意图。
+
+若加入优惠券、积分、风控和配送 4 个参与者，不能让所有服务随意订阅所有失败事件并相互发布“失败失败”。定义单一判决权威、参与依赖、每条事件的 owner 和终态合约；用因果 ID 和事件版本检查循环。例如 A 每次收到 BUpdated 都写 AUpdated，无状态变化也发；B 又无条件反向发布，形成永不收敛回路。只有有效状态转换才发布新事实，重复事实返回原结果。
+
+### 3.3 选择不是“中心化和去中心化谁更先进”
+
+| 决策维度 | Orchestration | Choreography |
+| --- | --- | --- |
+| 控制流存放在哪里 | S42 状态机、明确待发命令和定时器 | 多个订阅处理器、每个服务本地状态及契约图 |
+| 第四步新增风控 | 编排新增 CheckRisk 并变更流程版本，领域服务仍独立 | 改订阅关系/新事实，旧订阅者可能过早推进，需协调版本 |
+| 资金不明、取消中 | 编排知道待查询操作和补偿清单 | 各参与方解决不明效果，Order 汇总 Closed 证据 |
+| 故障位置 | 控制库、relay、执行器可能瓶颈，需要HA | broker、消费者、各 DB 仍是依赖；没有单一代码路径，复杂追踪 |
+| 团队耦合 | 流程策略显式依赖参与者合约，不应集中领域规则 | 上游事件语义/时间、回放窗口和取消协议也是耦合 |
+
+若需求只是 O42 CONFIRMED 后发送邮件、更新推荐画像、审计记录各自成功，不共同决定订单能否确认，则采用事件扇出（Fan-out）；邮件失败不能自动撤销订单，这组独立副作用不必组成 Saga。核心交易涉及付款不明、取消期限和人工审计，选择可持久编排，外围通知协同，是具体的混合方案。
+
+编排不等于中央服务直接 UPDATE 每个业务库。若将 inventory 价格、库存条件、支付风控都搬进 orchestrator，参与团队每改一个字段都要改中央代码，形成新的分布式单体。按业务流程归属拆控制器；保持资源权威 API 的领域约束。
+
+## 4. Timeout、Retry、Idempotency：网络不提供“没有发生”的证明
+
+### 4.1 对外部副作用分清请求生命周期和真实结果
+
+假定 Payment 服务调用提供方的自定义适配器契约（示意，不冒充厂商现成端点）：
+
+| 方法 | 稳定业务 ID | 可确认的输出 |
+| --- | --- | --- |
+| authorize(P42, amount=6000, currency=EUR, key=Kauth) | Kauth = shop-A:S42:authorize:v1 | AUTHORIZED(A42,expiresAt) 或 DECLINED，或网络 UNKNOWN |
+| capture(P42,A42,6000,key=Kcap) | Kcap = shop-A:S42:capture:v1 | CAPTURED(C42) 或明确失败，或 UNKNOWN |
+| query(P42 或 providerOperationRef, opKind) | 原意图和动作 | 权威状态、金额、引用；NOT_FOUND 是否终定依契约 |
+| void(A42,key=Kvoid) | Kvoid = shop-A:S42:void:v1 | VOIDED 或明确不可撤销，或 UNKNOWN |
+| refund(C42,6000,key=Krefund) | Krefund = shop-A:S42:refund:cancel:v1 | REFUNDED(FR42) 或处理/明确失败/UNKNOWN |
+
+同一 key + 同一参数返回原业务结果或进行同一意图的恢复。同 key 不同金额（6000->7000）必须报冲突，不接受重试修改业务意图。Key 可能有提供方作用域、保留时间、并发复用限制；不得凭本地数据库长期保留 key 推出远端也永久去重。产品不支持幂等/可查询时，额外对账或人工才能限制损失，不能许诺自动 exactly-once。
+
+关键时序：t=2.000 Payment 本地写 operation PENDING，durable commit；t=2.100 发送授权；t=2.150 提供方写 A42 并 commit；t=6.100 本地 HTTP 超时，业务状态应 UNKNOWN；t=6.150 用户取消，Order 记录 CancelRequested。HTTP 超时只说明客户端没在期限内取得结果，TCP 断开/线程取消/任务超时不能回滚 A42。此时：
+
+| 查到的结果 | 取消路径 | 仍愿继续的路径 |
+| --- | --- | --- |
+| AUTHORIZED(A42) | 撤销授权，不再捕获 | 验证 R42 未过期并 Allocate；过期则重新业务决策或撤销 |
+| CAPTURED(C42) | 退款，而非尝试撤销授权 | 校验证据与订单 guard，继续确认 |
+| DECLINED，且协议保证无后续成功 | 无该动作的补偿，释放已持资源 | 结束/替代付款需新业务授权 |
+| NOT_FOUND 或 PENDING，不能保证无在途提交 | 保持取消等待，继续查或用提供方关闭能力 | 查询/按契约同 key 重试 |
+| 查询返回 503 | 仍 UNKNOWN，进入退避和人工时限 | 同左 |
+
+**错误方案**：t=6.100 超时就换 Kauth2 再授权。原 A42 与 A43 可能同存，持卡人额度冻结 EUR120；本地另一个 inbox/trace ID 不能覆盖提供方第二次效果。更糟的是本地先写“授权成功”再发送，若根本没有授权会虚构成功。正确顺序：先持久化意图，外部调用，持久化证据；中间失败用同一意图查询/幂等恢复；不得把远程调用包进数据库事务假设 ROLLBACK 撤销资金。
+
+**更深边界：** 查询 NOT_FOUND 与操作请求同时在网络中，哪怕查询走主库也只说明在查询时未找到。若提供方提供原子 Cancel/Close-if-absent（对 P42/Kauth 建墓碑、保证以后不能新执行，或返回已存在动作结果），可以将未发生变成可证明终态；否则必须按提供方实际接收期限、操作状态及查询能力获得终定证据。此教学协议若缺乏这项保证，就让 CANCEL_REQUESTED/人工挂起，不把猜测当权威。取消后一般不再重发可能产生新业务效果的 authorize；仅查询或关闭。允许同 key 幂等重新调用的条件，不能代替取消后的业务许可。
+
+### 4.2 本地幂等负责本地事务，不负责远端物理副作用
+
+库存 operation 表的唯一约束 (tenant, operation_id) 与请求 hash、结果证据一同存储。处理 Release(R42) 的正确流程：
+
+1. 开启事务，尝试插入 operation Krel，若冲突读取旧 hash、结果；相同请求返回原结果；不同请求拒绝。
+2. 锁 R42 或条件更新只允许 HELD/ALLOCATED 且 owner 匹配且未发货，将状态改 RELEASED；当前已 RELEASED/EXPIRED 则无额度变化，返回实际状态；SHIPPED 则返回不允许。
+3. 根据先前状态将 held 或 allocated 减 qty，available 加 qty，删除/更新相应预留关系（本例保留历史状态）。
+4. 在同事务保存成功证据与 InventoryReleased outbox；提交后 ACK。
+
+例如初始 3/2/0，Krel 第一次 -> 5/0/0；重复 Krel 返回原证据，仍 5/0/0。换一个 messageId 或 delivery attempt 不应变化；甚至另一个错误的新 release operation 若想释放同一个已 RELEASED 的 R42，也必须被资源状态挡住。用 UPDATE inventory SET available=available+2 不看 reservation 状态会在第二次变 7，违反守恒。一前一后同时处理到期和 release 也同理。对于已分配库存，释放只在 Order 取消决议且尚未允许发货时执行；不能拿老 drop 消息冲掉已履约资源。
+
+与外部支付不同，Inventory 可以把所有本地效果与 operation record 一次 commit。Payment 的记录与提供方不在一库，它需要对方 key/query；不能把本地 UNIQUE 当作全链路 exactly-once。详见 [幂等键、去重表与一致性校验](05-幂等键、去重表与一致性校验.md) 的独立主题。
+
+### 4.3 超时预算、重试、调度恢复：改变参数推导结果
+
+Timeout 是一次等待上限；Deadline 是整个业务或恢复阶段不再接受新动作/需要升级的时间。T=0 距授权业务截止还有 12 秒，单次请求最多 4 秒，第一次重试前退避 3 秒，持久化与排队至少预留 1 秒（教学预算）。两次完整请求 + 间隔 4+3+4=11 秒，正好剩 1 秒；第三次即使零退避也不够。若第一次 1 秒返回可重试 503，则剩 11 秒；第二次最迟 t=8 结束，考虑退避和剩余预算再决定是否安排新尝试，而不是把 retryCount 当独立许可。
+
+| 分类 | 示例 | 恢复 |
+| --- | --- | --- |
+| 参数、权限、明确业务拒绝 | INVALID_AMOUNT、租户权限失败、库存不足 | 拒绝或升级修复；不盲目自动重试 |
+| 明确暂态 | 可证实尚未提交的数据库事务冲突；提供方明确可重试错误 | 原意图重试，退避+抖动、限并发、总时限 |
+| 不确定 | 网络读取超时、503 但上游可能已提交 | 查询；仅在合约允许且仍有业务许可时同 key 安全重试 |
+| 超出自动预算 | UNKNOWN 3 分钟，库存 TTL 已过 | 不发新正向动作，保持未决并对账/人工；补偿有独立预算 |
+
+若 1000 个 Saga 同时失败，一律固定 3 秒后重试会造成同一波峰。指数退避基准 1,2,4,8 秒、封顶 8 秒，可在 [0,基准] 内随机选实际等待（Full Jitter）；每次按剩余 deadline 缩小，限制同时在途数。假设提供方恢复吞吐 50 次/s，1000 项至少需要 20 秒（不含其他流量、重试和延迟），10 秒业务窗口不可能全部完成。不要无限重试耗光所有 worker；为补偿/查询预留独立并发份额。
+
+持久定时器记录 sagaId、stepId、generation、dueAt。worker 定时扫描（或工作流引擎调度）时事务内检查 step 状态与 generation，并更新下一触发时间/插入查询命令。若 t=7 的旧授权定时器在 t=8 被投递而 Saga 已在 CAPTURING，guard 不满足就结束，不能把 capture 标未知。重启后按持久 dueAt 扫描未处理 timer，不从当前时间重新开始全部 TTL。业务有效期由资源权威验证，不假设所有机器物理钟完全同步。
+
+### 4.4 补偿事务、依赖图与 Pivot
+
+补偿把本次操作的业务影响处置到可接受状态，不要求复原全部数据。比如预留后另一个用户又拿了 1 件，如果把库存快照恢复到最初 5，会抹去合法交易；只针对 R42 释放 2 件才对。发邮件不能“未发送”，只能更正；已发物理商品只能走退货等后续流程。
+
+S42 在确认之前的已知事实组合：
+
+| 已确认事实 | 必要恢复 | 结果证明 |
+| --- | --- | --- |
+| reserve 拒绝、无其他动作 | 无资源补偿 | 终定拒绝记录 |
+| HELD、付款未发生/被拒且已终定 | Release(R42) | R42=RELEASED 或 EXPIRED（未分配） |
+| HELD/ALLOCATED + AUTHORIZED | Void(A42)、Release(R42) | 支付授权终止证据 + 库存释放/合约无占用 |
+| ALLOCATED + CAPTURED、尚未 CONFIRMED | Refund(C42,6000)、Release(R42) | 权威退款证据（提交请求不一定到账）+ 库存释放 |
+| 已 CONFIRMED | 不接受原 Saga 自动取消；推进履约或按售后协议处理 | 新流程有独立证据 |
+| 授权/扣款 UNKNOWN | 先解未知，禁止当作未发生 | 查询或权威关闭；必要时人工 |
+
+补偿通常依赖先确认原动作是否成功。Void 与 Refund 是按真实支付状态二选一或在部分捕获合同下拆分；不要无条件同时发两者。对本例未确认订单，履约门禁确保不会发货，库存释放与付款退款互不依赖，可并行降低库存占用，但客户资金责任仍未解决，因此 O42 只能 CANCEL_REQUESTED。若业务规定必须先撤销资金方可释放某份稀缺权益，则加入依赖边，不能机械逆序。
+
+~~~text
+resolve capture/authorize final state
+              |
+              +--> VOID(A42) 或 REFUND(C42) --> payment_closed
+cancel decision seals order (no confirm / shipment)
+              |
+              +--> close/release R42 ----------> inventory_closed
+payment_closed & inventory_closed & no unresolved forward effect
+              |
+              +--> COMPENSATED / Order.CANCELLED
+~~~
+
+故障推演：t=10 发 Refund(Krefund)，提供方实际退款成功，t=11 响应断线；t=12 Release 返回成功。若协调者仅看退款调用异常，换 Krefund2 再退款可能多退或遭拒。应保存退款 UNKNOWN，查询同一 refund intent，重试按原 key 合约；若只能查到 REQUESTED 而处理尚未完成，不报告资金已退到卡上。待两个闭合证据齐备，CAS 进入 COMPENSATED。失败超出期限则进入 MANUAL_REVIEW，记录还欠付款闭合，不能让已释放库存的成功掩盖资金问题。
+
+Pivot（不可逆转折点）是流程中从可取消补偿转入业务必须向前完成的点。此处 CONFIRMED 持久提交就是原订单 Saga 承诺边界；配送交接是更强的物理不可逆点。尽量把不可逆动作后置并让后续可重复完成。例如确认后发货服务返回 503，优先同 F42 按策略重试；持续失败升级而非盲目重置订单。Pivot 后的“retryable”是设计目标，并非数学保证永久故障必成功。退款或退货另有业务约束与费用。
+
 
 <!-- 以下原文仅为待重写工作稿 -->
-## 4. Choreography：事件协同的真实耦合
-
-事件协同（Choreography）没有中央流程控制节点，各服务订阅事实并自主完成本地动作、发出新事实。例如 OrderRequested 触发库存预留，InventoryReserved 触发付款授权，PaymentAuthorized 触发订单确认。每个服务仍需可靠保存本地状态与事件意图，不是收到消息后只启动一个内存线程。
-
-它降低直接调用依赖，但没有消除契约和时间耦合。付款服务仍依赖库存事件的含义，订单服务仍需知道确认前置条件。参与者增加后，业务路径分散在多个订阅处理器，可能形成事件循环、隐含步骤和难以追踪的取消路径。
-
-简单独立扇出（Fan-out，如订单确认后通知、审计和分析各自处理）通常适合协同。若这些副作用并不共同决定一个业务终态，它们甚至不必组成一个 Saga。长且关键的流程通常更适合显式编排；混合方式也可行，例如核心交易编排、非关键通知协同。
-
-协同需要 sagaId 或共同业务关联、清晰事件目录、终态责任和全局观测。不能因为“没有协调者”就认为没有单点：Broker、共享数据库和身份服务仍可能失效。事件链中每个服务只知道自己处理成功，也不能自动证明全流程完成。
-
-选型时比较步骤与失败路径复杂度、变更团队数量、审计需求、吞吐和运营成本。不要仅根据代码里有没有 switch 判断架构好坏；明确责任和可恢复状态比形式上的去中心化更重要。
-
-## 5. 持久状态机：成功、失败与未知分开
-
-状态机（State Machine）定义允许状态及合法转换，使迟到、重复和并发消息有明确处置。一个教学模型如下：
-
-| 当前状态 | 输入或条件 | 处理与下一状态 |
-| --- | --- | --- |
-| RESERVING | 预留成功 | 保存 reservationId，进入 AUTHORIZING 并可靠发授权命令 |
-| RESERVING | 库存明确不足 | 进入 REJECTED，不执行不存在的释放 |
-| AUTHORIZING | 授权超时 | 进入 PAYMENT_UNKNOWN，安排查询原意图 |
-| AUTHORIZING/PAYMENT_UNKNOWN | 授权成功且流程仍允许 | 保存授权证据，进入 CONFIRMING |
-| 任意可取消阶段 | 合法取消请求 | 记录取消意图，协调未知动作，再进入补偿 |
-| COMPENSATING | 所需恢复动作全部确认 | 进入 COMPENSATED |
-| 任意恢复阶段 | 超出自动处理边界 | 进入 MANUAL_REVIEW，保留未决责任 |
-
-CANCEL_REQUESTED 不等于 CANCELLED，COMPENSATING 不等于 COMPENSATED。业务失败、技术失败和结果未知不能合并成 FAILED 后一律反向执行。对于不可逆动作，也要记录为何选择向前恢复而非补偿。
-
-条件转换可用类似“按 sagaId、expectedState、stateVersion 更新并检查影响行数”的方式实现。没有更新成功时必须重新读取状态再判定是重复、迟到还是冲突；不能忽略零行更新后仍发送命令。定时器也以期望状态和步骤 ID 检查，旧步骤超时不应终止已经完成的新步骤。
-
-即使状态机进入终态，也可能收到之前已发命令的迟到成功。需要保留收尾处理规则与操作账本：如果终态表示已放弃但旧付款实际成功，应启动明确退款或人工责任，而非因为“Saga 已结束”直接丢弃事件。终态表达业务承诺，不使网络中在途副作用消失。
-
-## 6. Idempotent Step、Correlation ID 与可靠消息
-
-幂等步骤（Idempotent Step）用稳定操作 ID 识别相同业务动作，重复执行返回相同业务结果或不重复产生效果。scope 应包含租户、步骤语义与业务意图；同键参数不同应拒绝。例如释放 reservation-42，必须只释放该预留持有的数量，不能每次消息到达都给总库存加一次。
-
-Correlation ID 关联整条业务流程，stepId 关联步骤，operationId 用于副作用幂等，messageId 用于逻辑消息去重，attemptId 区分投递尝试。Trace ID 帮助跨调用排障，但链路采样和重试可能改变它，不能用 Trace ID 代替持久业务键。
-
-参与者在同一本地事务内保存消息去重记录、业务变化和结果事件意图。崩溃后重投可以读取已保存结果。协调者亦如此处理结果消息；只在内存 Set 去重会在扩容和重启后失效。去重保留窗口应覆盖允许的故障恢复与重放周期，业务唯一键可能需要更长期保留。
-
-本地去重不能包住任意远程副作用。授权付款成功而本地记录失败时，需要付款方幂等键和查询，不能先写“已成功”再调用、也不能假设数据库回滚撤销了付款。查询结果未知时保持未决并对账，禁止换新键当新付款重试。
-
-## 7. Timeout/Retry：等待结束不等于业务撤销
-
-超时（Timeout）限制等待，业务截止时间（Deadline）限制允许执行或完成的时间。消息在队列里等待后，执行端仍需检查业务有效期；本地计时器触发不能保证远程服务已经停止。数据库提交、回调和取消可能同时发生。
-
-对暂时不可用做有限重试，采用退避与抖动、总期限和并发上限。明确拒绝如库存不足通常不重试同一步骤直到偶然成功，除非业务本来就是候补流程。授权超时则先查询同一意图，避免把未知结果当明确拒绝。
-
-虚构预算：某步骤剩余 12 秒，单次调用最多 4 秒，两次尝试间退避 3 秒，那么两次完整调用与一次退避合计 11 秒；还需给本地持久化和响应留余量，不能再无条件执行第三次。异步流程可以跨多次调度，但不因此得到无限业务有效期。
-
-超时任务必须持久且可恢复。协调者重启后扫描未决截止时间或依赖引擎持久定时器；重复触发通过状态条件控制。不要每个 Saga 启动一个永不清理的线程定时器，也不要依赖机器时钟完全同步做跨服务精确先后判断。
-
-## 8. 补偿事务：按业务依赖恢复
-
-补偿是新的本地事务或远程业务动作，不是技术性回滚。已发邮件无法“未发送”，只能更正；已授权付款可尝试撤销，已扣款可能退款；已发货可能转退货。必须说明补偿语义、操作权限、有效时限、费用、成功证据和无法补救时的处置。
-
-通常先恢复后做步骤依赖的动作，例如授权成功但确认失败，可撤销授权并释放库存。补偿不一定严格按原步骤逆序，独立动作可以并行，风险较高资源也可能优先处理；但要证明依赖与不变量仍成立。不能一律“倒着调用 undo”而不考虑并发变化。
-
-不能恢复整行旧快照覆盖现在的数据，因为其他合法流程可能已经修改。正确做法是针对本次业务的预留或付款引用执行条件动作，并检查当前状态。例如只释放仍属于当前 Saga 的有效预留；如果已经用于发货，不应擅自回加库存。
-
-补偿也必须持久、幂等、可查询、可重试，并保存进度。撤销授权请求超时不等于撤销失败，重复退款需同一 refundIntentId。超过自动恢复时限后告警与人工处理，不能把“调用过补偿函数”当补偿完成。
-
-不可逆转折点（Pivot）是业务不再适合自动撤回的边界。设计上可把不可逆动作后置，前面尽量做可释放的预留；越过后优先向前完成剩余步骤。它不是数学上永远可保证成功的开关，持续故障仍需升级人工和业务例外流程。
-
-## 9. Isolation：预留、语义锁与状态检查
-
-Saga 的多个本地事务之间可能有其他业务插入，不能获得自动全局隔离。虚构反例：两个 Saga 都读取“库存 1”，随后各确认一个订单，最终售出 2 件。事后取消其中一单可能违反客户承诺，因此不能依赖补偿作为超卖的默认防线。
-
-预留由权威服务原子检查可用量并记录占用。语义锁（Semantic Lock）是业务状态限制，例如订单处于 PENDING 时禁止发货或修改关键金额，而非跨服务持有数据库锁数分钟。它需要取消、到期和人工解除规则，防止状态永久卡住。
-
-状态检查必须与修改协调，先读 PENDING 再无条件更新仍存在竞态。使用版本条件、唯一约束或适当本地锁在权威内维护不变量。跨多种资源的预留有死等和占用成本，要限制持有时间并监控恢复。
-
-库存预留过期释放后，付款迟到授权成功是典型并发边界。协调者需重新验证可履约性，不能仅看到授权成功就确认；可重新预留、撤销授权或进入人工处理。最终方案由业务承诺决定，而不是统一忽略所有迟到消息。
-
 ## 10. Versioned Workflow：运行中的实例如何演进
 
 流程版本（Versioned Workflow）标识步骤和状态转换规则。Saga 启动时绑定版本，并保存必要步骤结果；新部署不能让旧实例从当前代码的第一步重新开始。旧流程可能已产生授权，新流程改为先扣款，直接套用会重复或改变语义。

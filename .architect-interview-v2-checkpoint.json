@@ -3,11 +3,11 @@
   "path": "05-微服务架构/03-分布式数据一致性/02-Saga编排、事件协同与补偿事务.md",
   "base_commit_sha": "2215e6ff180f9e8822c497a8a97c223131052b38",
   "base_blob_sha": "aaf8a4c0aa9da5f53c13be64455b6ecdd4e09353",
-  "draft_blob_sha": "0d93ccb8519c50b50bdbe9a94ed07c2b7a823de9",
+  "draft_blob_sha": "ce86d8e6941c8ea6b5d783fe4127fbcf1e6b6c66",
   "run_token": "v2-1798609016556-7nu1e7gveba",
   "lease_epoch": 43,
-  "checkpoint_seq": 2,
-  "previous_checkpoint_commit_sha": "3c18d3cd32ab90dacd72bc41db8b2bb5b7d05f5e",
+  "checkpoint_seq": 3,
+  "previous_checkpoint_commit_sha": "a702133ddc43875e5e3bc336ca20e8217ecfd531",
   "knowledge_units": [
     {
       "id": "U1",
@@ -28,14 +28,18 @@
     {
       "id": "U3",
       "title": "Choreography 的事件拓扑、终态责任与混合选型",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "同一五步编排/协同拓扑、订阅表、乱序/取消前后到达、关闭墓碑与终态责任；AWS 官方协同模式核验"
+      ]
     },
     {
       "id": "U4",
       "title": "超时、稳定操作键、未知结果、迟到与补偿/pivot",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "外部付款稳定幂等动作ID、超时未知与NOT_FOUND反例、查询/封闭、12秒预算、抖动、持久timer、补偿证据、依赖图与pivot；MS官方补偿模式核验"
+      ]
     },
     {
       "id": "U5",
@@ -51,8 +55,8 @@
     }
   ],
   "pending_issues": [
-    "待U3协同、U4超时/补偿、U5版本运营、U6实验面试及逐节验收"
+    "待U5版本/运营/引擎选型，U6实验和全文验收"
   ],
-  "next_action": "重写协同拓扑和故障补偿",
+  "next_action": "重写版本与运营，运行本地实验",
   "final_review": "PENDING"
 }
