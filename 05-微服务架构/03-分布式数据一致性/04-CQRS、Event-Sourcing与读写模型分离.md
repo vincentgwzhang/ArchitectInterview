@@ -180,7 +180,7 @@ handle(actor, tenant, stream, commandId, intent):
         # 旧命令若已经成功而现在余额不足，不能先依据余额否定重复请求。
         old = lookupCommandResult(tenant, stream, commandId)
         if old exists: return verifyFingerprintAndReturn(old)
-        proposed = decide(state, intent)
+        proposed = decide(state, intent)  // 返回候选事件或业务拒绝决定，不直接对外返回
         outcome = atomicCheckAndAppend(tenant, stream, v, commandId,
                     fingerprint, proposed)
         if outcome == CONFLICT: continue
@@ -280,7 +280,7 @@ onRecord(p, offset, nextPosition, event, myEpoch):
   # 若使用 Kafka group offset，仅在 DB COMMIT 后再提交已持久前缀。
 ~~~
 
-读模型第一条开户应初始化为不存在/空态，再处理 AccountOpened 创建合法币种和余额；上面的运行例从已有 v7 开始。所有去重、累计、缓冲、连续版本和源位置在**一个本地事务**内提交，身份冲突（相同 seq 不同 ID/hash）视为数据错误，不当重复照吞。去重字段与消费 scope/generation 一起保存，不能为节省空间直接清掉仍可能重放的身份记录。源码位置 checkpoint 单独由读库持久化（不是 Kafka group offset 参与 DB 原子事务）；重新分配后恢复时从该 DB checkpoint seek/replay，若 Broker 已删除位置而无可靠源则判定不可直接恢复。若同时使用 group offsets，禁用随 poll 自动提前提交，提交值不领先 DB；对并行批处理只提交连续已可靠接管前缀。一条后完成的记录不能让前面的未完成记录失去责任。
+读模型第一条开户应初始化为不存在/空态，再处理 AccountOpened 创建合法币种和余额；上面的运行例从已有 v7 开始。所有去重、累计、缓冲、连续版本和源位置在**一个本地事务**内提交，身份冲突（相同 seq 不同 ID/hash）视为数据错误，不当重复照吞。去重字段与消费 scope/generation 一起保存，不能为节省空间直接清掉仍可能重放的身份记录。源码位置 checkpoint 单独由读库持久化（不是 Kafka group offset 参与 DB 原子事务）；重新分配后恢复时从该 DB checkpoint seek/replay，若 Broker 已删除位置而无可靠源则判定不可直接恢复。若同时使用 group offsets，禁用随 poll 自动提前提交（KafkaConsumer 配置 enable.auto.commit=false），分区重新分配后按权威读库进度调用 consumer.seek(tp, dbNextOffset)，校验该位置仍在可恢复范围；DB 成功后 consumer.commitSync(Map.of(tp, new OffsetAndMetadata(dbNextOffset))) 可记录该分区下一位置（失败时按 DB 证据重试/恢复，不能回滚已提交效果）。提交值不领先 DB；对并行批处理只提交连续已可靠接管前缀。一条后完成的记录不能让前面的未完成记录失去责任。
 
 为具体原子更新，假设锁内取到应应用的 E8、view.last_version=7：
 
@@ -408,101 +408,325 @@ Snapshot+tail 也可用于重建，但要求快照恰好覆盖目标结构和源
 
 主要来源： [Azure Event Sourcing — snapshots/replay](https://learn.microsoft.com/en-us/azure/architecture/patterns/event-sourcing)、[PostgreSQL 18 Transaction Isolation](https://www.postgresql.org/docs/18/transaction-iso.html)、[Kafka 4.1 KafkaConsumer API](https://kafka.apache.org/41/javadoc/org/apache/kafka/clients/consumer/KafkaConsumer.html)（分区位置、提交、seek 的产品语义；示例自定义 DB checkpoint 协议）。
 
-<!-- WIP: 以下为尚待复审的原文，非发布稿 -->
-### 9.2 Upcaster、兼容读取与新事件类型
+## 5. 历史事件演进、隐私与可靠恢复
 
-上转换器（Upcaster）在读取旧事件时，把旧格式映射成当前可处理的内存表示，不覆盖原记录。例如 v1 的 amount 本来就明确表示“分”，v2 改名 amountMinor，可以无损映射；若旧事件的币种从未记录且无法从固定业务约束推导，不能随意填 CNY。无法确定应显式隔离并制定业务迁移方案。
+### 5.1 Event schema version、stream version、snapshot/projection version 不是一回事
 
-新增可选元数据可以使用兼容读取器；改变业务含义，例如“付款授权”改成“已结算”，应定义不同事件类型。事件模式版本、聚合流版本和投影代码版本是三个维度：分别回答如何解码、排在何处、用什么算法计算。
+多年事件不能只测试今天的新 JSON。假设 A7 v2 的 MoneyDeposited 旧格式为 {"amount":10000,"currency":"CNY"}，当年的 v1 契约明确 amount 单位是分；A7 v3 新格式为 {"amountMinor":3000,"currency":"CNY"}。Event schema version 决定反序列化和转换，stream version 决定业务顺序，snapshot format version 决定状态序列化，projection generation/reducer version 决定读模型算法；四者各自主键/元数据不能混写。
 
-发布新读取器前，测试所有保留的历史类型与版本组合，包含脱敏后的真实边界样本；验证旧事实恢复结果、快照兼容、新旧代码滚动期和回滚路径。一次全量重放能证明该数据集被处理，不能代替并发冲突、幂等和故障窗口测试。不要只测今天生产的新事件。
+Upcaster（上转换器）把旧事件读成当前内存表示，不改变原始历史内容、ID 或 stream seq。教学函数（Python 3.12.16，字段映射及以下测试实际运行；不是完整 schema 验证器）：
 
-### 9.3 Privacy、留存与可解释性
+~~~python
+def decode_amount(schema_version, payload):
+    if schema_version == 1:       # 旧契约明确 amount 为最小货币单位
+        minor = payload["amount"]
+    elif schema_version == 2:
+        minor = payload["amountMinor"]
+    else:
+        raise ValueError("unsupported event schema")
+    currency = payload["currency"]  # 不擅自补缺失币种
+    if type(minor) is not int or minor <= 0 or currency not in {"CNY", "EUR"}:
+        raise ValueError("invalid amount or currency")
+    return {"amountMinor": minor, "currency": currency}
 
-事件长期保存会放大个人数据风险。可把姓名、联系方式等放在受控资料库，事件保存最小化业务标识；但删除资料后哪些历史视图仍可重建必须事先约定。密钥销毁可让加密内容不可读，却不自动等同所有场景下的合规删除；副本、索引、日志、备份和法律保留仍需纳入政策。
+assert decode_amount(1, {"amount":10000,"currency":"CNY"}) == {"amountMinor":10000,"currency":"CNY"}
+assert decode_amount(2, {"amountMinor":3000,"currency":"CNY"}) == {"amountMinor":3000,"currency":"CNY"}
+for schema,payload in [(1,{"amount":10000}),
+                       (2,{"amountMinor":"3000","currency":"CNY"}),
+                       (3,{"amountMinor":1,"currency":"CNY"})]:
+    try:
+        decode_amount(schema,payload)
+        raise AssertionError("expected rejection")
+    except (ValueError, KeyError):
+        pass
+print("upcaster: 2 valid cases; 3 invalid cases rejected")
+~~~
 
-需要删除时，应有受审计的擦除流程及恢复后重新应用的删除记录，防止旧备份恢复个人数据。不要为了抽象的“永不修改事件”拒绝处理真实隐私义务，也不要把删除后的重建说成仍能恢复原始完整历史。
+实际输出：upcaster: 2 valid cases; 3 invalid cases rejected（两个有效转换、缺币种/错误金额类型/未知版本三种失败断言均通过）。
 
-## 十、容量、诊断、灾难恢复与演进路线
+给输入 v1 amount=10000 CNY 得10000 CNY；v2 amountMinor=3000 CNY 得3000 CNY；若 v1 只记录 amount=10000 而币种无法由当时明确约束推导，函数抛错，隔离后由业务确认迁移口径。若旧 amount 是元，不能只重命名为 amountMinor：必须根据旧版精确定义转换，核实精度和舍入；若未知就不可无损转换。若从旧字段 PaymentAuthorized（只预授权）演进到 PaymentSettled（实际结算），不是重命名，必须定义新事实类型与状态机，不能把老授权解释为已经收款。
 
-事件存储是权威数据，投影可重建并不意味着系统可不做备份。备份必须覆盖事件、流版本/幂等记录以及所需密钥、模式与解释代码；演练恢复后再构建投影并对账。恢复点目标（RPO）是容忍丢失多少已提交数据，恢复时间目标（RTO）是多快恢复服务；如果只恢复读库却丢失事件尾部，就可能显示无法证明的余额。
+滚动发布：先部署能读取历史 v1、v2 的 reader/投影器（旧 reader 若不认识 v2 要保持不产 v2），核验所有消费者和回滚兼容性；再逐步启用写 v2，保留原始历史和 schema 解释器。若已经落 v2，新 writer 回退到只识别 v1 的代码可能无法重放，不能假设部署回滚等于数据回滚。可用兼容读取、双版本适配或明确回退支持矩阵；测试未知类型、缺字段、旧样本、快照不兼容、同版本重放、一致性对账，及并发/故障窗口。测试用脱敏数据，不把原始个人信息复制到测试。结构兼容检查不能证明语义兼容（amount 单位变更可能 JSON 类型完全没变）。
 
-容量应同时估事件增长、复制、索引、备份和重建临时空间。虚构计算：每秒100个事件、每条1KB，原始数据约8.64GB/天，30天约259.2GB，未含副本、索引与协议开销。重建时新旧视图共存且读取大量历史，必须限速，保护在线命令延迟，不能用平均流量预算覆盖灾难恢复高峰。
+### 5.2 Privacy（隐私）、留存、完整性与授权边界
 
-| 症状 | 优先检查 | 恢复方向 |
-|---|---|---|
-| 命令成功但页面旧 | 事件是否提交、发布积压、消费者错误和投影水位 | 定位停止层，恢复传播；不要重复业务命令 |
-| 重建结果不一致 | 代码版本、缺口、重复、事件单位、外部非确定依赖 | 隔离新代次，修算法后重新构建并对账 |
-| 热账户冲突多 | 同流命令并发、盲重试、聚合边界 | 串行化同流、限制重试，评估业务拆分 |
-| 恢复越来越慢 | 长流、快照命中、尾部长度、历史读取性能 | 按实测生成快照并验证正确切点 |
-| 消费看似无积压但少数据 | 检查点先行、毒事件跳过、错误的分区推进 | 找缺口及责任记录，从安全位置补算 |
+持久原始事件长期增长，避免把不必长期存在的个人资料嵌入不可变流。订单搜索只需客户 pseudonymous ID 或经授权的受限联系方式索引；姓名/手机号放可管理资料库，事件保存最小事实与引用。如果合规要求删除 C1 的联系方式，必须知道删除后按旧事件重建搜索不能重新生成手机号；若需要历史统计，设计不依赖该可删除字段的聚合。根据业务和适用义务制定经审批的删除/匿名化、备份恢复后再次擦除、索引/投影/日志治理流程，不把“不可变”当作拒绝真实隐私义务的理由。
 
-延迟指标要同时看时间与工作量：积压条数小也可能卡住一笔关键交易；记录最老未处理事件年龄、每分区水位、错误重试、版本冲突率、恢复耗时、对账差异和读等待超时。事件 ID、命令 ID、流 ID 与关联 ID 用于串起证据，日志不复制完整敏感载荷。
+加密密钥销毁可让特定密文不可解，但其他副本/明文日志、备份、缓存/索引和法律保留仍须评估；不能宣称所有系统 crypto-shredding（销毁解密能力）即等同合规删除。若删除历史使任意日期不可完整重建，明确保留边界，不能继续承诺完整事实恢复。具体法律合规结论需由专业人员按适用规定判断。
 
-迁移从普通系统开始时，优先把读写代码模型分开，再拆需要独立扩容的读视图。只有特定领域需要历史重建时才试点 ES。遗留当前余额可以作为“迁移时初始余额”事实，但不能伪造开户以来的交易历史；说明迁移切点、冻结或同步机制和余额对账结果。回退 ES 需要把权威重新迁移到可证明一致的当前状态模型，远比删除一个查询服务复杂，应在采用前考虑退出成本。
+安全机制：数据路径包含写 API、持久事件库、订阅、投影服务、读 API 和备份，限制每段身份。命令先校验 actor、tenant、stream、操作，不能信任客户端 event_type/余额（只能传意图）；普通写角色使用受控 append 服务/数据库最小权限，不能任意 UPDATE 旧事实，管理员纠正走审批和记录；projection 角色只读源且只写对应代次，重放禁生产外部凭据。读接口按客户/租户授权，即使 DTO 只读也可能泄露敏感信息。event ID、command ID、stream ID、trace/关联 ID 用于串接证据，不把完整敏感 payload 写进日志。事件表“只追加”或存在 checksum 不天然防管理员篡改；若有强审计要求，另评估受控日志、独立审计证据与完整性/密钥治理。
 
-## 十一、面试完整回答与深入追问
+### 5.3 容量与瓶颈：把恢复能力算进方案
 
-### 问题1：CQRS 与 ES 是否必须一起用？
+假设平均每秒100个事件、每条原始 payload 1000 bytes，30天、均匀写入；重放能力先假设5000 events/s，在线源持续生成100/s。不含行头、协议、索引、schema 元数据、WAL、压缩、网络或投影成本，不是 benchmark。
 
-**回答示例：**“两者解决不同问题。CQRS 分离行为校验模型和查询模型，同一个关系库里就能实现；ES 用不可变事实序列作为权威，再恢复状态。我会先看是否有复杂命令和不同查询形状，再判断历史重建是否值得长期事件演进成本。普通订单列表可能只需 DTO 查询，不能因为读多就引入完整事件溯源。”
+| 指标 | 计算 | 结果 |
+| --- | --- | --- |
+| 日事件数 | 100×86400 | 8,640,000 |
+| 日原始 payload | 8,640,000×1000 | 8.64 GB |
+| 30天事件数 | 8,640,000×30 | 259,200,000 |
+| 30天原始 payload | 上项×1000 | 259.2 GB |
+| 三份全量副本仅原始正文 | 259.2×3 | 777.6 GB |
+| 边重建边写，净追平能力 | 5000-100 | 4900/s |
+| 理想追平时间（从头重放此30天） | 259200000/4900 | 52898s，约14.7小时 |
 
-**追问：同库 CQRS 有什么价值？** 写侧不变量与读侧查询不必共享一个庞大实体，可分别测试、调索引与 SQL；但共享数据库资源，不保证独立扩容，也没有自动增加一致性等级。
+如果恢复目标 RTO 2小时，以上计划不满足：理想净速率至少36000/s，含实时写需36100/s，实际还要考虑成本与限速，或采用足够新且经过验证的快照/备份和尾部恢复；快照是否可用还取决于目标投影是不是完整历史结构。若实时流达到5000/s，净能力为0，永远追不平；若重建打满 DB 连接、缓存和磁盘，使写 SLA 下降，先确保在线命令的资源预算，暂停/限速重建并重新评估恢复目标。ES 不天然比 CRUD 写得快：append 避免原位余额更新，但有 head 冲突、索引、事件解释、重放、复制、投影成本；在热点聚合上，写入仍需串行。实际测量同时观察写 p95/p99、失败/冲突率、读取/快照命中、尾部长度、主库 I/O、最老待处理年龄、分区位置、缺口/错误与读等待超时。事件积压条数少可能是一笔关键交易一直卡住，不能只看平均 lag。
 
-### 问题2：事件日志只追加，为什么还会超扣？
+### 5.4 诊断和 Disaster Recovery（灾难恢复）
 
-**回答示例：**“两个请求可能从相同版本恢复到同样余额，各自通过检查，所以追加必须带预期流版本。一个成功后另一个冲突，后者重新加载并重新决策。追加的整组事件、幂等记录与结果要原子提交；仅给事件加唯一 ID 不能阻止两个不同取款命令超扣。”
+RPO（Recovery Point Objective）是可接受的数据丢失时间/恢复点目标；RTO 是服务恢复耗时目标。权威事件、head 版本、命令结果、必要 schema/解释代码、身份/密钥和可靠订阅/外部集成证据必须纳入一致恢复。Projection 可重建并不表示备份无价值：若重建需要14.7小时而 RTO2小时，需验证可用视图备份及其源位置和尾部；只能把视图当可验证派生数据，不能代替权威事件。
 
-**追问：响应超时能否再次取款？** 先用同一命令键查询或重试，内容不一致拒绝；返回原结果。未知结果不能当作业务失败。若换键提交，就是另一个业务意图，可能真的再次扣款。
+模拟故障：主 event store 已提交 A7 v8（余额2000），投影也 v8，备份仅到 v7（余额10000）。恢复到 v7 后继续服务却直接相信读库 v8，读写看到不同事实；若 K1 命令结果丢失而外部付款已执行，换键重试更危险。应暂停受影响写入/投影，确认权威实际恢复点、补齐事件尾部（如果有可靠日志/副本）、核验每流最大连续版本与 command results，核对已发布或执行的副作用，必要时由业务处理孤立事实，再从同一恢复点重建/恢复投影并对账。不能从投影倒推出未保留的唯一历史；命令成功的持久性承诺要与实际 RPO 一致，不能以“ES能重放”掩盖数据已丢。恢复演练的输入必须包含重复、缺口和未知提交结果，并验证权限及旧备份中已删除资料的处理。
 
-### 问题3：怎么保证投影正确且能重建？
+| 症状和具体证据 | 原因定位 | 下一步 |
+| --- | --- | --- |
+| 命令 K1 成功 v8，读还 v7 | 查事件流是否 v8、订阅是否送达 E8、P2 cp 与 view.last_version | 停在发布/投影哪层就恢复该层，不重做 K1 |
+| P2 cp=45、A7仍 v7 | 已接管≠已应用；可能 E9 BUFFERED 或错误 | 查 v8 源、身份/错误、按事实补缺，监控 oldest gap |
+| v2 重放比 v1 少3000 | 比同切点 version、逐条事件单位、代码版本和记录哈希 | 定位重复/缺失、错单位或外部不确定依赖，隔离新代次 |
+| 热 A7 冲突激增 | 记录期望/实际版本、重试次数、锁/排队 | 限制冲突重试/同键串行，按不变量判断能否业务拆分 |
+| 单流恢复时间持续上涨 | 流长度、尾部事件数、快照失效原因、查询索引 | 实测后选择快照策略；验证切点 |
+| 故障后源和视图无法对账 | 源 RPO/备份、命令结果、外部效果和消费位置不一致 | 冻结处理，按权威恢复点对账，修复后有审计地恢复 |
 
-**回答示例：**“我把投影看成带位置的确定性计算。更新视图、事件去重与进度在同一事务内完成，按流版本识别缺口，分区只推进连续完成位置。新视图在隔离代次里重放，再追增量，对版本和业务总额，达到水位后切换。重放不触发付款或邮件，旧视图留作可验证回退。”
+### 5.5 演进与退出：不用为整套架构一次性切换
 
-**追问：消费者停了一天，直接删检查点重跑可以吗？** 先确定历史保留、目标视图幂等能力与副作用隔离。若只删位置却保留不幂等累计表，会重复计算；应选择一致快照加尾部，或新代次从头构建，而非随意改进度。
+从当前表权威逐步演进：
+1. 同库命令模型与查询 DTO 分离，修正业务并发规则；只拆真正需要异库的读视图。若审计只是“何人何时更新字段”，可靠审计表可能足够。
+2. 若某领域确有从事实重建状态、解释过去政策决策或新增读视图的长期收益，选择该限定聚合试点 ES，预先明确并发、重放、事件 schema、保留、授权、RPO/RTO 和退出方案。
+3. 遗留 A7 当前7000分但无历史：迁移时可产生 v1 OpeningBalanceImported(7000,CNY,source=legacy,cut=批次X) 作为新流的明确初始事实，不能伪造开户后的存取款历史。冻结/受控同步写，选权威切点、保存源记录和幂等映射，校验迁移余额、币种、状态，再切换命令路由；避免旧表和事件流同时独立接受业务命令。若不停写，则需可靠捕获切点后的变化并精确交接，不直接两边双写。
+4. 出 ES 时按已验证切点从事件流构建新的权威当前状态，校验约束、结果/命令去重、历史保留和未完成外部责任，再切换唯一写入口。回退不是删除查询服务或丢掉权威日志；已提交新事实须一并迁移。
 
-### 问题4：提交后用户必须立即看到余额怎么办？
+结论由业务与工程约束推出：简单 CRUD 无需为 ES 长期存储、事件兼容、恢复和重建付费；同库 CQRS 可以先改善领域与查询测试独立性；只有需要不同查询能力且能承受异步读语义才物理拆分；采用 ES 必须先证明持久/并发/恢复链路可运营。
 
-**回答示例：**“返回已提交的命令结果和账户流版本。后续查询要求该账户视图至少到这个版本，有限等待；超时显示已提交但同步中，或者受控地读权威侧。检查水位和读取结果必须来自一致视图。这个保证只针对相关写入，不等同所有客户、所有报表都强一致。”
+## 6. 隔离可运行实验：CAS、重复、原子失败、Snapshot 与投影缺口
 
-**追问：跨多个账户的报表也带 version=8 吗？** 不行，流版本只在本流有意义。需要位置向量、一致日志切点或特定业务结算批次定义，不能比较两个账户的版本大小推断全局新鲜度。
+以下完整程序于 2026-12-30 用 Python 3.12.16 / SQLite 3.55.0 实际执行（临时文件与内存，无网络或生产数据）。第一部分用两个独立 SQLite 连接**按确定时序**读同一旧版本再分别写，SQLite BEGIN IMMEDIATE 取得写事务（数据库写入串行化），不是 PostgreSQL 单行锁/真实并发压测。事件 fixture 从 v2 开始，使用有符号金额变化，只验证状态/版本/事务契约，不是完整领域 reducer。第二部分单独模拟 v7 的投影视图和 P2 offset/epoch；真实 broker/网络截断/再平衡未运行，模拟崩溃以抛异常触发事务回滚，密集 offset 是测试假设。脚本无需额外依赖，复制给 python3 即可：
 
-### 问题5：多年历史格式不同，还能重放吗？
+~~~python
+import sqlite3, tempfile
+from pathlib import Path
 
-**回答示例：**“保留事件原始事实，为各历史版本提供兼容读取或可确定的 Upcaster；语义改变则定义新类型。事件模式、流序号、投影算法分别版本化。缺失的币种等关键事实不能猜。发布前测试历史样本与全量恢复，快照不兼容时从事件恢复，并把隐私删除后的可恢复边界写清。”
+# Event store: two independent connections, deliberately interleaved reads/writes.
+# Fixture: v1 open, v2 deposit 10000. Amounts are signed minor-unit deltas.
+with tempfile.TemporaryDirectory() as tmp:
+    file = Path(tmp) / "events.db"
+    a, b = sqlite3.connect(file), sqlite3.connect(file)
+    a.executescript("""
+      CREATE TABLE head(v INTEGER);
+      INSERT INTO head VALUES(2);
+      CREATE TABLE event(seq INTEGER PRIMARY KEY, id TEXT UNIQUE, delta INTEGER);
+      INSERT INTO event VALUES(1,'E1',0),(2,'E2',10000);
+      CREATE TABLE command(id TEXT PRIMARY KEY, fingerprint TEXT, result_v INTEGER);
+    """)
+    def load(c):
+        with c:
+            c.execute("BEGIN")
+            v = c.execute("SELECT v FROM head").fetchone()[0]
+            n = c.execute("SELECT sum(delta) FROM event WHERE seq<=?", (v,)).fetchone()[0]
+        return v,n
 
-**追问：审计要求是否足够证明必须 ES？** 不足。普通事务表加可靠审计也能满足很多场景。只有需要按事实重新构建业务状态、长期解释行为演进等收益足够大，且团队能维护恢复链路时才采用。
+    def append(c, expected, key, fingerprint, events):
+        # SQLite serializes writers with BEGIN IMMEDIATE; PG uses row-level locking.
+        with c:
+            c.execute("BEGIN IMMEDIATE")
+            prior = c.execute("SELECT fingerprint,result_v FROM command WHERE id=?",
+                              (key,)).fetchone()
+            if prior:
+                if prior[0] != fingerprint:
+                    raise ValueError("key reused with different request")
+                return "duplicate", prior[1]
+            v = c.execute("SELECT v FROM head").fetchone()[0]
+            if v != expected:
+                return "conflict", v
+            # Caller already decided against a consistent state/version.
+            for i, (eid, delta) in enumerate(events, 1):
+                c.execute("INSERT INTO event VALUES(?,?,?)",(v+i,eid,delta))
+            new_v = v + len(events)
+            assert c.execute("UPDATE head SET v=? WHERE v=?",(new_v,v)).rowcount == 1
+            c.execute("INSERT INTO command VALUES(?,?,?)",(key,fingerprint,new_v))
+            return "accepted", new_v
 
-## 十二、扫雷自测：参考答案与推理
+    v1, balance1 = load(a)
+    v2, balance2 = load(b)
+    assert (v1,balance1)==(v2,balance2)==(2,10000)
+    assert append(a,v1,"K1","withdraw:8000",[("E3",-8000)]) == ("accepted",3)
+    assert append(b,v2,"K2","withdraw:8000",[("E4",-8000)]) == ("conflict",3)
+    assert load(b)==(3,2000) and load(b)[1] < 8000  # must reject on re-decide
+    assert append(b,v2,"K1","withdraw:8000",[("another",-8000)]) == ("duplicate",3)
+    try:
+        append(b,3,"K1","withdraw:9000",[("other",-9000)])
+        raise AssertionError("expected key conflict")
+    except ValueError:
+        pass
+    print("CAS: winner v3/2000; stale conflict; same-key retry returns v3")
 
-1. **读库余额100，权威余额20，能批准取款80吗？** 不能。投影可滞后，写侧必须从权威状态检查并以版本控制提交，否则旧读直接造成透支。
-2. **写事件后发消息失败，回滚已提交事件是否合适？** 不合适。事实已提交；应恢复可靠发布路径。若业务要撤销，提交新的受规则约束的逆向事实，不能让消息故障偷偷改历史。
-3. **重复收到版本9的取款如何处理？** 在投影事务中识别已处理事件并跳过，保持原数据和位置；若相同版本出现不同内容，应报警调查，不当正常重复吞掉。
-4. **投影版本7，先收到9怎么办？** 对增量算法不能直接应用，应保留缺口证据、暂存并补8，随后顺序应用。只记录“最大看到9”会掩盖漏算。
-5. **快照版本100，流到105，重放几条？** 重放101至105五条，按同流顺序应用。快照若不是恰好代表100，数字正确也不能保证余额正确。
-6. **把当前汇率带入十年前事件重放有问题吗？** 有。它会改变历史结果且依赖外部可用性。应使用事件中已确定的金额与币种；历史未保留的结果须明确不可恢复或做业务迁移。
-7. **事件全量重放完成即可上线新投影吗？** 还不够。要追平增量、核对连续位置和业务结果、检验授权及切换回退，并确认没有外部副作用。数量相等不证明状态相等。
-8. **删掉旧事件以节省空间，快照仍是缓存吗？** 不再是可随意丢弃的缓存。它成为不可缺的恢复根，且历史查询和重建能力受限，必须重新承诺留存和灾备。
-9. **可以用 Upcaster 给旧事件随意补默认币种吗？** 不可以。只有能由当时明确约束唯一推导才安全，否则是伪造事实。应隔离不确定数据并由业务确认迁移口径。
-10. **给搜索库加写权限能让客户直接修投影吗？** 不能把它当正式业务修复。直接改投影下次重建会消失，还可能绕过规则；事实错误追加纠正事件，算法错误修代码重建。
-11. **ES 天然无写冲突且比 CRUD 快吗？** 不能这样推断。单流仍需串行一致性，冲突重试、恢复成本、索引和持久化策略影响延迟。必须按工作负载实测，没有普遍性能保证。
-12. **删除个人资料后还能宣称完整重建任意历史吗？** 不能。可以恢复的范围取决于保留事实与解释所需依赖；删除政策、备份恢复和投影再生成必须一致，正文应明确损失的历史能力。
+    try:
+        append(a,3,"K3","batch",[("E4",1000),("E3",500)])
+        raise AssertionError("expected duplicate event id")
+    except sqlite3.IntegrityError:
+        pass
+    assert load(a)==(3,2000)
+    assert a.execute("SELECT count(*) FROM event WHERE id='E4'").fetchone()[0]==0
+    assert a.execute("SELECT count(*) FROM command WHERE id='K3'").fetchone()[0]==0
+    print("batch failure: no partial event, version, or result")
 
-## 十三、面试前速记
+    assert append(a,3,"K4","deposit:1500",[("E4",1500)]) == ("accepted",4)
+    snap_v,snap_balance=2,10000
+    tail=a.execute("SELECT delta FROM event WHERE seq>? ORDER BY seq",(snap_v,)).fetchall()
+    assert snap_balance+sum(x[0] for x in tail)==load(a)[1]==3500
+    assert snap_balance+sum(x[0] for x in tail[1:])==11500  # omitted v3
+    print("snapshot v2 + v3/v4 = 3500; missing tail event = 11500")
+    a.close(); b.close()
 
-- CQRS 决定模型职责，ES 决定事实如何保存；二者可独立采用。
-- 命令是意图，事件是事实，投影是结果；权威不能倒置。
-- decide 校验新行为，apply 恢复旧事实；重放不重新调用外部系统。
-- Expected Version 防止并发过期决策；命令键防重试，事件 ID 防投影重复。
-- 投影数据、去重和检查点一起提交；缺口与连续水位比最大序号重要。
-- 读己之写靠相关版本与有限等待，不靠希望消息足够快。
-- 快照绑定精确流版本；完整事件仍在时才是可丢缓存。
-- 重建隔离代次、追增量、对账、切换、可回退；不能重复付款。
-- 历史演进保语义，隐私删除保边界；采用前算上恢复与退出成本。
+# Separate projection fixture: starts at stream v7, P2 next offset 42.
+r=sqlite3.connect(":memory:")
+r.executescript("""
+ CREATE TABLE view_state(v INTEGER,balance INTEGER);
+ INSERT INTO view_state VALUES(7,10000);
+ CREATE TABLE seen(seq INTEGER PRIMARY KEY,id TEXT UNIQUE,delta INTEGER,applied INTEGER);
+ CREATE TABLE cp(next INTEGER,epoch INTEGER);
+ INSERT INTO cp VALUES(42,10);
+""")
+def projection():
+    return (r.execute("SELECT v,balance FROM view_state").fetchone(),
+            r.execute("SELECT next FROM cp").fetchone()[0])
 
-## 十四、来源与适用范围
+def consume(offset,seq,eid,delta,epoch=10,crash=False):
+    with r:
+        r.execute("BEGIN IMMEDIATE")
+        pos,owner=r.execute("SELECT next,epoch FROM cp").fetchone()
+        if owner!=epoch:
+            raise ValueError("fenced")
+        if offset<pos:
+            return
+        assert offset==pos # dense log in this fixture only
+        existing=r.execute("SELECT seq,id,delta FROM seen WHERE seq=? OR id=?",
+                           (seq,eid)).fetchall()
+        if existing:
+            assert existing==[(seq,eid,delta)], "identity mismatch"
+        else:
+            assert seq>projection()[0][0]
+            r.execute("INSERT INTO seen VALUES(?,?,?,0)",(seq,eid,delta))
+        while True:
+            v,balance=projection()[0]
+            row=r.execute("SELECT delta FROM seen WHERE seq=? AND applied=0",
+                          (v+1,)).fetchone()
+            if row is None:
+                break
+            r.execute("UPDATE view_state SET v=?,balance=?",(v+1,balance+row[0]))
+            r.execute("UPDATE seen SET applied=1 WHERE seq=?",(v+1,))
+        if crash:
+            raise RuntimeError("before commit")
+        r.execute("UPDATE cp SET next=?",(offset+1,))
 
-核验日期：2026-12-10。本文为与具体产品无关的设计说明，不承诺任何事件存储默认具备多流事务、全局有序日志或恰好一次外部副作用；选型时必须验证目标产品和版本的具体契约。
+consume(42,9,"E9",1500)  # gap buffered; offset responsibility accepted
+assert projection()==((7,10000),43)
+try:
+    consume(43,8,"E8",-8000,crash=True)
+except RuntimeError:
+    pass
+assert projection()==((7,10000),43)
+assert r.execute("SELECT seq,applied FROM seen").fetchall()==[(9,0)]
+consume(43,8,"E8",-8000)
+assert projection()==((9,3500),44)
+consume(44,8,"E8",-8000)
+assert projection()==((9,3500),45)
+print("gap -> rollback -> ordered drain -> duplicate: v9/3500, next=45")
 
-- [Microsoft Azure Architecture Center：CQRS](https://learn.microsoft.com/en-us/azure/architecture/patterns/cqrs)：核对同库/异库职责分离、同步成本与采用边界。页面为持续更新架构指南，并非数据库事务规范。
-- [Microsoft Azure Architecture Center：Event Sourcing](https://learn.microsoft.com/en-us/azure/architecture/patterns/event-sourcing)：核对事件权威、状态恢复、快照、演进与复杂度。本文进一步给出独立的原子追加与恢复契约；不能把指南中的示意发布流程视为已提交成功保证。
+with r:
+    r.execute("UPDATE cp SET epoch=11")
+try:
+    consume(45,10,"E10",100,epoch=10)
+    raise AssertionError("expected fence")
+except ValueError:
+    pass
+assert projection()==((9,3500),45)
+consume(45,10,"E10",100,epoch=11)
+assert projection()==((10,3600),46)
+print("stale worker fenced; new owner commits v10/3600")
+r.close()
+~~~
+
+实际输出（所有断言通过）：
+
+~~~text
+CAS: winner v3/2000; stale conflict; same-key retry returns v3
+batch failure: no partial event, version, or result
+snapshot v2 + v3/v4 = 3500; missing tail event = 11500
+gap -> rollback -> ordered drain -> duplicate: v9/3500, next=45
+stale worker fenced; new owner commits v10/3600
+~~~
+
+改变条件的推导：删除 expected 比较，第二个不同取款命令可以从旧余额决策后无条件追加，导致 -6000；若把批次拆成独立提交，第二条约束异常也无法回滚第一条；若删除 epoch 核验，旧 worker 仍能在新 owner 认领后改 view/checkpoint；若将 offset 与投影更新拆成两个事务，出现跳过或重复。只有上面脚本的断言结果实际测得，改变条件反例为静态推演。真实 PostgreSQL 行锁、Kafka 消费连接器、负载、跨节点失效重建或灾备未运行。本章 SQL/伪代码为静态检查（第5.1节 Python upcaster 另已执行），部署前还应在目标版本执行多线程并发、冲突/重试、数据事务中断、快照损坏、源日志截断、投影切换回退、真实备份恢复等集成实验；不能把本地 SQLite 测试当生产保证。参考 [SQLite transaction](https://www.sqlite.org/lang_transaction.html)（SQLite 3 系列写事务语义）。
+
+## 7. 面试练习（非公司官方题）及连续追问
+
+### 7.1 CQRS、ES、复制和审计有什么根本区别？
+
+**回答：**CQRS 分离写行为与读模型；同库专用 SQL/DTO 就有价值，不要求消息或物理分库；ES 把领域事件序列当权威，折叠得到状态，独立于 CQRS。审计日志若故障恢复仍以当前表为准，不是 ES；主从复制也不自动表达不同读写模型。可先逻辑分离，仅当搜索形状/资源隔离变成瓶颈才异库。
+
+**追问：**读 QPS 是写的30倍一定要异库吗？不一定，测索引/分页/副本/缓存及主库资源；读模型不同且可容忍投影延迟才考虑分离。**再问：**可用搜索库判断是否允许取消订单吗？不能，异步滞后可能错过已发货状态，权威写侧条件提交才守住规则。
+
+### 7.2 两个取款各8000、初始10000、都读取 v7，追加为何会超扣？
+
+**回答：**仅追加不能阻止两个过期决策组合；带 expected=7 的原子追加只有一批可以成功，head→8/余额2000。另一方看到版本冲突必须恢复 v8 重新判断，8000应拒绝，若金额1000可重新产生事件提交v9/余额1000。版本检查、多个事件及命令结果在同事务，防止部分写。
+
+**追问：**只约束 event_id 唯一不够吗？两个合法命令候选 ID 不同，仍可超扣；流版本是另一个不变量。**再问：**原 K1 HTTP 超时后余额不足，应返回失败吗？先核对命令键及指纹；已提交则返回原保存的 v8 结果，即使现在状态改变。**再问：**转账跨两个流？单流 CAS 不保证两流原子；同库可真正多流事务，异库则需要业务协调/预留/补偿或实际支持的协调事务。
+
+### 7.3 先到 v9，v8 位于下一个 Kafka offset，如何处理？
+
+**回答：**增量状态不能跳过 v8。持久暂存 v9，DB 原子记录责任和 source next offset，继续读 v8，应用 v8 再 drain v9。示例从10000/v7到2000/v8再3500/v9。重复事件根据身份/版本核对；检查点只证明连续传输前缀已接管，不证明全部领域版本已经应用。
+
+**追问：**一直阻塞在 v9 等 v8 行吗？若 v8 在后一个 offset 永远不能读到，可从权威源补齐或采用持久 gap buffer。**再问：**业务读库先更新余额但崩溃未 commit Kafka offset？若本地视图、去重与 source cp 一起提交，重投不会重复扣；若提前保存 offset 独立于视图就可能丢效果。**再问：**v9 若是完整余额快照？对该最新状态 view 可以版本条件覆盖，但不能这样省略每笔增量/审计事件。
+
+### 7.4 客户提交 v8 立即查询 v7，如何提供 read-your-writes？
+
+**回答：**命令返回已提交版本、结果及稳定操作 ID，查询带相关 stream minVersion。使用同一一致读判定版本+数据，有限等待（例如200ms）；若 t=450ms才追平，t=30ms的请求到230ms返回同步中，而不是取款失败；单对象可受控读取权威，报表不能普遍走权威逐个重放。
+
+**追问：**若另一个命令已经 v9，返回3500而非2000正确吗？正确，v9 包含 v8 事实，读己之写不是固定旧值。**再问：**能拿账户 v8 作为全公司报表新鲜度么？不能，流版本局部；需要分区位置向量/业务结算切点，并证明没有相关 gap。**再问：**权限撤销也允许同步中？不应盲目信任旧授权副本，应由当前授权语义控制。
+
+### 7.5 Snapshot、Temporal Query 和不停机重建如何保证结果？
+
+**回答：**快照必须精确标 n，尾部 n+1..N，异常时用可靠旧快照/全历史；snapshot v3=7000、v4 +500、v5 -1000 得6500，重复 v3 得3500。新投影单独代次，从完整历史或匹配目标结构的一致快照+tail 重放，追到可证明向量，与旧/权威同切点比较余额/每流版本/错误状态、权限，切路由，保留旧消费以回退。
+
+**追问：**余额快照能重建每笔交易明细吗？不能，它没有明细；需要原事件或等价保留数据。**再问：**退款2日生效、5日才录入，3日历史余额哪个正确？按3日当时掌握信息与按生效日重算的结果不同，需明确记录/有效时间口径，不能只按时间戳重排非交换事实。**再问：**重放时发邮件/支付？不能，纯投影只写目标读库，缺失业务动作独立审核和幂等恢复。
+
+### 7.6 如何评估 ES 长期成本与退出？
+
+**回答：**历史 schema 与当前状态独立；upcaster 只能按明确旧契约转换，旧记录缺币种不可凭猜测补默认。100/s、1KB、30天原始259.2GB；假设重放5000/s实时100/s，理想追平约14.7小时，不能满足2h RTO，需要验证备份/一致快照/恢复能力。只要简单审计，事务表+审计可能够用，真正需要按事实重建且能维护长期解释和恢复的限定领域才采用。
+
+**追问：**事件已不兼容，能回退只识别旧格式的代码吗？不能直接回退，先证明 reader 兼容现存历史及新事实；可以分步部署 reader 再启用 writer。**再问：**删历史只留快照是否还任意过去可恢复？不能，快照变成恢复根；保留边界和灾备承诺须变化。**再问：**迁移时只知余额7000怎么生成历史？记录 OpeningBalanceImported 与切点，不能编造交易；将权威切换至单一写入口并对账。
+
+## 8. 扫雷自测（答案与理由）
+
+1. **只给 QueryService 单独部署和数据库就叫 CQRS 吗？** 不必然；关键是命令行为模型与查询模型职责不同。普通副本查询可只是 CRUD。
+2. **读库余额100、权威20，能批准取80吗？** 不行；投影滞后，写侧以权威20校验，且用 expected-version 保证校验后的状态仍有效。
+3. **提交 E8 后消息发布失败，要删除 E8 吗？** 不应。E8 是已提交事实，恢复订阅/Outbox；如要撤销须追加经规则校验的纠正事实。
+4. **T1 v7 取8000，T2 v7 取1000，T1先提交，T2能直接变更 expected=8 吗？** 不能。要重新读取 v8=2000 并执行 decide，成功才生成 v9 候选；旧状态派生的其他费率/约束可能变更。
+5. **K1 成功后超时，同 key 同指纹与不同指纹各会怎样？** 前者返回原记录，后者拒绝，不能因为此次操作与原意图金额不同而静默返回成功或再扣。
+6. **版本9同 ID 重复，同版本另一 ID/hash 能一起跳过吗？** 只有一致的已处理身份才正常去重；另一 ID/hash 是权威流/数据冲突，需报警隔离。
+7. **投影 v7 先收到 v9，能直接写 last_version=9 吗？** 增量不能，需暂存/补v8；完整状态覆盖仅适用于真正包含目标全部状态的契约。
+8. **源记录 id 从10到11，能只按最大 id 增量读 SQL 吗？** 并发分配和提交反序可使10晚于11可见，漏10；要使用可靠已提交变化/订阅位置。
+9. **DB cp=44、投影版本7，是必然 bug 吗？** 若已持久接管 v9 并暂存缺口，这是允许状态；不能宣称视图已追平，要查缺失 v8 与年龄。
+10. **快照100，流到105，重放几条？** 101..105 五条；状态必须恰好对应100，完整历史仍在时才是可丢缓存。
+11. **新投影消费条数与旧相同即可切换？** 不够。证明同切点、每流连续版本、结果及算法差异、授权、gap 归零/可解释、回退最新旧库。
+12. **回放时用今天汇率/政策重新计算十年前交易是否合理？** 不作为历史事实解释。应使用当时已决定金额/币种；无法确定明确不可恢复或审批迁移。
+13. **Upcaster 能给没记录的币种默认 CNY 吗？** 只有原始契约可唯一推导时可以，否则伪造事实；保存证据并隔离。
+14. **只需审计何人改变字段是否足以采用 ES？** 不足，可用当前状态事务表+审计；评估重建与长期业务历史价值、迁移/退出成本。
+15. **直接改读库余额让用户问题消失，能否修业务事实？** 不能，绕过权威规则且重建后会消失；读算法错误修投影，领域事实错则追加纠正。
+16. **每秒100事件、1KB、30天数据量；5000/s 重放且实时100/s，能2小时完成？** 259.2GB原始，净4900/s，约14.7小时，不足2h；还要测其他开销。
+17. **删除资料后还能宣称完整任意历史？** 不能，恢复依赖保留事实/引用/解释，删除和备份恢复须保持一致，并明确能力限制。
+18. **从备份恢复 v7 而读库 v8，继续以 v8 为权威是否可行？** 不可；核对权威事件和外部效果/命令记录，按可靠恢复点恢复或业务修复，不能由投影倒推丢失事实。
+
+## 9. 面试前速记
+
+- CQRS 分职责，ES 定义权威，Projection 管查询结果；不等于必然分库/上 Kafka。
+- Command 是意图，commit 后 Event 才是事实；decide 新规则、apply 历史结果。
+- 权威一致读 + expected-version + 原子批次/command result；业务重试与投递去重不同。
+- stream version、event id、source position、schema version、projection generation 分开。
+- 投影数据/身份/进度事务内一致；缺口持久责任、已接管不等于已应用。
+- 读己之写用相关版本最低要求与有限预算；查询同步慢不等于命令失败。
+- Snapshot 绑定精确版本，完整历史仍在时才可丢；双时间查询定义口径。
+- 重建隔离代次，重放追增量、同切点对账、切换和回退；禁止外部副作用。
+- 事件 schema 解释保原语义，隐私留存和灾备决定恢复范围；估算净追赶能力、退出成本。
+
+一手参考链接列于相应机制段落，2026-12-30 核验；模式指南不是事务规范，具体 SQL 假设 PostgreSQL 18，Kafka 消费 API 4.1（核验页面 4.1.2），SQLite 实验为 3.55.0。未宣称任何事件存储天生具备全局日志、跨流事务或外部副作用恰好一次。所有场景、容量/目标是假设，不是用户项目或实测吞吐；实际运行范围为第5.1节 upcaster 与第6节隔离实验。

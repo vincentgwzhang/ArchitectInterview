@@ -3,11 +3,11 @@
   "path": "05-微服务架构/03-分布式数据一致性/04-CQRS、Event-Sourcing与读写模型分离.md",
   "base_commit_sha": "244705fd9fed22e3068c4dc7fdbd165f85fc6505",
   "base_blob_sha": "6d9129725f75050dacc342712faa3a9fd28bb56a",
-  "draft_blob_sha": "1527fc2732f4c9d4c74fe281b8dafe4614b8d293",
+  "draft_blob_sha": "1839fd6ef36f07a7c65df54f6530a41fcce8bc31",
   "run_token": "v2-1798644586961-skp3r8i4aif",
   "lease_epoch": 45,
-  "checkpoint_seq": 3,
-  "previous_checkpoint_commit_sha": "35e4b4a3a8cb41c531c8ea3aace443a36b9f3bf5",
+  "checkpoint_seq": 4,
+  "previous_checkpoint_commit_sha": "8440de9f1827d3b78444d9576876ccda01101b64",
   "knowledge_units": [
     {
       "id": "U1",
@@ -44,19 +44,21 @@
     {
       "id": "U5",
       "title": "事件演进、隐私安全、容量灾备、迁移和工程选型",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "原主题 9.2-10：明确 schema/upcaster、语义演进与回滚、删除/授权、容量/RPO/RTO、诊断、迁移和退出；Python upcaster 2成功/3拒绝实测"
+      ]
     },
     {
       "id": "U6",
       "title": "隔离实验、面试练习、自测、逐节最终验收",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "整章原主题覆盖逐节验收；6组连续面试练习、18道自测与答案、速记、相对链接与围栏/标题核对、算术核验；Python 3.12.16/SQLite3.55.0 实测五组事务/状态断言通过；未运行真实PG/Kafka与灾备，明确标注"
+      ]
     }
   ],
-  "pending_issues": [
-    "U5-U6 待重写/实验、全章正式验收"
-  ],
-  "next_action": "事件演进、安全、灾备、迁移；隔离验证、面试与速记",
-  "final_review": "PENDING"
+  "pending_issues": [],
+  "next_action": "整章通过；重新核验默认分支租约/规则/目标blob和WIP最终稿后原子发布",
+  "final_review": "PASSED"
 }
