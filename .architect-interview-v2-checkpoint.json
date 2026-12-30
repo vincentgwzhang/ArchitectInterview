@@ -3,11 +3,11 @@
   "path": "05-微服务架构/03-分布式数据一致性/05-幂等键、去重表与一致性校验.md",
   "base_commit_sha": "50c8c58d32a352860b2ee5f356bd1ee6a2bcd0b1",
   "base_blob_sha": "c2dda3f76431c80c7b182e0c03fb62514c153a02",
-  "draft_blob_sha": "c71b648fcf703763c46ff73fd310d860543d2a68",
+  "draft_blob_sha": "c241819ca91c9aba3a9dfe91233bab59d3cd9703",
   "run_token": "v2-1798662860794-zl6xyuk20lq",
   "lease_epoch": 46,
-  "checkpoint_seq": 3,
-  "previous_checkpoint_commit_sha": "775888b4ad2a77fecdb9ac2572239076fb645d7e",
+  "checkpoint_seq": 4,
+  "previous_checkpoint_commit_sha": "d0ffb084d11adfbda434f82bed63d868ad9d5628",
   "knowledge_units": [
     {
       "id": "U1",
@@ -44,14 +44,18 @@
     {
       "id": "U5",
       "title": "留存、重放、灾备和容量",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "按9日最迟恢复推导留存，60,480,000行容量/分区唯一性，重放视图与真实补动作、灾备和多区域互斥"
+      ]
     },
     {
       "id": "U6",
       "title": "对账切点、差异定位、修复闭环",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "Count/Sum均600而4键偏差，FULL OUTER JOIN与逐键、W12一致切点、跨分区水位、Missing Event与条件修复/人工分流"
+      ]
     },
     {
       "id": "U7",
@@ -61,8 +65,8 @@
     }
   ],
   "pending_issues": [
-    "U5-U7待整改及实验"
+    "U7：运行实际实验、完善面试、自测及逐节验收"
   ],
-  "next_action": "U5-U6：留存、恢复代次、对账切点及修复推演",
+  "next_action": "U7：实验及全文验收",
   "final_review": "PENDING"
 }
