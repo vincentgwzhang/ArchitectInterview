@@ -3,11 +3,11 @@
   "path": "05-微服务架构/03-分布式数据一致性/02-Saga编排、事件协同与补偿事务.md",
   "base_commit_sha": "2215e6ff180f9e8822c497a8a97c223131052b38",
   "base_blob_sha": "aaf8a4c0aa9da5f53c13be64455b6ecdd4e09353",
-  "draft_blob_sha": "96fd1298f9c78a3e30ec162ebd1d3ec372503bdb",
+  "draft_blob_sha": "6cf8b79619e832682ac86366022861a9f1fce1cb",
   "run_token": "v2-1798609016556-7nu1e7gveba",
   "lease_epoch": 43,
-  "checkpoint_seq": 4,
-  "previous_checkpoint_commit_sha": "fa2e00d48d5df096a0fd9753c1084e1ffa3fb168",
+  "checkpoint_seq": 5,
+  "previous_checkpoint_commit_sha": "4c8d9c7a95fb70b5bd3d0740cddfaf0582a3c930",
   "knowledge_units": [
     {
       "id": "U1",
@@ -52,13 +52,15 @@
     {
       "id": "U6",
       "title": "可运行实验、面试追问、自测、来源和整章复审",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "Python 3.12.16 BFS 简化模型96可达状态/1确认/6取消，取消+迟到和闭合断言通过；去掉close guard实测触发AssertionError",
+        "SQLite 3.55.0 两独立连接竞争仅1推进1失配，commit前rollback、commit后重投、取消先胜及Outbox断言通过",
+        "全章10节、7组面试链及20道自测逐节审核；旧主题覆盖、3个仓库相对链接存在、13个围栏平衡、2个JSON示例解析、最终文中2段Python实测；SQL/AWS/真实集成未执行并明确标注"
+      ]
     }
   ],
-  "pending_issues": [
-    "待U6实验入文、面试、自测及逐节最终验收"
-  ],
-  "next_action": "已实测两段代码；加入实验、逐项复审",
-  "final_review": "PENDING"
+  "pending_issues": [],
+  "next_action": "整章验收通过，核验 WIP 后原子发布默认分支正文与进度",
+  "final_review": "PASSED"
 }

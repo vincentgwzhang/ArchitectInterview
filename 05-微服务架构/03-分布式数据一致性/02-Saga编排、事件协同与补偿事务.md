@@ -26,7 +26,7 @@ Order:                                                                          
 
 ### 1.2 贯穿案例：订单、预留、支付和履约的所有权
 
-使用 O42、S42（Saga 实例）、SKU-X、R42（预留）、P42（支付意图），数量 2，单价 EUR 30，合计 EUR 60.00（以整数 6000 分存储）。库存初始 available=5，held=0，allocated=0，已出库=0。假设本例没有进货，库存守恒 5=available+held+allocated+shipped；任何分量不得为负。状态 PENDING 不允许承诺已发货。
+使用 O42、S42（Saga 实例）、SKU-X、R42（预留）、P42（支付意图），数量 2，单价 EUR 30，合计 EUR 60.00（以整数 6000 分存储）。以下时间 t 单位为秒，库存初始 available=5，held=0，allocated=0，已出库=0。假设本例没有进货，库存守恒 5=available+held+allocated+shipped；任何分量不得为负。状态 PENDING 不允许承诺已发货。
 
 | 权威对象 | 持久状态 | 谁有权改变、必须保证什么 |
 | --- | --- | --- |
@@ -133,7 +133,7 @@ COMMIT;
 
 ### 2.3 状态机：等待证据、取消、补偿而不是一个 FAILED
 
-阶段 phase 保存当前待完成动作；cancel_requested 单调为真并禁止新正向授权，不能把它直接等同 CANCELLED。这里一时刻至多一个正向在途操作；已发操作的结果即使收到取消也必须解决。用下表把协议做成可执行 reducer（状态 + 事件 -> 状态 + 待发命令）。
+阶段 phase 保存当前待完成动作；cancel_requested 单调为真并禁止生成新的正向步骤（已发操作仍需解析），不能把它直接等同 CANCELLED。这里一时刻至多一个正向在途操作；已发操作的结果即使收到取消也必须解决。用下表把协议做成可执行 reducer（状态 + 事件 -> 状态 + 待发命令）。
 
 | 当前阶段 | 输入/守卫 | 原子决定 |
 | --- | --- | --- |
@@ -474,64 +474,317 @@ LIMIT 100;
 - **独立扇出**：订单确认后通知、审计、分析各自订阅事实，失败不决定原订单终态，适合协同。不要为此引入中心协调服务和无意义补偿。
 - **强制即时全局原子约束、资源无法补偿**：Saga 不合适。重新建模单一权威，或者在参与方支持时评估原子提交协议。外部不支持可查询、幂等也不支持封闭，则把无法自动恢复的责任明确暴露，不能对用户承诺无损自动回滚。
 
+## 7. 隔离实验：从状态空间及原子写入验证机制
 
-<!-- 以下原文仅为待重写工作稿 -->
-## 13. 面试完整回答与追问
+下面两个 Python 3 标准库实验没有网络、真实支付或 broker。第一段以 S42 的单个资源预留及单金额支付作简化状态空间探索：发送一个远程操作后，提供方执行与 coordinator 收到结果分离为两个 transition。选择任意先后，包括超时、取消、到期和明确失败；同一意图重复到达假定已由资源账本挡住。模型没有模拟真实 provider 查询协议、重复事件顺序、永久故障、时钟漂移或多 SKU；不能当作对生产实现的形式证明。第二段用临时 SQLite DB 验证竞争与 commit/rollback 边界，SQLite BEGIN IMMEDIATE 串行化 writer，不是 PostgreSQL 行锁实测。
 
-### 13.1 Saga 和普通远程调用链有什么区别？
+### 7.1 实验一：状态转换枚举（实际执行）
 
-回答：“Saga 是有持久状态、恢复责任和补偿策略的跨服务业务流程，不是简单按顺序调用三个接口。每步本地提交，未知结果可查询，重复可幂等处理，失败后按状态选择重试、补偿、向前恢复或人工。它允许中间可见状态，因此还需在资源权威维护不变量。”
+初始 reserve 已发但未提交，stock=NONE, pay=NONE, cancel=false。将明确拒绝与 timeout 分开，取消后不发新正向 step，却允许已在途操作执行并迟到返回。每个状态生成下一可能状态，BFS（广度优先搜索）直到没有新状态。取消完成前要求未决操作已经得到终定结果；若永远查不到结果，则该状态可一直等待，本模型不证明 liveness。
 
-追问：协调者重启怎么办？从持久步骤、结果、待发意图和定时器恢复，不从头重做全部副作用；重复触发依状态版本与操作幂等处理。
+~~~python
+from collections import deque
+from dataclasses import dataclass, replace
+from sys import version
 
-### 13.2 编排和事件协同怎么选？
+REMOTE = ("reserve", "authorize", "allocate", "capture")
+NEXT = dict(zip(REMOTE, ("authorize", "allocate", "capture", "confirm")))
 
-回答：“简单独立扇出适合事件协同，减少集中流程依赖；步骤较多、超时补偿复杂、需要审计的关键流程通常编排更可控。编排只管理进度，领域规则仍在参与服务；协同也需全局关联和终态责任。我会按恢复复杂度、团队归属和运维成本选择或混合。”
+@dataclass(frozen=True)
+class S:
+    phase: str = "reserve"           # command already issued
+    stock: str = "NONE"
+    pay: str = "NONE"
+    result: str = "WAIT"             # provider committed outcome, not yet delivered
+    unknown: bool = False
+    cancel: bool = False
 
-追问：协同是不是完全无耦合？不是，仍耦合事件语义、时序和前置事实，服务多时反而容易出现隐含路径和循环。
+def successors(s):
+    if s.phase in ("confirmed", "cancelled"):
+        return
+    if not s.cancel:
+        yield "cancel", replace(s, cancel=True,
+                                phase="compensate" if s.phase == "confirm" else s.phase)
+    if s.stock == "HELD":
+        yield "expire", replace(s, stock="EXPIRED")
+    if s.phase in REMOTE:
+        if not s.unknown:
+            yield "timeout", replace(s, unknown=True)
+        if s.result == "WAIT":
+            # Failure means definitive rejection, not an ambiguous timeout.
+            yield "provider rejects", replace(s, result="NO")
+            if s.phase == "reserve":
+                yield "reserve commit", replace(s, stock="HELD", result="YES")
+            elif s.phase == "authorize":
+                yield "auth commit", replace(s, pay="AUTHORIZED", result="YES")
+            elif s.phase == "allocate" and s.stock == "HELD":
+                yield "allocate commit", replace(s, stock="ALLOCATED", result="YES")
+            elif s.phase == "capture" and s.pay == "AUTHORIZED":
+                yield "capture commit", replace(s, pay="CAPTURED", result="YES")
+            # After an authoritative result, retrying this operation is a no-op.
+        else:
+            cancel = s.cancel or s.result == "NO"
+            phase = "compensate" if cancel else NEXT[s.phase]
+            yield "deliver/query definitive result", replace(
+                s, phase=phase, cancel=cancel, result="WAIT", unknown=False)
+    elif s.phase == "confirm":
+        assert s.stock == "ALLOCATED" and s.pay == "CAPTURED" and not s.cancel
+        yield "confirm CAS", replace(s, phase="confirmed")
+    elif s.phase == "compensate":
+        if s.stock in ("HELD", "ALLOCATED"):
+            yield "release", replace(s, stock="RELEASED")
+        if s.pay in ("AUTHORIZED", "CAPTURED"):
+            yield "void/refund", replace(
+                s, pay="VOIDED" if s.pay == "AUTHORIZED" else "REFUNDED")
+        if s.stock not in ("HELD", "ALLOCATED") and s.pay not in ("AUTHORIZED", "CAPTURED"):
+            yield "close", replace(s, phase="cancelled")
 
-### 13.3 补偿能否恢复到最初状态？
+seen = {S()}
+q = deque(seen)
+while q:
+    s = q.popleft()
+    if s.phase == "confirmed":
+        assert (s.stock, s.pay, s.cancel) == ("ALLOCATED", "CAPTURED", False)
+    if s.phase == "cancelled":
+        assert s.cancel and not s.unknown and s.result == "WAIT"
+        assert s.stock not in ("HELD", "ALLOCATED")
+        assert s.pay not in ("AUTHORIZED", "CAPTURED")
+    for action, t in successors(s):
+        if s.cancel:
+            assert t.phase != "confirmed"
+            # Already issued operations may commit after cancel, but no new forward phase.
+            if t.phase in REMOTE:
+                assert t.phase == s.phase
+        if t not in seen:
+            seen.add(t)
+            q.append(t)
+assert any(s.phase == "confirmed" for s in seen)
+assert any(s.phase == "cancelled" and s.pay == "REFUNDED" for s in seen)
+assert any(s.phase == "cancelled" and s.pay == "VOIDED" and s.stock == "EXPIRED" for s in seen)
+# Timeout + cancel + late capture is a reachable situation, not a fictional exception.
+assert any(s.phase == "capture" and s.unknown and s.cancel and s.result == "YES"
+           for s in seen)
+print("Python", version.split()[0], "reachable states:", len(seen),
+      "confirmed:", sum(s.phase == "confirmed" for s in seen),
+      "cancelled:", sum(s.phase == "cancelled" for s in seen))
+print("safety checks passed")
+~~~
 
-回答：“不能普遍保证。补偿是业务动作，退款不删除历史扣款，邮件只能更正，其他流程也可能改过资源。恢复应针对本次预留或付款的稳定标识，按状态执行，避免覆盖并发合法更新；补偿本身也要持久、幂等和对账。”
+实测（Python 3.12.16）：
 
-追问：一定逆序吗？不一定，按业务依赖和风险决定，独立步骤可以并行，但不能破坏资源约束。
+~~~text
+Python 3.12.16 reachable states: 96 confirmed: 1 cancelled: 6
+safety checks passed
+~~~
 
-### 13.4 付款超时、用户又取消怎么处理？
+96 个状态是该模型的可达状态数，其中 confirmed=1、cancelled=6，其余是中间状态，不是实际系统测试用例个数。它验证已列举的执行顺序中取消与确认不并存，取消后没有新正向步骤，成功必须同时拥有分配和付款，取消终态无遗留占用或已捕获资金。另作实际反例：将 close guard 改为 if True（允许在 stock/pay 未恢复时 close），重新运行得到 AssertionError，证明此检查能拦住该类错误；若业务允许确认后撤销，则必须另外定义售后状态机而不是简单删 cancel guard。
 
-回答：“记录取消意图并保持付款未知，查询同一付款意图；若已授权，按规则撤销，若已捕获则走退款，若确定未发生则无需伪造补偿。迟到结果必须和当前状态协调，不能因 Saga 标终态就丢弃真实资金成功。”
+### 7.2 实验二：CAS、重复消息、待发命令原子性（实际执行）
 
-追问：能否换键重新付款？不应，这可能创建第二个业务意图并重复扣款，重试应沿用原键或先查权威结果。
+初始 S42 AUTHORIZING v7，两个线程各自持有独立连接，barrier 使它们同时进入更新。E8 和 E9 是两个 messageId 却表示同一次授权成功；CAS 阻止两者都写 Allocate。另模拟事务提交之前回滚、成功后重复投递，以及取消先夺得版本。测试不包含真实业务证据校验、完整 reducer 的 stale 分支和 relay；生产版本须补齐第 2 节的字段/分支。
 
-### 13.5 怎样升级正在运行的 Saga？
+~~~python
+import sqlite3, tempfile, threading
+from contextlib import closing
+from pathlib import Path
+from concurrent.futures import ThreadPoolExecutor
 
-回答：“启动时绑定流程版本，旧实例按旧规则完成或执行经过验证的迁移。迁移需要核对已发生动作、待发命令和定时器，新部署及回滚都要读得懂存量状态。测试挂起、补偿、升级和迟到消息，不能只测试新实例成功路径。”
+with tempfile.TemporaryDirectory() as td:
+    path = str(Path(td) / "saga.db")
+    def connect():
+        return sqlite3.connect(path, timeout=5, isolation_level=None)
 
-追问：仅改事件 Schema 版本够吗？不够，数据结构兼容不等于流程步骤和副作用语义兼容，两类版本要分别管理。
+    with closing(connect()) as db:
+        db.executescript("""
+        CREATE TABLE saga(id TEXT PRIMARY KEY, phase TEXT, version INTEGER, cancel INTEGER);
+        CREATE TABLE inbox(msg TEXT PRIMARY KEY);
+        CREATE TABLE outbox(op TEXT PRIMARY KEY, action TEXT);
+        INSERT INTO saga VALUES('S42','AUTHORIZING',7,0);
+        """)
 
-## 14. 扫雷自测与完整答案
+    def advance(msg, crash=False):
+        db = connect()
+        try:
+            db.execute("BEGIN IMMEDIATE")
+            if not db.execute("INSERT OR IGNORE INTO inbox VALUES(?)", (msg,)).rowcount:
+                db.rollback()
+                return "duplicate"
+            n = db.execute("""
+                UPDATE saga SET phase='ALLOCATING', version=version+1
+                WHERE id='S42' AND phase='AUTHORIZING' AND version=7 AND cancel=0
+            """).rowcount
+            if not n:
+                db.rollback()  # do not ACK before reading evidence in real reducer
+                return "stale"
+            db.execute("INSERT INTO outbox VALUES('S42:allocate','Allocate')")
+            if crash:
+                db.rollback()  # model process death before COMMIT
+                return "rolled back"
+            db.commit()
+            return "advanced"
+        finally:
+            db.close()
 
-1. **Saga 能否自动提供全局隔离？** 不能，中间提交可见，需预留、语义状态及权威原子约束防止非法并发。
-2. **库存明确不足要释放库存吗？** 不应释放不存在的预留，先确认实际结果，补偿针对已发生效果。
-3. **付款授权与扣款能否用相同补偿？** 不能假定，授权通常撤销、已捕获可能退款，具体依真实支付协议。
-4. **两个协调者都收到成功结果怎么办？** 用消息去重、状态版本条件及同事务下一动作意图，只允许合法推进，参与者仍幂等。
-5. **定时器超时是否证明远程动作停止？** 不证明，它只结束等待，结果可能迟到，应查询并协调未知状态。
-6. **补偿调用返回前断线怎么办？** 结果可能已成功，查询同一补偿意图并安全重试，不能直接创建新退款。
-7. **先读状态再无条件写安全吗？** 不安全，并发可能已改变状态，需要原子条件检查与更新。
-8. **已终态 Saga 的迟到付款成功能否丢弃？** 不能无条件丢弃，需要退款或人工等收尾责任，终态不抹去在途效果。
-9. **12秒预算、两次4秒调用和3秒退避还剩多少？** 理论剩1秒，还要覆盖本地开销，不能无条件第三次尝试。
-10. **旧实例升级后能否按新流程从头执行？** 不能，已发生副作用会重复，应绑定版本或安全迁移。
-11. **Trace ID 能否用作付款幂等键？** 不宜，它用于观测且可能随尝试变化，应使用稳定业务意图 ID。
-12. **补偿队列变空能否证明业务恢复？** 不能，可能误确认或删除，需权威结果、状态与对账共同证明。
+    assert advance("E8", crash=True) == "rolled back"
+    with closing(connect()) as db:
+        assert db.execute("SELECT phase,version FROM saga").fetchone() == ("AUTHORIZING", 7)
+        assert db.execute("SELECT count(*) FROM inbox").fetchone()[0] == 0
+        assert db.execute("SELECT count(*) FROM outbox").fetchone()[0] == 0
+    barrier = threading.Barrier(2)
+    def worker(msg):
+        barrier.wait()
+        return advance(msg)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(worker, ["E8", "E9"])) # different messages, same fact
+    assert sorted(results) == ["advanced", "stale"]
+    winner = "E8" if results[0] == "advanced" else "E9"
+    assert advance(winner) == "duplicate"  # restart after COMMIT before ACK
+    with closing(connect()) as db:
+        assert db.execute("SELECT phase,version FROM saga").fetchone() == ("ALLOCATING", 8)
+        assert db.execute("SELECT * FROM outbox").fetchall() == [("S42:allocate", "Allocate")]
+        # Separate initial scenario: cancel takes the version first.
+        db.execute("DELETE FROM outbox")
+        db.execute("DELETE FROM inbox")
+        db.execute("UPDATE saga SET phase='AUTHORIZING', version=7, cancel=0")
+        assert db.execute("""
+            UPDATE saga SET cancel=1,version=8 WHERE id='S42' AND version=7
+        """).rowcount == 1
+    assert advance("E10") == "stale"
+    with closing(connect()) as db:
+        assert db.execute("SELECT cancel,version FROM saga").fetchone() == (1, 8)
+        assert not db.execute("SELECT * FROM outbox").fetchall()
+    print("SQLite", sqlite3.sqlite_version, sorted(results),
+          "rollback, duplicate, CAS/outbox and cancel guard passed")
+~~~
 
-## 15. 速记、一手来源与验证边界
+实测（SQLite 3.55.0）：
 
-- Saga 是本地事务、持久状态、恢复责任与业务补偿，非跨库技术回滚。
-- 编排控制流程，参与者拥有领域；协同隐藏部分直接调用，也保留契约依赖。
-- 成功、拒绝、未知分开，超时不抹去副作用，迟到结果仍需责任。
-- 每步与补偿稳定幂等，状态转换与待发意图协调提交。
-- 预留与语义锁管理中间态，不能用补偿替代强不变量。
-- 流程版本、人工介入、对账和故障实验属于实现本身。
+~~~text
+SQLite 3.55.0 ['advanced', 'stale'] rollback, duplicate, CAS/outbox and cancel guard passed
+~~~
 
-一手资料于 2026-12-09 核验：[AWS Saga Orchestration](https://docs.aws.amazon.com/prescriptive-guidance/latest/cloud-design-patterns/saga-orchestration.html)、[Microsoft Saga Pattern](https://learn.microsoft.com/en-us/azure/architecture/patterns/saga)、[Microsoft Compensating Transaction](https://learn.microsoft.com/en-us/azure/architecture/patterns/compensating-transaction)。资料用于核验编排/协同、幂等、隔离及补偿恢复边界，不把示例云产品或文档中的概括当作所有数据库和工作流引擎的保证。具体引擎的持久执行、版本升级、消息与重试 API 需按部署版本另行核验，本文未依赖某一引擎默认值。
+两个线程谁胜出不确定，排序后输出固定。证明的是此本地实现的单次合法推进；模拟 commit 前崩溃采用显式 ROLLBACK，不是实际 kill 进程。取消先胜时正向推进 CAS 被拒且无新 outbox；真实处理器仍需重读事实并执行补偿，不能丢 E10。SQLite 未验证 PostgreSQL 读写隔离、真实 WAL 崩溃恢复或跨服务交付。
 
-所有案例与预算为虚构教学设计。已静态核对原知识点全部覆盖、所有正文自足性、12秒预算算术、状态与迟到补偿语义、Markdown标题表格链接和重复内容；未运行流程引擎、代码、支付或故障实验，不将设计示例视为生产验证。
+### 7.3 上线前故障注入计划（未执行的集成场景）
+
+| 注入点 | 执行顺序 | 必须断言 |
+| --- | --- | --- |
+| 入口 DB commit 前/后进程退出 | 客户端不收 202，用同请求键重试 | O42 单一、初步 Reserve 意图不丢 |
+| Reserve/Allocate commit 后、事件发布前 | 杀 worker，relay 恢复 | R42 仅一次占用，不丢成功证据 |
+| Relay 发送后、SENT 前 | 重启重发同 m | 参与者只产生一次逻辑副作用 |
+| 付款提供方 commit 后代理断线 | t=6 timeout，用户取消，迟到 A42/C42 | 无重复授权/捕获，等待证据后正确 void/refund |
+| Reserve TTL 到期与 Allocate 同时 | 两次改变相对顺序 | 仅一有效转换，库存守恒 |
+| Cancel 与 Confirm CAS 并发 | 两者分别先提交 | 不能同时确认与原 Saga 取消；确认后走售后 |
+| Refund 未决、Release 已成功 | 重试、查询、重复退款回调 | CANCEL_REQUESTED，只有真实闭合才 CANCELLED |
+| 旧租约 worker 继续运行 | 新 worker 已推进，旧命令/结果迟到 | 旧 version/fencing 被拒或同 key 返回原效果 |
+| v1 等付款结果时部署 v2/回滚 | 重放旧结果、旧 timer | 仍按映射的旧操作 ID 和流程版本处理 |
+| 人工重放与自动对账同时 | 双方读取相同 v19 | 同一补偿责任；另一方 409 或重复结果 |
+
+实际集成环境应使用测试租户、可控假支付 provider（可以注入响应丢失但提交成功）、隔离 DB/broker、可控时钟和无真实资金。关键指标是业务不变量和未决责任持久化，而非“接口返回成功”；测试也要主动检查不可能结果没有产生。
+
+## 8. 面试练习：用证据、状态与时序回答多层追问
+
+以下均为教学模拟面试题，不声称任何公司真题。先给结论，再明确机制、失败边界、选择。
+
+### 8.1 为什么不用普通的同步调用三次 + try/catch？和 2PC 有什么关系？
+
+**回答：** Order 创建本地提交、库存预留本地提交、支付远端提交，是三个独立原子域。最后 catch 只能处理本进程异常，不能让之前的 commit 消失；进程崩溃时 catch 甚至不执行。Saga 要把待发操作、结果和补偿责任持久化，明确未知和失败，故障后可继续。从数据库机制看，Saga 没有 2PC 的全局原子提交协议，也不自动提供跨事务隔离。若本来一库就做得完，没理由为模式拆开。
+
+**Follow-up 1：补偿成功与真正 rollback 有什么区别？** R42 release 后数量抵消，但库存历史存在；付款退款也留交易记录和可能费用，其他订单期间的提交必须保留。Rollback 只在本事务未提交边界撤销。
+
+**Follow-up 2：业务必须立即见到总账余额一致呢？** 将总额约束放在同一权威事务，或只在所有资源支持时评估原子提交。不能把事后修复当即时约束。
+
+### 8.2 两个协调者处理同一成功事件，如何保证只触发一次 Allocate？
+
+**回答：** S42 AUTHORIZING v7，两个消费者收到 E8/E9。单条条件更新按 phase/version/cancel=false，只有一个提交成功；Inbox、step 证据和 Outbox 同库事务。失败者回滚后读 v8，识别已处理的逻辑结果。若 E8 重投，Inbox 去重；若消息 ID 改而 operation ID 相同，参与者另有业务幂等。relay 可能重复发同一命令，不能声称只投递一次。
+
+**Follow-up 1：CAS 成功后但尚未发消息就崩溃？** Outbox 与 CAS 同 commit，恢复后 relay 可继续发；若单独更新状态再发送，一次崩溃就丢下一步。
+
+**Follow-up 2：发成功但 ACK 丢了？** 按原 messageId 重投，参与者 operationId 去重。对于外部支付，提供方需支持幂等与查询，否则只能保留未决风险。
+
+**Follow-up 3：租约失效旧 worker 活着呢？** CAS 保护本地状态，远端需检查 fencing token/业务状态和原 key；租约本身不能取消已在途请求。
+
+### 8.3 Orchestration 和 Choreography 是否只是同步和异步的区别？
+
+**回答：** 不。两者都能用异步消息。区别是流程决策放在 S42 控制器还是分散在每个订阅服务。核心订单有取消、超时、资金恢复，需要明确持久步骤，编排更可见；无关反馈如订单已确认邮件与分析，可以独立协同。协同降低直接调用依赖，但依赖事件格式、因果与取消协议。
+
+**Follow-up 1：PaymentCaptured 先于 InventoryAllocated 到 Order 怎么办？** 记录两个事实并按相同 Saga/操作/资源 ID 建证据，齐备才 CAS 确认。不能简单按到达顺序替代业务依赖。
+
+**Follow-up 2：取消消息先到，ReserveRequested 后到呢？** 持久关闭墓碑，拒绝旧意图；如果没有墓碑，取消之后仍可能占用库存。付款已在途还需查询真实最终结果后才出 PaymentClosed。
+
+### 8.4 付款 timeout、库存过期、取消同时发生，下一步是 Refund 吗？
+
+**回答：** Timeout 不是权威失败。记录 P42 未知、冻结正向推进，查询原意图：AUTHORIZED 则 Void；CAPTURED 则 Refund；明确 DECLINED 则无需资金补偿；NOT_FOUND 若不能证明不会迟到仍 UNKNOWN。库存 R42 若已 EXPIRED 不再加回；若已 ALLOCATED 且取消取得权威决议则释放。资金和库存责任都证实闭合才 CANCELLED。
+
+**Follow-up 1：能否先 Release？** 本例取消已封闭确认/发货，库存释放与资金恢复独立，可并行；但取消界面仍不能说资金闭合。若业务规定必须先资金处置，则服从依赖。
+
+**Follow-up 2：查无记录，直接重试新的 key？** 会导致第一笔实际成功后再创建第二笔。仍有业务许可、提供方支持时只能原 key 重试；取消后只查询或关闭。
+
+**Follow-up 3：退款超时了呢？** 原 refund intent 查询，不能创建新的退款请求当成重试。超预算转人工，保留资金未闭合记录。
+
+### 8.5 预留怎样防止两个订单都卖出最后一件？
+
+**回答：** 只在库存权威执行条件更新 available>=qty，并原子持久预留。两个事务 qty=1、available=1，READ COMMITTED 的同一行竞争使后更新者重新评估 WHERE，已变 0 则返回零行；T1 回滚则 T2 可成功。差异来自原子状态变化，不来自补偿。
+
+**Follow-up 1：已经查询 HELD 有效，付款成功后就可以确认？** 不行；查询与确认间可过期。Allocate 与 Expire 在同一预留状态门禁仲裁；只有 allocation 有效证据才允许通过确认 guard。
+
+**Follow-up 2：到期 timer 收到旧 HELD 快照怎么办？** 再次以当前权威状态检查，ALLOCATED 不能走普通到期。不能靠旧消息时间戳写库存。
+
+### 8.6 如何在运行中的流程升级，以及引擎是否自动解决幂等？
+
+**回答：** S42 已绑定 v1，业务操作 ID 保持稳定；新版 v2 启动新实例，旧实例按旧逻辑完成或受控映射，尤其 UNKNOWN 状态不能当从未执行。迁移与定时器 generation 一起 CAS，回滚入口不重启旧实例。AWS Step Functions 标准模式可用版本 ARN/别名选择定义，StartExecution 的同 name/input 幂等限于文档条件，Task 外部副作用仍要使用 provider key 和查询。
+
+**Follow-up 1：MaxAttempts=1 表示最多一次请求？** 不是，含初次最多两次。配 TimeoutSeconds=4、3 秒初次间隔和 FULL jitter，仍需检查总业务截止和队列开销。
+
+**Follow-up 2：引擎 SUCCEEDED 是否退款一定到账？** 取决于状态机是否检查权威实质性闭合，若仅提交退款请求就标 SUCCESS 则不是。引擎履历与金融事实不能混用。
+
+### 8.7 SLO 看见 CPU 很低，为什么交易仍不健康？
+
+**回答：** 可能大量 Saga 阻塞在未知支付或补偿，CPU、HTTP 200 并不度量业务结果。监控在途年龄、每阶段、对账差异、退款待处理金额和 outbox lag。80/s 新请求、100/s 恢复吞吐、9600 待处理，净 20/s，理论 480s。若恢复与入口相等，永远消化不了旧积压。
+
+**Follow-up 1：要不要增协调者副本？** 若瓶颈是付款 provider 50/s，增 worker 只加重重试。控制入口、退避、为未知查询/补偿保留容量，再评估真正瓶颈。
+
+**Follow-up 2：人工能否把状态改为已完成来清积压？** 不行，必须校验证据并用同一恢复命令/CAS/审批形成闭环，否则把未决资金隐藏起来。
+
+## 9. 扫雷自测（逐题答案与理由）
+
+1. **两个独立本地提交能否通过最后一个 catch 统一回滚？** 不能。前两个 commit 已经生效，后续仅有新业务恢复动作。
+2. **Saga 能否提供自动全局隔离？** 不能。HELD/PENDING 对其他事务可见，靠权威原子条件维护库存不变量、语义锁保护中间态。
+3. **available=1，T1 条件扣减成功后回滚，T2 能否成功？** 能，若没有其他竞争且请求有效，T2 获得原余额 1；T1 提交则 T2 条件失配。
+4. **R42 状态 ALLOCATED，旧 expiry timer 能否释放？** 不能。它仅适用于 HELD 且到期；已分配资源受履约/取消决议约束。
+5. **授权成功是否说明 EUR60 已经捕获？** 不说明。授予支付许可/额度冻结与实际 capture 有不同证据和补偿。
+6. **两个不同 messageId 对应同 operationId，是两个付款意图吗？** 不是。相同操作键与请求必须同一效果；消息/尝试标识不能替代业务键。
+7. **同业务 key 请求金额从 6000 改 7000 能否直接重试？** 不能，应当拒绝参数冲突，金额变化须走新业务决策。
+8. **CAS 和 Outbox 分开事务有什么故障？** 状态更新后进程退出且下一命令尚未保存，Saga 卡住；同库原子提交关闭这一窗口。
+9. **Outbox 已写是否等于参与者完成？** 不是，它只持久化发送意图；relay、消费者和效果证据还需恢复。
+10. **HTTP 客户端超时并取消任务是否能证明 A42 没提交？** 不能。已提交副作用可迟到，保持 UNKNOWN。
+11. **提供方查询 P42 NOT_FOUND 是否必然可终止取消？** 不是，可能在途；需要能排除迟到的关闭/拒绝等终定证据。
+12. **COMPENSATING 状态收到重复 Release，库存会加两次吗？** 正确实现不会，operation 与 R42 状态两重门禁只释放该预留一次。
+13. **退款、释放是否一律倒序？** 不一定。按依赖图决定；本例取消已封闭履约后可并行，仍等两项闭合。
+14. **原 Saga 已 CONFIRMED，能否迟到的 Cancel 改为 CANCELLED？** 不能，原决议互斥；按售后协议另开流程。
+15. **12 秒预算，两次 4 秒调用与 3 秒间隔还剩多少？** 1 秒，含本地开销；不能无条件第三次。
+16. **AWS Standard StartExecution 的同 name+input 幂等可保证 Lambda 只扣款一次吗？** 不能。它是启动执行的有限语义，Task 仍可重试。
+17. **升级流程只改 Event Schema 是否足够？** 不够。数据兼容与流程版本/历史副作用不同；旧定时器、操作键和补偿须映射。
+18. **取消以后突然到一条此前不知道的真实付款成功，直接忽略吗？** 不能。核对权威，创建受审计的收尾责任，查协议缺陷；若已彻底闭合，这种新效果本应不可能。
+19. **只扫描 PAYMENT_UNKNOWN 和 COMPENSATING 能发现全部差异吗？** 不能，终态孤儿付款须按权威账本反向对账。
+20. **100/s 恢复能力，入口 80/s，9600 积压，是否 96 秒清完？** 不是，持续入口后净 20/s，至少 480 秒（假设无额外重试）。
+
+## 10. 速记与一手资料
+
+- 本地提交 + 独立业务恢复，不是跨库 ROLLBACK；全局隔离从来不是 Saga 默认能力。
+- 谁拥有资源谁维护不变量。预留/分配与到期是原子状态机；PENDING 是语义锁。
+- Orchestration = 持久控制和恢复责任；Choreography = 分布式订阅拓扑，仍有终态与关闭合同。
+- 命令是意图，事件是事实；messageId、operationId、stepId、workflowVersion 各有用途。
+- CAS + Inbox + Outbox 原子推进；参与者幂等；外部效果必须依提供方契约查询。
+- Timeout 不是 NO；取消不是已取消；补偿不是已补偿；Pivot 后按新的承诺路径恢复。
+- 版本演进绑定存量，人工修复/对账以权威证据、稳定操作键和审批闭环。
+
+官方/一手来源（本次核验 2026-12-30）：
+
+- [AWS Prescriptive Guidance: Saga orchestration pattern](https://docs.aws.amazon.com/prescriptive-guidance/latest/cloud-design-patterns/saga-orchestration.html) 与 [Saga choreography pattern](https://docs.aws.amazon.com/prescriptive-guidance/latest/cloud-design-patterns/saga-choreography.html)：控制拓扑、可靠性、隔离缺口。
+- [Microsoft Azure Architecture Center: Saga distributed transactions pattern](https://learn.microsoft.com/en-us/azure/architecture/patterns/saga) 与 [Compensating Transaction pattern](https://learn.microsoft.com/en-us/azure/architecture/patterns/compensating-transaction)：局部事务、pivot、补偿、并发与独立恢复。本文订单协议、参数和表设计是自行推导教学模型。
+- [PostgreSQL 18: Transaction Isolation](https://www.postgresql.org/docs/18/transaction-iso.html)：READ COMMITTED 的行更新等待和条件重新求值，不能将 PostgreSQL 细节自动推广到所有 DB。
+- AWS Step Functions 当前官方 API/开发指南：[StartExecution](https://docs.aws.amazon.com/step-functions/latest/apireference/API_StartExecution.html)、[版本与别名](https://docs.aws.amazon.com/step-functions/latest/dg/concepts-cd-aliasing-versioning.html)、[执行关联版本](https://docs.aws.amazon.com/step-functions/latest/dg/execution-alias-version-associate.html)、[Retry/Catch](https://docs.aws.amazon.com/step-functions/latest/dg/concepts-error-handling.html)。引擎只用于说明特定 API；真实产品部署/权限和提供方协议需另行核验。
+
+验证边界：第 7 节两段 Python 实测通过；PostgreSQL SQL、ASL 片段、AWS CLI、支付/消息集成、生产容量数字与完整故障注入矩阵未执行，属于有输入与结果的机制推演或测试计划。没有真实资金、用户数据、生产业务或付费资源。本文不保证给定模型在任意实现下无缺陷。
+
