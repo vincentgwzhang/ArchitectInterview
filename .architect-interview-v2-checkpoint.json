@@ -3,23 +3,27 @@
   "path": "05-微服务架构/03-分布式数据一致性/01-分布式事务、2PC与最终一致性.md",
   "base_commit_sha": "06f734cc74e3b0a4c539ae19751de44227c63d9c",
   "base_blob_sha": "420f51d936a5d09b63f0c7762ff24e4a4f437ded",
-  "draft_blob_sha": "420f51d936a5d09b63f0c7762ff24e4a4f437ded",
+  "draft_blob_sha": "4efa63d55df50e9195b478839ac7affe6a1b72dd",
   "run_token": "v2-1798590506933-w28mqi6f5j",
   "lease_epoch": 42,
-  "checkpoint_seq": 1,
-  "previous_checkpoint_commit_sha": null,
+  "checkpoint_seq": 2,
+  "previous_checkpoint_commit_sha": "ec8fe4381076efdd0f62d257207e84700979ce2b",
   "knowledge_units": [
     {
       "id": "U1",
       "title": "本地ACID、跨资源失败、原子提交与隔离/线性一致性",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "本地ACID、2个资源边界、HTTP失败和跨库可见性矩阵；保留原强一致/线性一致性/部分提交"
+      ]
     },
     {
       "id": "U2",
       "title": "经典2PC状态机、持久决定、失败窗口与XA恢复",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "持久决定状态机、6类故障及不可区分性、XA JDK21 API、启发式和fencing，官方文档与Gray/Lamport原始论文核验"
+      ]
     },
     {
       "id": "U3",
@@ -47,8 +51,8 @@
     }
   ],
   "pending_issues": [
-    "U1-U6待整改"
+    "U3-U6 待完整整改"
   ],
-  "next_action": "先完成ACID边界、2PC状态机、故障矩阵与XA恢复，再进行PostgreSQL及最终一致性推演",
+  "next_action": "下一步 PostgreSQL 实际命令与资源锁、容量；最终一致性权威写约束",
   "final_review": "PENDING"
 }
