@@ -3,11 +3,11 @@
   "path": "05-微服务架构/03-分布式数据一致性/05-幂等键、去重表与一致性校验.md",
   "base_commit_sha": "50c8c58d32a352860b2ee5f356bd1ee6a2bcd0b1",
   "base_blob_sha": "c2dda3f76431c80c7b182e0c03fb62514c153a02",
-  "draft_blob_sha": "5dcb9c8943defec74a165f285815a0ec34fb940a",
+  "draft_blob_sha": "c71b648fcf703763c46ff73fd310d860543d2a68",
   "run_token": "v2-1798662860794-zl6xyuk20lq",
   "lease_epoch": 46,
-  "checkpoint_seq": 2,
-  "previous_checkpoint_commit_sha": "dd22c2b5cefce13acf2ee79bbf5af033442b98ef",
+  "checkpoint_seq": 3,
+  "previous_checkpoint_commit_sha": "775888b4ad2a77fecdb9ac2572239076fb645d7e",
   "knowledge_units": [
     {
       "id": "U1",
@@ -28,14 +28,18 @@
     {
       "id": "U3",
       "title": "长任务与外部副作用、UNKNOWN和fencing",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "外部 pk7、两个超时历史、epoch=1/2条件写回、回调竞态与退款独立身份，核验 Stripe API v1 与 Redis 锁文档"
+      ]
     },
     {
       "id": "U4",
       "title": "消费者Inbox、业务唯一身份、自然幂等与乱序",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "Inbox和库存同事务；E10/E11/R10逐步状态，ACK窗口、offset 20-22连续水位、快照与增量、Upsert反例"
+      ]
     },
     {
       "id": "U5",
@@ -57,8 +61,8 @@
     }
   ],
   "pending_issues": [
-    "U3-U7待整改及实验"
+    "U5-U7待整改及实验"
   ],
-  "next_action": "U3-U4：长任务、外部不确定窗口、Inbox和自然幂等",
+  "next_action": "U5-U6：留存、恢复代次、对账切点及修复推演",
   "final_review": "PENDING"
 }
