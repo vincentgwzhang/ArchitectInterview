@@ -3,11 +3,11 @@
   "path": "05-微服务架构/03-分布式数据一致性/02-Saga编排、事件协同与补偿事务.md",
   "base_commit_sha": "2215e6ff180f9e8822c497a8a97c223131052b38",
   "base_blob_sha": "aaf8a4c0aa9da5f53c13be64455b6ecdd4e09353",
-  "draft_blob_sha": "ce86d8e6941c8ea6b5d783fe4127fbcf1e6b6c66",
+  "draft_blob_sha": "96fd1298f9c78a3e30ec162ebd1d3ec372503bdb",
   "run_token": "v2-1798609016556-7nu1e7gveba",
   "lease_epoch": 43,
-  "checkpoint_seq": 3,
-  "previous_checkpoint_commit_sha": "a702133ddc43875e5e3bc336ca20e8217ecfd531",
+  "checkpoint_seq": 4,
+  "previous_checkpoint_commit_sha": "fa2e00d48d5df096a0fd9753c1084e1ffa3fb168",
   "knowledge_units": [
     {
       "id": "U1",
@@ -44,8 +44,10 @@
     {
       "id": "U5",
       "title": "版本演进、人工介入、对账、安全、容量与选型",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "运行态v1/v2迁移、rollback/旧timer，AWS Standard StartExecution/版本和Retry/Catch官方API核验；对账表、人工CAS安全、容量/积压算术与架构选择；云示例未运行"
+      ]
     },
     {
       "id": "U6",
@@ -55,8 +57,8 @@
     }
   ],
   "pending_issues": [
-    "待U5版本/运营/引擎选型，U6实验和全文验收"
+    "待U6实验入文、面试、自测及逐节最终验收"
   ],
-  "next_action": "重写版本与运营，运行本地实验",
+  "next_action": "已实测两段代码；加入实验、逐项复审",
   "final_review": "PENDING"
 }

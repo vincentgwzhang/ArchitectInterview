@@ -343,34 +343,139 @@ payment_closed & inventory_closed & no unresolved forward effect
 
 Pivot（不可逆转折点）是流程中从可取消补偿转入业务必须向前完成的点。此处 CONFIRMED 持久提交就是原订单 Saga 承诺边界；配送交接是更强的物理不可逆点。尽量把不可逆动作后置并让后续可重复完成。例如确认后发货服务返回 503，优先同 F42 按策略重试；持续失败升级而非盲目重置订单。Pivot 后的“retryable”是设计目标，并非数学保证永久故障必成功。退款或退货另有业务约束与费用。
 
+## 5. Versioned Workflow：运行中的实例不是一段随时重启的代码
+
+### 5.1 区分流程版本、状态版本、消息 Schema 与操作 ID
+
+t0 启动 S42 绑定 workflow_version=1，停在 AUTHORIZING（A42 也许已授权），t1 新部署 v2 加入 CheckRisk，改变顺序为 Reserve -> CheckRisk -> Authorize -> Allocate -> Capture -> Confirm。错误实现从当前代码第一步重新跑所有 PENDING 实例；会再次 Reserve、甚至用新 key 再授权。仅改消息 schemaVersion=2 不代表旧流程可以按新顺序执行。
+
+| 版本 | 所属对象 | 示例 |
+| --- | --- | --- |
+| workflow_version | Saga 逻辑定义 | v1 已开始的 S42 继续 v1；新 S43 用 v2 |
+| state version | 同一个 S42 状态的并发版本 | v7->v8 不是工作流升级，是 CAS |
+| schemaVersion | 命令/事件协议结构 | 新增可选 riskRef 兼容老消息；必填字段需协商 |
+| operationId | 一次实际副作用意图 | v1 authorize 已发不能因为代码 v2 就换 key；迁移保留 |
+
+可选方案：
+- **Drain**：旧实例继续旧 reducer、处理器、定时器及补偿逻辑，新实例走 v2。代价是至少同时维护两套兼容路径直到旧实例/重放期结束。若 v1 仍存在高风险缺陷，不能无脑继续，需受控拦截。
+- **显式迁移**：仅有可证明映射的状态允许转换。例如 S42 RESERVING 且 Reserve 已成功、未发 Authorize，v2 可从 RISK_CHECK 开始；若 Authorize 已发且 UNKNOWN，不能迁移为“未授权”，先解决未知或迁到具有等价状态与恢复语义的版本。迁移事务 CAS 旧版本/状态版本，复制已有证据，保留原 operation ID，更新新 step 与 timer generation 的原子关系。迁移期间暂停发新版命令直到旧在途动作得到处置。
+- **Rollback**：不能只回退容器。旧二进制如果不认识 RISK_CHECK，可能把它误当初始状态或失败；保留兼容读/处理器、将新入口流量改回 v1，新版已开始的实例仍按对应版本完成。数据库采用兼容扩展/回填/收缩，不能立即删旧事实字段。
+
+验证矩阵至少包含：v1 卡在 PAYMENT_UNKNOWN -> 部署 v2 -> 老授权事件到达；v1 补偿中 -> 切回旧版本 -> Refund 重投；v2 新实例 -> 回滚入口 -> RISK_CHECK 仍可执行；旧 timer 迟到不触发新步骤。每一种要断言已产生的操作次数、状态 guard、终态证据和版本可读性。
+
+### 5.2 引擎实例：AWS Step Functions 标准工作流的机制和限度
+
+以下使用 AWS Step Functions 文档当前可用的 Standard workflow、Amazon States Language (ASL) JSONPath 版本模式，说明真实配置语义；未创建云资源、未运行以下命令/API，ARN 为教学占位（假设版本、别名、函数已由 IaC 发布）。本节不要求依赖云产品完成前述协议。
+
+例如已发布 OrderSaga 不可变版本 3 和 4，别名 PROD 将入口流量切换到版本 4。StartExecution 指定版本 ARN：
+
+~~~bash
+aws stepfunctions start-execution \
+  --state-machine-arn arn:aws:states:eu-west-1:123456789012:stateMachine:OrderSaga:3 \
+  --name shop-A-S42 \
+  --input '{"sagaId":"S42","tenantId":"shop-A","orderId":"O42","workflowVersion":1}'
+~~~
+
+版本号 3 是引擎定义快照，不要求等同业务 workflowVersion=1。也可通过 :PROD 入口选择已配置的版本，执行在启动时关联版本；将别名改向 4 不会把已经开始的 S42 自行搬成另一个工作流。未限定 ARN 使用启动时最新 revision，且不关联某个已发布 version；审计/可复现性需要明确版本。DescribeExecution 可查询 Standard 执行的状态、输入输出（注意敏感数据和权限）与相关版本 ARN；不能只依据执行 ARN 推定资金状态。
+
+StartExecution 的 Standard 幂等范围：同一状态机、name 和 input 与仍运行中的执行相同时，可取回相同启动响应；已关闭或输入不同会出现 ExecutionAlreadyExists；名字可按文档在关闭后 90 天复用。Express 的该 API 不具同样幂等保证。这是**引擎执行启动**语义，不是业务付款幂等，更不保证所有 Task 副作用一次。不能用新的执行名把失败重放为新付款意图。
+
+示意 ASL 的一个 Task 状态（不是完整状态机；需要定义 ClassifyAuth、ResolveAuth 和已部署 Lambda，未执行验证）。假设 Lambda 将明确业务拒绝作为结构化正常返回，由 Choice 状态分类；只有已证明安全的暂态异常才以自定义 TransientSafe 抛出。超时进入查询，而非自动退款。
+
+~~~json
+{
+  "Type": "Task",
+  "Resource": "arn:aws:states:::lambda:invoke",
+  "Parameters": {
+    "FunctionName": "arn:aws:lambda:eu-west-1:123456789012:function:payment-adapter:3",
+    "Payload.$": "$"
+  },
+  "TimeoutSeconds": 4,
+  "Retry": [
+    {
+      "ErrorEquals": ["TransientSafe"],
+      "IntervalSeconds": 3,
+      "MaxAttempts": 1,
+      "BackoffRate": 2.0,
+      "JitterStrategy": "FULL"
+    }
+  ],
+  "ResultPath": "$.authResult",
+  "Catch": [
+    {
+      "ErrorEquals": ["States.Timeout"],
+      "ResultPath": "$.authError",
+      "Next": "ResolveAuth"
+    },
+    {
+      "ErrorEquals": ["States.ALL"],
+      "ResultPath": "$.authError",
+      "Next": "ResolveAuth"
+    }
+  ],
+  "Next": "ClassifyAuth"
+}
+~~~
+
+- 输入必须已有 Kauth 等固定 ID 和 deadline（上例仅是启动输入，前序步骤应补足）；payload 沿用原意图，函数端验证授权/期限。Task 成功返回的 Lambda integration 输出有 Payload 等包装，ClassifyAuth 需要检查 $.authResult.Payload 的业务结果。
+- TimeoutSeconds=4 只控制任务等待；不证明 Lambda 或下游支付未生效。TransientSafe 的 MaxAttempts=1 表示初次失败后最多一次重试，总调用至多 2 次；首次间隔上限 3 秒，FULL jitter 随机化。状态机整体超时、排队和应用业务 deadline 不是靠此段自动满足。Catch 将错误保存到指定路径，原输入不会被错误覆盖；States.ALL 也不是所有终止错误都可捕获（如 States.Runtime）。顶层执行超时/中止还需外部恢复。
+- 工作流定义版本固定不代表所有调用目标版本固定：若 Resource 调用可变 Lambda 别名，旧流程也可能调用新函数；示例显式函数版本 :3，并要求消息和下游服务治理兼容。引擎提供持久执行历史、重试调度和查询，仍需要资源端幂等和补偿证据。不要把引擎状态 SUCCEEDED 当作外部退款到账。
+
+自建 DB reducer 优点是与 Order CAS/Outbox 同事务很直接；缺点是自己维护 timer、分区、恢复、审计和迁移。引擎适合长时间等待/审批、高复杂度、多种调用，但新增平台依赖、SDK/IAM、运维或按转移计费，且引擎与业务数据库之间仍有跨资源边界。评估每订单实际状态转移和恢复预算，不能用产品名称替代上述不变量。
+
+## 6. 生产中的恢复责任、对账、安全与容量
+
+### 6.1 对账不是总数相等，而是逐业务键、证据与修复闭环
+
+假设现在 t=600 秒，正常传播缓冲 30 秒，SLO 99% 的订单在 60 秒内达到确认或真实取消（虚构目标，不是实测）。从协调 DB 找到以下订单，根据 O42->R42/P42/C42 映射查询 **权威** 服务状态，不以缓存/搜索索引为准。对账批次必须有游标、限速和操作审计，按 tenant 切分。
+
+| Saga / 年龄 / 局部记录 | 权威证据 | 修复动作 |
+| --- | --- | --- |
+| S42 PAYMENT_UNKNOWN 500s | P42 AUTHORIZED(A42)，R42 EXPIRED | 记录授权事实；因不可分配进入取消，Void 同一 Kvoid，等闭合 |
+| S43 COMPENSATING 200s | R43 RELEASED；C43 refund FR43 已成功 | 重建原退款证据，CAS 汇总补偿，可取消；不再创建退款 |
+| S44 CONFIRMED 120s | R44 ALLOCATED，C44 CAPTURED，F44 不存在 | 校对 outbox F44，重发同一履约意图，不回滚确认 |
+| S45 CANCELLED 300s | P45 CAPTURED（账目无退款） | 严重不一致；冻结/升级新的补偿责任、通知资金负责人，核验并执行原范围退款；保留历史决议和差异 |
+| S46 CAPTURING 2s | 权威捕获成功，本地未更新 | 在传播缓冲内先按既定消费/查询恢复；不要马上双重修复 |
+
+示意扫描查询（PostgreSQL SQL；未运行）：索引可为 (phase, next_retry_at) 或针对未决状态的部分索引；用 keyset 游标批量读，重试不改原业务意图。截止时间只用权威数据库时钟刻度。人工与扫描器也必须走同一 reducer/command CAS，避免两个修复任务分别退款。
+
+~~~sql
+SELECT tenant_id, saga_id, phase, version
+FROM saga
+WHERE phase IN ('AUTHORIZING','CAPTURING','COMPENSATING','MANUAL_REVIEW')
+  AND next_retry_at <= CURRENT_TIMESTAMP
+ORDER BY next_retry_at, saga_id
+LIMIT 100;
+~~~
+
+该查询只是候选，不取得排他执行权；多个扫描器可能读到同一行，必须 claim/CAS，实际分片或 SKIP LOCKED 可用于调度本地行，不能持锁执行远端 I/O。也要做反向查询（远端退款/捕获日志有 P45 但本地已终态或投影缺失），仅扫描非终态会漏掉孤儿效果。
+
+人工介入（Manual Intervention）应保留谁、何时、理由、权威证据、原 step/operation、当前版本、申请/审批、执行结果和待办期限。运维 UI 示例：operator 查询 S45，发 POST /ops/sagas/S45/actions/refund（教学接口），携带 expectedVersion=19、C45、amountMinor、idempotencyKey 和审批票据。服务端从权威记录校验金额/归属、批准范围及当前状态，CAS 创建一次补偿责任并投递正常命令；若 v19 已变化返回 409，让操作员重新查看。不能让 UI 直接 UPDATE status='SUCCESS' 或无审核重发任意付款。日志只留脱敏引用、错误分类和金额币种（按合法需要），不写完整支付凭证、原始 Token 等。验签 webhook、校验 event source 与 tenant；用户可提交 orderId 不能据此获得跨租户退款权限。
+
+### 6.2 衡量的是完成和积压，不是“协调者活着”
+
+| 指标 | 初始示例和解释 |
+| --- | --- |
+| 入口 acceptance latency / rate | 100ms 内受理不等于履约完成；单独看完成分位数 |
+| end-to-end resolution time | accepted_at -> CONFIRMED 或真正 CANCELLED；未终态也要计年龄，不只统计完成者 |
+| per-phase age / stuck count | 300 个 PAYMENT_UNKNOWN 超过 60 s，而 Saga HTTP 健康，表示业务故障 |
+| compensation backlog / oldest | 退款成功率高但 1 个卡 2 天也应告警；监控待退款金额和币种 |
+| retry / conflict / relay lag | 分辨业务拒绝、超时未知、CAS 冲突、未发布命令、消费堆积 |
+| reconciliation discrepancy | 按意图检测 orphan 捕获或未释放预留；统计修复与人工关闭证据 |
+
+容量推演（不是性能基准）：稳态每秒 80 新 Saga，平均闭环耗时 20 秒（包含恢复），根据 Little's Law 预期约 1600 活跃实例。假如网关 IP 故障导致 80/s 已受理持续 120s，新增 9600 待处理；恢复能力 100/s，而继续接入 80/s，净消化 20/s，理论需 480s 消化积压（无额外重试和瓶颈）。若恢复能力降为 80/s，积压不会降低。将所有重试挤进同一 worker 队列，会让新订单、查询和补偿互相阻塞；为补偿/到期释放预留处理配额，否则库存可能被大量僵尸预留占住。入口限流/暂停受理、优先关闭旧资金责任，具体阈值按 SLO 和资源权威容量设定。
+
+存储也可估算：假设每 Saga 10 条持久 step/event/意图、平均 1 KiB 原始记录，80/s 即 800 KiB/s，24 小时约 65.9 GiB 未压缩逻辑数据（不含索引/WAL/复制/消息体实际差异）。不能只保留最后 status；但也不能无限把全量 payload 写热表。归档完成实例、保留永久订单/资金引用和足够去重/关闭窗，按合规期限删除敏感数据。若业务重放窗口 30 天，7 天删除全部幂等记录是不安全的，需更长期权威唯一约束或终态门禁。跨租户分片避免全局一行锁；热点同一 SKU 则仍由库存自己的权威序列化，不能靠增加协调者副本消除热点。
+
+### 6.3 场景选型得出可实施结论
+
+- **同服务同库强约束**：优先一笔本地事务。跨库拆分之前先证明组织和数据边界收益大于 Saga 的中间态、运营和补偿成本。
+- **跨服务长流程可接受 pending**：S42 这样的资金/库存/取消流程选择持久编排、同意图重试、局部不变量和对账；初期不一定需额外引擎，先满足状态机恢复机制。流程大量人工等待、版本和调度复杂时比较成熟引擎。
+- **独立扇出**：订单确认后通知、审计、分析各自订阅事实，失败不决定原订单终态，适合协同。不要为此引入中心协调服务和无意义补偿。
+- **强制即时全局原子约束、资源无法补偿**：Saga 不合适。重新建模单一权威，或者在参与方支持时评估原子提交协议。外部不支持可查询、幂等也不支持封闭，则把无法自动恢复的责任明确暴露，不能对用户承诺无损自动回滚。
+
 
 <!-- 以下原文仅为待重写工作稿 -->
-## 10. Versioned Workflow：运行中的实例如何演进
-
-流程版本（Versioned Workflow）标识步骤和状态转换规则。Saga 启动时绑定版本，并保存必要步骤结果；新部署不能让旧实例从当前代码的第一步重新开始。旧流程可能已产生授权，新流程改为先扣款，直接套用会重复或改变语义。
-
-可采用旧实例按原版本完成、新实例使用新版本，或通过明确迁移映射升级存量。迁移需核对当前状态、已发生副作用、待发命令和定时器，把无法安全映射的实例隔离处理。回滚程序也要能读取部署后产生的状态，不能只回退容器镜像。
-
-命令和事件契约需兼容，长时间流程可能收到旧格式结果。版本测试应包括挂起后升级、补偿中升级、回滚、旧定时器触发和历史重放。若使用特定工作流引擎，还需按其版本核验持久执行、重放和代码变更规则，不能把框架名字当通用保证。
-
-## 11. Manual Intervention、Reconciliation 与可观测性
-
-人工介入（Manual Intervention）应是受控业务流程：有负责人、处理时限、证据视图、允许操作和审计。操作前查询库存、付款、订单权威状态，使用稳定业务键发送修复命令，不直接把协调者状态改为成功来隐藏外部失败。
-
-对账（Reconciliation）比较权威事实与预期结果，发现消息未发、结果丢失和长时间卡住。按业务键查出订单对应预留、授权、捕获、退款等，不只比较总计数。设置合理传播缓冲，避免刚完成的步骤被当缺失，再分片限速修复。
-
-监控包括受理与完成 SLO、每状态停留年龄、未知结果数量、补偿成功率和年龄、重试量、消息积压、人工队列与对账差异。协调者可用但所有 Saga 卡在 PAYMENT_UNKNOWN，不代表业务健康；简单成功率也会漏掉永远未结束的实例。
-
-安全上按服务身份和可信租户授权，命令携带的 userId 不是权限证明。长流程执行时权限或授权可能过期，应按契约复核。退款、释放和重放工具是高权限入口，需要最小权限、参数校验与审批审计边界，日志不复制完整凭证或支付敏感信息。
-
-## 12. 故障验证与选型取舍
-
-测试应在每个本地提交和远程副作用前后插入崩溃点，覆盖命令重复、结果重复、乱序、超时后成功、取消与确认并发、租约失效旧线程、补偿失败、流程升级和人工重放。关键断言是业务不变量、未决责任持久化和用户状态准确，而不只是方法最终返回成功。
-
-小型团队可先采用明确数据库状态机和可靠消息，流程复杂时再评估成熟工作流引擎。自建减少初期平台依赖，却要承担定时器、恢复、版本和工具；引擎提供能力也有学习、部署、费用和约束。不得仅用节点数或代码行数估算总成本。
-
-核心流程编排、独立通知协同是一种常见混合。无需分布式流程的业务先保留本地事务；必须瞬时满足全局原子约束且无法补偿时，应重新评估边界或协调协议，不能强行把所有问题都包装成 Saga。
-
 ## 13. 面试完整回答与追问
 
 ### 13.1 Saga 和普通远程调用链有什么区别？
