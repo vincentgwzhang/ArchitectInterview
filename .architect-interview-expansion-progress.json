@@ -2525,16 +2525,7 @@
       "07-AWS云架构/08-成本优化与FinOps/04-Spot、Savings-Plans、Reserved-Instances的组合策略.md",
       "07-AWS云架构/08-成本优化与FinOps/05-单位经济成本、成本异常检测与FinOps文化.md"
     ],
-    "active": {
-      "path": "05-微服务架构/03-分布式数据一致性/05-幂等键、去重表与一致性校验.md",
-      "base_commit_sha": "50c8c58d32a352860b2ee5f356bd1ee6a2bcd0b1",
-      "base_blob_sha": "c2dda3f76431c80c7b182e0c03fb62514c153a02",
-      "wip_branch": "architect-interview/v2-wip/70d9086ab574672c",
-      "run_token": "v2-1798662860794-zl6xyuk20lq",
-      "lease_epoch": 46,
-      "lease_until": "2026-12-30T21:03:08.763Z",
-      "last_checkpoint_commit_sha": "5782c86aae208ee12fe71ef276081f529939661b"
-    },
+    "active": null,
     "lease_epoch": 46,
     "lease_duration_seconds": 900,
     "lease_renew_interval_seconds": 300,
@@ -3822,6 +3813,35 @@
         ],
         "commit_sha": null,
         "checkpoint_commit_sha": "49076e89f3990389bbbdc4c1f53b6e5064ddbab2"
+      },
+      "05-微服务架构/03-分布式数据一致性/05-幂等键、去重表与一致性校验.md": {
+        "path": "05-微服务架构/03-分布式数据一致性/05-幂等键、去重表与一致性校验.md",
+        "status": "REWRITTEN",
+        "quality_standard_id": "mechanism-scenario-v2",
+        "reviewed_at": "2026-12-30T20:48:47.196Z",
+        "base_blob_sha": "c2dda3f76431c80c7b182e0c03fb62514c153a02",
+        "content_blob_sha": "3f8db3030a6460eb115a93ffd12b1212c80b525d",
+        "coverage": [
+          "业务效果、HTTP语义、幂等键作用域与请求指纹",
+          "同库短事务、并发唯一约束、结果重放",
+          "长任务与外部副作用、UNKNOWN和fencing",
+          "消费者Inbox、业务唯一身份、自然幂等与乱序",
+          "留存、重放、灾备和容量",
+          "对账切点、差异定位、修复闭环",
+          "实际实验、观测选型、练习及逐节验收"
+        ],
+        "checks": [
+          "HTTP RFC 9110 §9.2.2；请求/事件/业务 ID 及 scope，hash v1、载荷/权限反例逐项推演",
+          "PostgreSQL 18 INSERT、READ COMMITTED 官方校验；余额条件与双唯一约束、commit 响应丢失及 savepoint 推演；PG 实例未运行",
+          "外部 pk7、两个超时历史、epoch=1/2条件写回、回调竞态与退款独立身份，核验 Stripe API v1 与 Redis 锁文档",
+          "Inbox和库存同事务；E10/E11/R10逐步状态，ACK窗口、offset 20-22连续水位、快照与增量、Upsert反例",
+          "按9日最迟恢复推导留存，60,480,000行容量/分区唯一性，重放视图与真实补动作、灾备和多区域互斥",
+          "Count/Sum均600而4键偏差，FULL OUTER JOIN与逐键、W12一致切点、跨分区水位、Missing Event与条件修复/人工分流",
+          "Python 3.12.16/SQLite 3.55.0实际执行双连接竞争、回滚、重放、业务键冲突与拒绝、Inbox、四键对账、旧CAS；全部断言通过；未运行PG/真实Broker/Redis/供应商集成",
+          "6组面试练习连续追问、17题自测及理由、速记、版本链接；原14节逐项覆盖、边界及重复审查，37个标题、围栏、3个实际仓库相对路径与实验代码一致性通过"
+        ],
+        "commit_sha": null,
+        "checkpoint_commit_sha": "5782c86aae208ee12fe71ef276081f529939661b"
       }
     },
     "checkpoint_protocol": {
