@@ -3,11 +3,11 @@
   "path": "05-微服务架构/03-分布式数据一致性/01-分布式事务、2PC与最终一致性.md",
   "base_commit_sha": "06f734cc74e3b0a4c539ae19751de44227c63d9c",
   "base_blob_sha": "420f51d936a5d09b63f0c7762ff24e4a4f437ded",
-  "draft_blob_sha": "565a9d3f4b924c637e90cdc2cb2ffc97c7aedde1",
+  "draft_blob_sha": "792dbf9ffc74d16713321f5db20481618058a60a",
   "run_token": "v2-1798590506933-w28mqi6f5j",
   "lease_epoch": 42,
-  "checkpoint_seq": 3,
-  "previous_checkpoint_commit_sha": "0a7d976367da7070a9eb86b2b75c2f65f39b69f3",
+  "checkpoint_seq": 4,
+  "previous_checkpoint_commit_sha": "d6fe199c74f45a6f845d580ffb85b1f8023297a4",
   "knowledge_units": [
     {
       "id": "U1",
@@ -38,25 +38,27 @@
       "title": "最终一致性、局部不变量与订单状态/竞争",
       "status": "COMPLETED",
       "checks": [
-        "最终一致性边界、强不变量、Saga/Outbox区别；PostgreSQL READ COMMITTED 条件更新并发推演、重复/释放；待执行 SQLite 等价小实验"
+        "最终一致性边界、强不变量、Saga/Outbox区别；PostgreSQL READ COMMITTED 条件更新并发推演、重复/释放；SQLite本地竞争、幂等、释放及rollback断言通过"
       ]
     },
     {
       "id": "U5",
       "title": "可靠完成、补偿、对账、安全与选型",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "具体 O42/R42/P42/F42 与状态时间线，未知支付、过期与分配竞争、取消CAS、SLO/陈旧度/预算、补偿、人工和按键对账；两种状态顺序及订单/Outbox事务SQLite断言通过"
+      ]
     },
     {
       "id": "U6",
       "title": "实验、自测、面试链及整章验收",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "Python 3.12.16 穷举简化2PC 45个可达状态、无混合终态；实际SQLite 3.55.0验证局部事务/两线程库存竞争/重复/释放/回滚；全文12节、6组面试追问、18个扫雷题、原主题覆盖、正确边界、内部链接和围栏逐项验收；PG/XA/真实Broker及支付未运行并明确标注"
+      ]
     }
   ],
-  "pending_issues": [
-    "U5-U6 尚未完成，补实验"
-  ],
-  "next_action": "订单状态/竞争、SLO、补偿和对账，编写并运行故障/本地事务实验，面试及验收",
-  "final_review": "PENDING"
+  "pending_issues": [],
+  "next_action": "整章验收通过，核验WIP并CAS发布正文及最新进度",
+  "final_review": "PASSED"
 }
