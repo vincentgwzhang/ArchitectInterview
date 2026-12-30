@@ -3,11 +3,11 @@
   "path": "05-微服务架构/03-分布式数据一致性/05-幂等键、去重表与一致性校验.md",
   "base_commit_sha": "50c8c58d32a352860b2ee5f356bd1ee6a2bcd0b1",
   "base_blob_sha": "c2dda3f76431c80c7b182e0c03fb62514c153a02",
-  "draft_blob_sha": "c241819ca91c9aba3a9dfe91233bab59d3cd9703",
+  "draft_blob_sha": "3f8db3030a6460eb115a93ffd12b1212c80b525d",
   "run_token": "v2-1798662860794-zl6xyuk20lq",
   "lease_epoch": 46,
-  "checkpoint_seq": 4,
-  "previous_checkpoint_commit_sha": "d0ffb084d11adfbda434f82bed63d868ad9d5628",
+  "checkpoint_seq": 5,
+  "previous_checkpoint_commit_sha": "98c7a7539023bd84c8565ba47527e1241ee4da15",
   "knowledge_units": [
     {
       "id": "U1",
@@ -60,13 +60,14 @@
     {
       "id": "U7",
       "title": "实际实验、观测选型、练习及逐节验收",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "Python 3.12.16/SQLite 3.55.0实际执行双连接竞争、回滚、重放、业务键冲突与拒绝、Inbox、四键对账、旧CAS；全部断言通过；未运行PG/真实Broker/Redis/供应商集成",
+        "6组面试练习连续追问、17题自测及理由、速记、版本链接；原14节逐项覆盖、边界及重复审查，37个标题、围栏、3个实际仓库相对路径与实验代码一致性通过"
+      ]
     }
   ],
-  "pending_issues": [
-    "U7：运行实际实验、完善面试、自测及逐节验收"
-  ],
-  "next_action": "U7：实验及全文验收",
-  "final_review": "PENDING"
+  "pending_issues": [],
+  "next_action": "整章通过；重新读取默认分支并原子发布",
+  "final_review": "PASSED"
 }
