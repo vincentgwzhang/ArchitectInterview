@@ -1,0 +1,54 @@
+{
+  "quality_standard_id": "mechanism-scenario-v2",
+  "path": "05-微服务架构/03-分布式数据一致性/01-分布式事务、2PC与最终一致性.md",
+  "base_commit_sha": "06f734cc74e3b0a4c539ae19751de44227c63d9c",
+  "base_blob_sha": "420f51d936a5d09b63f0c7762ff24e4a4f437ded",
+  "draft_blob_sha": "420f51d936a5d09b63f0c7762ff24e4a4f437ded",
+  "run_token": "v2-1798590506933-w28mqi6f5j",
+  "lease_epoch": 42,
+  "checkpoint_seq": 1,
+  "previous_checkpoint_commit_sha": null,
+  "knowledge_units": [
+    {
+      "id": "U1",
+      "title": "本地ACID、跨资源失败、原子提交与隔离/线性一致性",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U2",
+      "title": "经典2PC状态机、持久决定、失败窗口与XA恢复",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U3",
+      "title": "PostgreSQL 2PC SQL、阻塞与容量运维",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U4",
+      "title": "最终一致性、局部不变量与订单状态/竞争",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U5",
+      "title": "可靠完成、补偿、对账、安全与选型",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U6",
+      "title": "实验、自测、面试链及整章验收",
+      "status": "PENDING",
+      "checks": []
+    }
+  ],
+  "pending_issues": [
+    "U1-U6待整改"
+  ],
+  "next_action": "先完成ACID边界、2PC状态机、故障矩阵与XA恢复，再进行PostgreSQL及最终一致性推演",
+  "final_review": "PENDING"
+}
