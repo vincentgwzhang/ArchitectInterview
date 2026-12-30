@@ -1,74 +1,206 @@
 # 03. Transactional Outbox、CDC 与可靠事件发布
 
-## 1. Dual Write：两个成功调用不等于一个原子结果
+本章建立一条可恢复的发布链路：订单事务 → 持久事件意图 → 发布者（轮询或 CDC）→ Kafka → 消费者事务。能推导为什么事件不会因正常的进程崩溃而悄悄消失、为什么重复不可避免、以及什么情况下仍然会丢失。所有业务 ID、时序、容量数字都是教学假设。
 
-双写（Dual Write）指一次业务操作需要写入两个独立系统，例如订单数据库与 Kafka。先写数据库再发事件，提交后进程崩溃会留下“订单存在、下游不知道”；先发事件再写数据库，数据库回滚会产生“订单不存在、下游已按事实执行”的幽灵事件。改变调用顺序只能改变失败窗口，不能消除窗口。
+## 1. 双写（Dual Write）：从失败窗口推导 Outbox
 
-网络超时还带来未知结果（Unknown Outcome）：Broker 可能已接收消息，只是确认丢失。若生产者换事件 ID 重试，消费者可能把同一业务当两件事。把远程发送放进本地事务方法也不会自动让 Kafka 加入数据库事务；它还可能延长锁持有时间。
+### 1.1 两个独立资源不能靠交换调用顺序变成原子事务
 
-本章使用**虚构订单场景**：创建订单后，可靠发布 OrderAccepted 给库存和通知。接口只承诺订单已持久受理，不承诺所有消费者完成。所有标识、数量和流程均为教学设计，不代表用户项目或实测性能。
+初始：订单 O7 不存在，Kafka topic orders 也没有事件 E7。调用 createOrder 要生成事实 OrderAccepted；库存订阅这一事实。
 
-Outbox 适用于业务数据变化必须伴随可靠通知意图的场景。若业务根本允许通知丢失，可明确采用尽力而为策略；若全部操作在同一数据库，先考虑本地事务。不要为增加架构层而使用 Outbox，也不要用它宣称已经完成跨服务业务原子提交。
+| 操作及中断点 | 数据库 O7 | Kafka E7 | 业务后果 |
+| --- | --- | --- | --- |
+| DB 提交后，send 前进程退出 | ACCEPTED | 无 | 库存没有任何可重试的发送责任 |
+| send 确认后，DB 约束失败而回滚 | 无 | 有 | 消费者已按不存在的订单预留库存 |
+| DB 提交后，send 超时 | ACCEPTED | 未知 | 可能没接收，也可能接收但响应丢失 |
+| 在 DB 事务内部 send 成功，随后 DB 回滚 | 无 | 有 | 把调用写在同一函数里并没有共享事务管理器 |
 
-## 2. Outbox 的原子边界：业务数据与发送意图
+这里的未知结果（Unknown Outcome）与失败不同。客户端没有收到 ACK，只说明它不知道结果；若每次重试都生成新事件 ID，下游会把两次投递误认为两个事实。事务提交响应也可能丢失，不能凭 SQLException 推断订单一定回滚。提交后回调、内存队列和异步线程都存在进程退出后无法恢复的时间窗口；在 DB 锁内等待网络还会延长锁持有。
 
-事务发件箱（Transactional Outbox）把业务记录和待发事件写入同一个本地事务。两者同时提交或同时回滚，提交后发布器再把意图传给 Broker。它关闭的是“业务提交与事件记录之间的空隙”，并不让数据库和 Broker 在同一瞬间可见。
+### 1.2 本地事务同时写业务事实与发送责任
 
-下列为 PostgreSQL 风格教学 SQL，未运行。占位参数由应用绑定，前提是表与必要约束已建立：
+Transactional Outbox（事务发件箱）是一个持久数据结构，和订单表由同一数据库事务管理。保证是：对订单 O7 的这次已提交变化，E7 的待发记录也存在；回滚则二者都不存在。发布传输与消费者事务仍独立。
 
-```sql
-BEGIN;
-INSERT INTO orders(tenant_id, order_id, status)
-VALUES (:tenant, :order_id, 'ACCEPTED');
+~~~text
+HTTP create(K7)
+   |
+   +-- 单一 DB transaction --+
+   | orders: O7 ACCEPTED v1  |
+   | outbox: E7 OrderAccepted|
+   +--------- COMMIT --------+
+                 |
+       另一个进程（可重启）
+          读取已提交意图
+                 |
+          Kafka append + ACK
+                 |
+          订阅者自身事务
+~~~
 
-INSERT INTO outbox(
-    event_id, tenant_id, aggregate_id, aggregate_version,
-    event_type, schema_version, payload, status, created_at
-)
-VALUES (
-    :event_id, :tenant, :order_id, 1,
-    'OrderAccepted', 1, :payload, 'PENDING', CURRENT_TIMESTAMP
+API 的 201 仅承诺 O7 被持久受理以及发布责任落盘，不承诺库存已经预留。若业务要求在库存确认后才能接受订单，应定义 PENDING 等状态并使用后续业务协调（见同目录 Saga 章节），而不是让 Outbox 假装跨服务 ACID。若动作都在同一个数据库，本地事务通常足够；若通知确实允许丢失，可明确用 best effort（尽力而为）。
+
+## 2. 从表、事务和请求键构造稳定的 Integration Event
+
+### 2.1 轮询版最小 PostgreSQL 18 Schema 与业务事务
+
+下列 PostgreSQL SQL 用于学习，未在 PostgreSQL 实例执行；后文有独立本地实验模拟事务与崩溃窗口。以单订单每次状态变化产生一个集成事件为前提；若一次变化产生多类事件，唯一约束必须加上稳定事件序号或类型，而不能强行复用同一 ID。
+
+~~~sql
+CREATE TABLE orders (
+  tenant_id text NOT NULL,
+  order_id text NOT NULL,
+  request_key text NOT NULL,
+  amount_cents bigint NOT NULL CHECK (amount_cents >= 0),
+  status text NOT NULL,
+  version bigint NOT NULL,
+  PRIMARY KEY (tenant_id, order_id),
+  UNIQUE (tenant_id, request_key)
 );
+CREATE TABLE outbox (
+  event_id text PRIMARY KEY,
+  tenant_id text NOT NULL,
+  aggregate_id text NOT NULL,
+  aggregate_version bigint NOT NULL,
+  event_type text NOT NULL,
+  schema_version integer NOT NULL,
+  payload jsonb NOT NULL,
+  status text NOT NULL DEFAULT 'PENDING'
+    CHECK (status IN ('PENDING','IN_FLIGHT','PUBLISHED','QUARANTINED')),
+  attempt integer NOT NULL DEFAULT 0,
+  next_attempt_at timestamptz NOT NULL DEFAULT now(),
+  owner_token text,
+  lease_until timestamptz,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  published_at timestamptz,
+  error text,
+  UNIQUE (tenant_id, aggregate_id, aggregate_version)
+);
+BEGIN;
+INSERT INTO orders VALUES ('T1','O7','K7',1200,'ACCEPTED',1);
+INSERT INTO outbox
+  (event_id,tenant_id,aggregate_id,aggregate_version,
+   event_type,schema_version,payload)
+VALUES
+  ('E7','T1','O7',1,'OrderAccepted',1,
+   '{"orderId":"O7","amountCents":1200,"currency":"EUR"}');
 COMMIT;
-```
+~~~
 
-应用需要验证两个 INSERT 均成功、序列化结果符合契约，任一失败都回滚。不能捕获 Outbox 写入异常后仍提交订单。若 ORM 在事务提交前未 flush，要确保真实约束错误最终仍导致整个事务失败；异步线程使用另一连接写 Outbox 不再是同一事务。
+1. 连接 A 在同一事务中先插入 O7，再插 E7；连接 B 在 READ COMMITTED 下无法看到未提交行。
+2. E7 如果违反 PRIMARY KEY，事务应整体回滚（PostgreSQL 普通语句错误会使当前事务处于失败状态，直到回滚或回到 savepoint；不能通过捕获异常、回滚到 savepoint 然后提交 O7 来跳过 Outbox）。
+3. COMMIT 成功后，B 在下一条 READ COMMITTED 查询可见两个记录。此时应用进程结束，独立发布者仍可恢复。
+4. ORM 中要求同一事务/连接；延迟 flush 的异常仍应导致事务失败。另启线程/REQUIRES_NEW/另一数据源写 E7 都不是上述原子边界。
 
-订单创建本身也需请求幂等。用户响应丢失后，同一请求键应查询原订单与已保存结果，而非重新创建订单和新事件。event_id 的唯一约束只能防同一个事件行重复，不能自动识别两个不同事件 ID 实际来自同一次业务请求。
+这里依赖数据库持久提交、备份恢复和权限约束；若运维恢复到 COMMIT 之前，Kafka 已存在 E7，则需要跨系统对账，Outbox 不是灾难恢复协议。
 
-已经提交的 Outbox 行是持久责任，接口进程立即退出也不应使它消失。数据库提交结果未知时，按稳定业务键查询事实和意图；不能因为本地收到异常就判定一定回滚。数据库本身的数据持久与恢复保证仍是整个设计的前提。
+### 2.2 请求幂等不等于事件去重
 
-## 3. 表结构与 Integration Event
+K7 是客户端为一次创建意图生成的请求键，E7 是一次业务变化的事件 ID。两者生命周期不同。初始无订单：
 
-Outbox 应保存稳定集成事件（Integration Event），即服务愿意对外承诺的业务事实，而不是直接导出完整 ORM 对象。内部订单表新增缓存字段，不应导致所有消费者被迫理解该字段；数据库列名也不应自动成为长期公共契约。
+| 顺序 | 操作 | 结果 |
+| --- | --- | --- |
+| 1 | 客户端 K7 金额 1200，服务提交 O7/E7 | 两条记录 |
+| 2 | HTTP 201 响应断开 | 客户端不知道结果 |
+| 3 | 重试 K7、1200 | 查询同一 tenant+request_key，返回已保存的 O7，不新建事件 |
+| 4 | 重试 K7、9900 | 拒绝键复用冲突，不把原订单改价 |
+| 5 | 新请求 K8、1200 | 可创建 O8/E8，金额相同不等于业务操作相同 |
 
-| 字段类别 | 作用与设计边界 |
-| --- | --- |
-| event_id | 标识一个逻辑事件，发送重试保持不变；投递尝试 ID 另存 |
-| tenant_id、aggregate_id | 确定归属与路由范围，防跨租户键碰撞 |
-| aggregate_version | 标明同一业务实体变化次序，不等于数据库自增主键 |
-| event_type、schema_version | 选择业务契约与解析规则，不作为全局业务顺序 |
-| payload | 保存该事实所需的稳定数据、单位和缺失值语义 |
-| status、attempt、next_attempt_at | 轮询模式的发布进度与退避控制 |
-| owner_token、lease_until | 并发认领与过期恢复，可选但需完整语义 |
-| created_at、published_at、error | 运营追踪，不能仅靠应用时间证明提交次序 |
+并发 K7：用唯一约束串行化冲突；例如 INSERT ... ON CONFLICT (tenant_id, request_key) DO NOTHING RETURNING order_id，只在实际 INSERT 成功的事务中创建事件。若没有返回行，在 READ COMMITTED 后续语句读取胜出的已提交订单，核对金额等全部语义输入或持久化请求摘要；不可仅凭唯一冲突就返回成功（可能是另一个请求内容）。若胜出事务回滚，另一方可能成功插入。不要用无锁 SELECT not exists + INSERT 代替数据库唯一约束。若响应包含非确定字段，持久保存首次响应语义。请求键保留期应覆盖客户端重试窗口，过期后重复操作风险要有产品契约。
 
-Payload 最好在业务事务中确定。若只存 orderId，发布时再读取订单当前状态生成历史事件，订单可能已经取消，导致“OrderAccepted”携带取消后的金额或地址。若刻意设计引用式通知，则应声明消费者读取的是当前状态、引用资源的保留和授权，而不把它伪装成完整历史事实。
+### 2.3 事件契约：ID、版本、路由、快照和存储
 
-大 Payload 增加数据库、事务日志、复制和 Broker 成本。可按契约引用受控对象存储，但引用对象与事件之间又出现一致性、生命周期和权限问题：对象必须在消费者可读期间有效，不能让清理任务先删内容。不能用“放 URL”简单消除可靠性责任。
+| 字段 | 精确含义 | 反例 |
+| --- | --- | --- |
+| event_id | 一个逻辑事件的身份，重投保持 E7；每次尝试另记 token | 改成 E7-retry-2 会绕过 Inbox |
+| tenant_id / aggregate_id | 实体身份与路由范围；Kafka key 应采用无歧义组合，如 JSON 数组编码 T1/O7 | 两个租户都叫 O7，只有 O7 不能表达完整身份 |
+| aggregate_version | 业务权威实体变化序，示例中 v1、v2；不是 Kafka offset | 自增 ID 先分配的事务未必先提交 |
+| event_type / schema_version | 选择业务语义和解析版本 | schema v2 不表示订单状态 v2 |
+| payload | 事务内确定的事实、金额单位、币种、必填/可选字段 | 把 ORM 所有内部字段自动导出会泄露细节 |
+| created_at / published_at | 事件写入时间与发布器记录可靠确认时间；不是全局提交序 | PostgreSQL now() 为事务开始时间 |
+| status / attempt / next_attempt_at / owner_token / lease_until / error | 轮询调度的可恢复状态；CDC 版通常不需要 | 拿到租约不代表 Broker 已接受 |
 
-## 4. Polling Publisher：轮询如何形成可恢复工作队列
+假设 O7 v1 金额 1200，v2 取消，v3 因另一业务逻辑调整金额。如果 E7 只存 O7，发布器在 v3 才查询订单，将取消或改价状态当作 v1 的接受事实发出。正确做法是持久化 v1 当时所需值，或明确定义为“实体有变化，请按版本/当前状态查询”的通知契约（不是历史事实）。大对象可保存受控引用与内容摘要，但需保证目标版本、授权、保留期；若先写对象再 DB 回滚会有孤立对象，先提交引用后对象上传失败会有不可读事件，需要暂存+校验+清理/修复策略。传输成本不能靠把可靠性问题移动到 URL 来消失。
 
-轮询发布器（Polling Publisher）定期查找可发布行，批量认领、发送、等待 Broker 确认，再记录发布结果。它部署简单、便于限速和重试，不要求业务数据库启用日志订阅；代价是查询与状态更新负载，以及轮询间隔造成的延迟。
+## 3. Polling Publisher：认领不是投递，租约不是分布式锁
 
-筛选条件、索引与批量需要匹配。例如围绕 PENDING 与 next_attempt_at 建立适当索引，避免每轮扫描全部历史；限制批量、在途消息、单行大小和数据库连接，防止积压恢复时把主库拖垮。轮询间隔缩短不能无限改善延迟，可能只是增加空查询。
+### 3.1 可执行的认领与状态迁移
 
-一种认领流程是短事务选择待发记录并更新 owner_token/lease_until，提交后再进行网络发送。可以用数据库支持的行锁与 SKIP LOCKED 分担任务，但具体 SQL、隔离行为和索引需按版本验证。另一种做法持锁直到发送结束，逻辑较直接，却把网络延迟带进事务锁与连接占用，必须谨慎评估。
+初始 3 个 PENDING 行 E7/E8/E9，next_attempt_at 都已到期；发布器 A、B 各批量认领 2。为简化先不要求同聚合严格排序，后文解释顺序控制。
 
-认领不等于发布成功。发布器崩溃后应允许租约过期重取；标记完成时要核验当前认领令牌，防止旧实例覆盖新实例进度。租约不能强制暂停旧线程，过期后两个发布器仍可能都发送，因此需要稳定事件 ID 和消费者幂等。
+~~~sql
+CREATE INDEX outbox_ready_idx
+  ON outbox (next_attempt_at, event_id) WHERE status = 'PENDING';
+CREATE INDEX outbox_expired_idx
+  ON outbox (lease_until, event_id) WHERE status = 'IN_FLIGHT';
 
-若发布成功后更新数据库失败，后续重发是预期故障路径。先把 status 改为 PUBLISHED 再发送则可能永远跳过未发记录。没有跨系统原子协议时，通常接受重复来避免这类静默遗漏，但前提是 Broker 确认和恢复窗口真实可靠。
+-- PostgreSQL 18，短 READ COMMITTED 事务。
+-- $1 为每次批次唯一 token；$2 为 batch_size（例如 2）。
+BEGIN;
+WITH picked AS (
+  SELECT event_id FROM outbox
+  WHERE (status='PENDING' AND next_attempt_at <= now())
+     OR (status='IN_FLIGHT' AND lease_until <= now())
+  ORDER BY next_attempt_at, event_id
+  LIMIT $2
+  FOR UPDATE SKIP LOCKED
+)
+UPDATE outbox o
+SET status='IN_FLIGHT', owner_token=$1,
+    lease_until=now()+interval '30 seconds', attempt=attempt+1
+FROM picked p WHERE o.event_id=p.event_id
+RETURNING o.event_id,o.tenant_id,o.aggregate_id,o.aggregate_version,
+          o.event_type,o.schema_version,o.payload,o.attempt;
+COMMIT;
+~~~
 
+参数用驱动绑定，而不是拼接字符串；仅认领提交成功才向 Broker 发送。若认领 COMMIT 响应未知，可以用 token 查实际行再决定，或者等租约到期恢复。FOR UPDATE 在事务内锁住选中行；SKIP LOCKED 不等待其他事务持有的行锁，提供适合队列的非一致性视图，不适用于需要完整一致数据集的统计查询（也不是跳过所有表级锁）。A 已锁 E7/E8 尚未提交时，B 跳过两行并认领 E9；A/B 提交后释放数据库行锁，但 IN_FLIGHT 状态/租约仍持久。实际查询计划需要 EXPLAIN (ANALYZE, BUFFERS) 在测试库验证；OR、过期顺序和索引分布可能导致扫描或排序，可分开做 pending/expired 两种批次。不要承诺索引必被采用。
+
+发送得到可靠 ACK 后，执行带 token 的条件更新：
+
+~~~sql
+-- $1=event_id, $2=token；检查受影响行数
+UPDATE outbox SET status='PUBLISHED',published_at=now(),
+    owner_token=NULL,lease_until=NULL,error=NULL
+WHERE event_id=$1 AND status='IN_FLIGHT' AND owner_token=$2;
+
+-- 失败或未知结果：保留 event_id，应用计算有上限的退避+随机抖动 $3
+UPDATE outbox SET status='PENDING',next_attempt_at=$3,
+    owner_token=NULL,lease_until=NULL,error=$4
+WHERE event_id=$1 AND status='IN_FLIGHT' AND owner_token=$2;
+~~~
+
+返回 1 行说明该 token 仍是所有者，0 行说明被接管或已经完成，不能强制覆盖。这个实现允许租约过期但尚未被接管的 token 完成（只要 owner_token 未被改变），如果策略要求严格截止，还要增加 lease_until > now() 条件，代价是成功发送也可能被重投。续租也用 token 条件更新；超时应该略大于发送时限，批量越大越需考虑后续事件等待租约耗尽。不能把 network send 放在长数据库事务里；会持锁和连接等待，且网络成功但数据库更新失败的窗口仍存在。
+
+### 3.2 精确故障时序：为什么 token 不能防止重复发送
+
+| 时刻 | DB E7 | Broker 中 E7 个数 | 事件 |
+| --- | --- | ---: | --- |
+| 0 s | PENDING | 0 | 初始 |
+| 1 s | IN_FLIGHT token A, lease 31s | 0 | A 短事务认领成功 |
+| 2 s | 同上 | 1 | A 发送成功，但 ACK 丢失 / A 暂停 |
+| 32 s | IN_FLIGHT token B, lease 62s | 1 | B 重新认领 |
+| 33 s | 同上 | 2 | B 发送相同 E7，新的 producer session 可重复 |
+| 34 s | PUBLISHED | 2 | B 收 ACK，条件更新成功 |
+| 35 s | PUBLISHED | 2 | A 恢复，旧 token 更新 0 行；若旧线程在恢复时再 send，可能更多 |
+
+token 对 DB 状态具有 fencing（隔离旧持有者）效果，但 Broker 并没有和 DB 原子检查 token。若反过来先 PUBLISHED 再 send，A 在两者之间崩溃，轮询永远跳过 E7，除非独立对账发现。At-least-once（至少一次）倾向接受重复来避免正常故障路径的静默漏发；必须有可靠持久确认、保留和持续恢复，不表示任意事故永不丢。
+
+轮询间隔为 1 秒时，空载新行通常等待下一次扫描（不是保证小于 1 秒，调度、连接、积压会延长）；改 100 ms 会增加空查询。批量大小 200、10 个 worker 可能同时占 2000 行租约并冲击连接池/发送缓冲；应以数据库和下游容量限并发，不能仅通过无限 worker 追积压。
+
+### 3.3 Kafka 确认具体是什么（Kafka 4.1）
+
+示例 topic orders，复制因子 3（L 为 leader，F1/F2 为 follower），min.insync.replicas=2，客户端 acks=all、enable.idempotence=true。ISR（In-Sync Replicas）是当前同步副本集合，并不是所有配置副本的固定列表。acks=all 要求全部当前 ISR 确认；ISR 数量小于 min.insync.replicas 时写入不能获得该成功保证。
+
+- ISR={L,F1,F2}：这条记录复制至当前 ISR 后确认，A 才允许更新 PUBLISHED。异步 send 返回 Future 不是 ACK；客户端仅接受进缓冲区也不是发送成功。需等待成功 callback 或 Future.get，并处理异常、超时未知结果。
+- ISR={L,F1}：F2 落后，仍满足 2；若只剩 L（不满足门槛），请求失败或超时，A 进入重试/租约恢复；不能为了清空积压改 PUBLISHED。
+- 改 acks=1：leader 本地日志接收后即可响应，随后 leader 故障且其未复制记录被新 leader 遗失时可能丢失；不应把它和上述持久接受条件混为一谈。
+- 改 acks=0：不等待服务器确认，更不适合这里的可靠发布语义。
+
+Kafka 幂等 producer 使用 producer ID、epoch、分区序列号识别协议重试；Kafka 4.1 配置要求 acks=all、retries>0、max.in.flight.requests.per.connection<=5（且不与幂等设置冲突），但应用重新调用 send 或新 producer 生命周期中的同一业务事件不自动由 event_id 去重。Kafka transactions 可为 Kafka 内 consume-transform-produce 提供协调的记录和 offsets 提交语义（消费者选择 read_committed），不自动让 PostgreSQL 事务或外部支付加入该事务。详见仓库 Kafka 与消费者专题。
+
+官方版本依据：[PostgreSQL 18 SELECT（锁与 SKIP LOCKED）](https://www.postgresql.org/docs/18/sql-select.html)、[Kafka 4.1 Producer Configs](https://kafka.apache.org/41/configuration/producer-configs/)、[Kafka 4.1 Broker Configs](https://kafka.apache.org/41/configuration/broker-configs/)。等价业务模式参考 [AWS Transactional Outbox pattern](https://docs.aws.amazon.com/prescriptive-guidance/latest/cloud-design-patterns/transactional-outbox.html)。
+
+<!-- WIP: 以下为尚待复审的原文，不作为完成稿发布 -->
 ## 5. CDC：从提交日志到事件传输
 
 变更数据捕获（Change Data Capture，CDC）读取数据库变化。日志型 CDC 利用 WAL（Write-Ahead Log，预写日志）或 Binlog（数据库二进制变更日志等实现），避免持续轮询业务表。连接器（Connector）解析变化、按配置转换并发布，同时保存读取位置与传输进度。

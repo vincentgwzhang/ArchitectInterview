@@ -3,23 +3,27 @@
   "path": "05-微服务架构/03-分布式数据一致性/03-Transactional-Outbox、CDC与可靠事件发布.md",
   "base_commit_sha": "c78a320879e5edc21fa63712a26ecefd3a45e651",
   "base_blob_sha": "3bedace5840bd9c4e0b8da2d86d4edbd23c9e5b8",
-  "draft_blob_sha": "3bedace5840bd9c4e0b8da2d86d4edbd23c9e5b8",
+  "draft_blob_sha": "cd81a01b98e745492a1765841f7e03d0c5ff50ea",
   "run_token": "v2-1798626662289-bmjn0s9w8bd",
   "lease_epoch": 44,
-  "checkpoint_seq": 1,
-  "previous_checkpoint_commit_sha": null,
+  "checkpoint_seq": 2,
+  "previous_checkpoint_commit_sha": "7c9cdc7f64badceb6848b30fe1dd2cbd234fc8ce",
   "knowledge_units": [
     {
       "id": "U1",
       "title": "双写、事务发件箱、业务事件与请求幂等",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "复核原 U1：双写两种顺序、未知提交、ORM、请求幂等、稳定事件 schema/引用；状态推演、SQL 静态核查"
+      ]
     },
     {
       "id": "U2",
       "title": "轮询认领、租约、故障窗口与 Kafka 确认",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "复核原 U2：短事务 SKIP LOCKED、认领/超时/回收/旧 token 条件更新、acks/ISR/producer scope；PostgreSQL18/Kafka4.1 文档与故障表"
+      ]
     },
     {
       "id": "U3",
@@ -47,8 +51,8 @@
     }
   ],
   "pending_issues": [
-    "原文核心机制均待逐节核查；尚未完成V2改写"
+    "U3-U6 尚待重写与验证；现保留原文尾部供覆盖检查"
   ],
-  "next_action": "先重写U1-U2",
+  "next_action": "CDC、顺序及消费幂等 U3-U4",
   "final_review": "PENDING"
 }
