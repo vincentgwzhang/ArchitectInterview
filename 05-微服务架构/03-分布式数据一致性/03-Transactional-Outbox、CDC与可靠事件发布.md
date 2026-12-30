@@ -200,56 +200,172 @@ Kafka 幂等 producer 使用 producer ID、epoch、分区序列号识别协议�
 
 官方版本依据：[PostgreSQL 18 SELECT（锁与 SKIP LOCKED）](https://www.postgresql.org/docs/18/sql-select.html)、[Kafka 4.1 Producer Configs](https://kafka.apache.org/41/configuration/producer-configs/)、[Kafka 4.1 Broker Configs](https://kafka.apache.org/41/configuration/broker-configs/)。等价业务模式参考 [AWS Transactional Outbox pattern](https://docs.aws.amazon.com/prescriptive-guidance/latest/cloud-design-patterns/transactional-outbox.html)。
 
-<!-- WIP: 以下为尚待复审的原文，不作为完成稿发布 -->
-## 5. CDC：从提交日志到事件传输
+## 4. CDC：理解日志、复制槽、快照，而不是把数据库当消息队列
 
-变更数据捕获（Change Data Capture，CDC）读取数据库变化。日志型 CDC 利用 WAL（Write-Ahead Log，预写日志）或 Binlog（数据库二进制变更日志等实现），避免持续轮询业务表。连接器（Connector）解析变化、按配置转换并发布，同时保存读取位置与传输进度。
+### 4.1 PostgreSQL WAL、逻辑解码与三种进度
 
-Outbox 与 CDC 不是互斥方案：业务仍同事务写 Outbox，CDC 只捕获该表的已提交事件插入并转换为稳定公共消息。直接把业务表行变化公开则是另一种数据复制契约，适合受治理的数据管道，但通常暴露内部 Schema，缺少“为何变化”的领域含义。
+CDC（Change Data Capture）捕获变化。日志型 CDC 的源是数据库的提交日志：PostgreSQL WAL（Write-Ahead Log，用于崩溃恢复，由数据页修改前的持久日志保障恢复）经 logical decoding（逻辑解码）转为行变化。MySQL Binlog 也可作为 CDC 源，但格式、位置、GTID 和保留策略不是 PostgreSQL LSN/复制槽，不能套用下面 SQL。轮询读取表当前状态；日志型 CDC 解析变化历史，不是每隔 10 ms 全表查询。
 
-CDC 的“侵入低”通常指减少应用发送代码或查询负载，不表示无运维成本。需要数据库日志配置、权限、复制位置、连接器状态、Schema 变更、快照和故障切换。高吞吐潜力也不等于必然比所有轮询方案快，应在等价持久语义和真实数据下测量。
+事务 T1 写订单与 E7，再提交；事务 T2 写 E8 后回滚。正常提交语义下，下游只能将 T1 提交的 E7 当业务事实，不能在 T2 提交前按 E8 分配库存；若底层插件支持流式传送未完成事务片段，解码客户端也必须正确处理事务提交/中止边界，不得把预提交片段当已提交事实。PostgreSQL pgoutput 是内建逻辑复制输出插件；publication（发布集合）选择参与复制的表/操作；replication slot（复制槽）保存独立消费流的保留状态；LSN（Log Sequence Number）是 WAL 位置，既不是事件 ID 也不是 Kafka partition offset。
 
-初始化快照（Snapshot）与增量日志必须衔接。已有 Outbox 行可能被快照再次发布，快照期间的新提交也要通过一致边界接上，不能简单“先扫表再从当前日志末尾开始”而漏掉中间变化。重建连接器、重置 offset 和切换快照模式可能触发重复，消费者不能假定历史只到达一次。
+~~~text
+DB WAL / slot                       Kafka Connect                  Kafka                  库存数据库
+restart_lsn <= confirmed_flush_lsn  源 offset + in-flight records  topic partition offset  inbox/业务版本
+    | 保留起点     | 已确认接收           | 重启恢复源端位置         | 可读取的日志位置       | 业务效果
+~~~
 
-PostgreSQL 18 的逻辑解码通过 WAL 提取变化，复制槽（Replication Slot）维护相关日志保留与读取责任；崩溃恢复可能重发近期变化。复制槽在连接断开后仍可能保留资源，若消费者停止而长期不推进，会带来存储压力。具体故障切换槽同步、日志保留限制与连接器行为必须按部署版本配置和演练，不可假定主库切换后自动无损续接。
+具体故障模型（LSN 为简化十六进制示意，不是实测）：
 
-## 6. 进度与确认：通常是 At-least-once
+| 步骤 | 源端变化 | Connect 持久 offset / Kafka | 说明 |
+| --- | --- | --- | --- |
+| 1 | E7 提交位置 0/100 | 上次 offset 0/080；无 E7 | 槽须保留必要 WAL |
+| 2 | Connector 解码 E7 | E7 已持久写 Kafka offset 42，但源 offset 尚未持久化 | Kafka 和源位置是不同对象 |
+| 3 | Connector 崩溃后恢复 | 从持久恢复位置继续，可能又读 E7，写 offset 43 | 稳定 E7 ID 吸收重复 |
+| 4 | 持久源 offset 推进到 0/100，反馈槽 | 槽 confirmed_flush_lsn 可推进；restart_lsn 可能仍较早（如需要旧 WAL） | 不是库存已提交 |
+| 5 | 消费者读取 42，业务事务后提交 group offset=43 | 若 43 正好是重复 E7，去重后再提交 44 | Kafka group offset 是下一条消费位置 |
 
-至少一次（At-least-once）意味着在声明的故障与保留范围内可恢复投递，但可能重复。不是“任何灾难永不丢”：误删除、日志缺口、错误路由、无持久确认和保留期不足都可能超出保证。Outbox 消费端必须幂等，不能依赖发布进程从不崩溃。
+不要把 observed LSN（看到）、confirmed_flush_lsn（客户端确认收到）、Connect 持久源位置、Kafka ACK 与库存结果混同。PG 18 的槽位置在数据库 checkpoint 时持久化，崩溃后可能重发近期数据；Kafka Connect 的 offset 提交节奏、是否支持源端 exactly-once、连接器实现与配置影响实际窗口，示例按至少一次推理。反例：只看 current_lsn - confirmed_flush_lsn 接近 0 就删除所有业务历史，消费者仍可能长时间停机。
 
-| 故障窗口 | 恢复结果 | 关键要求 |
+排查用 PostgreSQL 18：
+
+~~~sql
+SELECT slot_name,active,restart_lsn,confirmed_flush_lsn,
+       wal_status,safe_wal_size, catalog_xmin,
+       pg_wal_lsn_diff(pg_current_wal_lsn(),restart_lsn)
+          AS approx_retention_bytes
+FROM pg_replication_slots WHERE slot_type='logical';
+~~~
+
+active=false 并不删除永久槽，restart_lsn 后 WAL 仍可能保留；长事务、低读取进度或 catalog_xmin 可能阻碍清理资源。差值是 WAL 位置差，不等同磁盘实际文件大小或延迟秒数；多个槽共享 WAL，不能把各差值直接相加。max_slot_wal_keep_size=-1 允许无限槽 WAL 保留；若设置 10 GB 上限，达到检查点时可能丢弃所需 WAL，不能简单接着读。保留上限保护主数据库、但代价是槽可能失效并需要恢复。不能擅自删槽治磁盘告警，必须先确定 E7 等未传输责任是否可重建。
+
+### 4.2 Debezium 3.4 EventRouter：从私有日志转换为稳定公共事件
+
+推荐 CDC 版 Outbox 为 append-only（仅插入），不同时维护轮询的 IN_FLIGHT/PUBLISHED 更新。以下为另一个部署方案，不要对同一份业务启用两个发布者而无迁移控制。使用 Router 默认字段，额外字段显式放入消息 header；订单业务仍与该表 INSERT 同一事务。
+
+~~~sql
+CREATE TABLE outbox_cdc (
+  id uuid PRIMARY KEY,
+  aggregatetype text NOT NULL,
+  aggregateid text NOT NULL,
+  type text NOT NULL,
+  payload jsonb NOT NULL,
+  aggregate_version bigint NOT NULL,
+  schema_version integer NOT NULL
+);
+-- 在业务事务中写订单 O7 与下面事件。
+INSERT INTO outbox_cdc VALUES (
+  '00000000-0000-4000-8000-000000000007',
+  'orders','["T1","O7"]','OrderAccepted',
+  '{"orderId":"O7","amountCents":1200,"currency":"EUR"}',1,1
+);
+CREATE PUBLICATION order_outbox_pub FOR TABLE outbox_cdc;
+~~~
+
+在隔离环境由数据库管理员配置 wal_level=logical、足量 max_replication_slots 与 max_wal_senders，配置授权的 REPLICATION 登录及快照表 SELECT 权限、pg_hba/连接 TLS；由管理员预建 publication，避免连接器使用全库超级权限。以下为 Kafka Connect 配置的核心片段，尚未部署；需要实际 broker、converter、认证、连接器插件和安全的秘密注入设置，数据库账号不是示例里的明文凭据。
+
+~~~properties
+connector.class=io.debezium.connector.postgresql.PostgresConnector
+plugin.name=pgoutput
+topic.prefix=ordersdb
+database.dbname=orders
+slot.name=order_outbox_slot
+slot.drop.on.stop=false
+publication.name=order_outbox_pub
+publication.autocreate.mode=disabled
+table.include.list=public.outbox_cdc
+snapshot.mode=initial
+transforms=outbox
+transforms.outbox.type=io.debezium.transforms.outbox.EventRouter
+transforms.outbox.table.fields.additional.placement=type:header:eventType,aggregate_version:header:aggregateVersion,schema_version:header:schemaVersion
+transforms.outbox.route.by.field=aggregatetype
+transforms.outbox.route.topic.replacement=outbox.event.${routedByValue}
+~~~
+
+当上述 INSERT 提交，原始 CDC record 概念上具有 source、op=c（create）、after={id, aggregatetype, aggregateid, type, payload, ...}。SMT（Single Message Transformation）在 Kafka Connect 内对记录做转换：Topic=outbox.event.orders、key 为 aggregateid 字符串、header id 为 UUID、header eventType=OrderAccepted、aggregateVersion=1、schemaVersion=1，value 为 payload（实际编码由 converter 和 JSON expansion 配置决定，不保证等于一个原生 JSON 对象）。数据库列不应通过原始表 CDC 直接充当业务契约；若同连接器输出心跳等非 Outbox 记录，应通过 SMT predicate 限定 topic 以避免拿不存在的 after.id 做转换。默认 EventRouter 假设事件行 INSERT；更新行不是正常事件产生操作，清理 delete 应按专用转换策略过滤并实测，不能把删除理解成 OrderCancelled。
+
+若用直接业务表 CDC，库存表的 UPDATE 可能只是后台修复或内部字段变更，消费者却不得不了解内部 schema 和变更原因。Outbox+CDC 明确领域事实，数据复制/分析需要行历史时可以单独保留原始 CDC 流，不混用业务事件语义。
+
+### 4.3 Snapshot 必须和日志位置成对恢复
+
+初始：表里有早期 E1，连接器从未运行。假设连接器使用一致快照并记录衔接日志位置 P。扫描中事务新插 E2 提交（P 之后）。
+
+~~~text
+一致快照（边界 P）：  E1 --------> snapshot READ E1
+P 后提交 WAL：          E2 ------> stream CREATE E2
+~~~ 
+
+Debezium 3.4 snapshot.mode=initial 在无存储 offset 时进行初始快照，扫描可见记录并生成 READ (r) 事件，完成后继续从日志边界传输后续变化。若 E1 先前通过轮询已投递过，快照可能重放；部署时需验证 EventRouter 的快照消息实际转换结果，消费者按 id 幂等。若错误地先 SELECT 到 E1，随后从 E2 之后的最新 WAL 位置启动，E2 不在旧快照又被跳过，产生漏发。snapshot.mode=no_data 不复制现存行，仅从可用的日志位置捕获变化；若老 E1 对应 WAL 已被移除，就没有 E1 的发送保障。initial_only 完成快照后不继续增量，不适用持续发布。when_needed 可在缺少 offset/位置失效时触发快照，但新快照不能复活已被清理的 E7，必须对账。不要在未了解位置与表保留责任时重置 offset 或 slot。具体一致快照、隔离级别、重试及 schema 变化使用部署版本支持的组合，不能任意拼接自制快照+tail WAL。
+
+官方文档：[PostgreSQL 18 Logical Decoding](https://www.postgresql.org/docs/18/logicaldecoding-explanation.html)、[pg_replication_slots](https://www.postgresql.org/docs/18/view-pg-replication-slots.html)、[Replication Settings](https://www.postgresql.org/docs/18/runtime-config-replication.html)、[Debezium 3.4 PostgreSQL Connector](https://debezium.io/documentation/reference/3.4/connectors/postgresql.html)、[Debezium 3.4 Outbox Event Router](https://debezium.io/documentation/reference/3.4/transformations/outbox-event-router.html)。配置为教学草案，未部署真实 CDC 集群。
+
+## 5. 幂等消费、顺序缺口与 Poison Record
+
+### 5.1 Inbox：把消费去重与本地效果做成同一事务
+
+假设 Kafka partition 2 offset 42、43 都是 E7。inventory 表 O7 尚未预留；group inventory-service 的已提交 offset=42。Inbox（消费者处理记录）是独立的去重表，唯一键 (consumer_scope,event_id) 表达某业务处理器已完成的效果，不是全局所有消费者。通知处理器也需要处理 E7，所以不能跨两个业务用途共享无 scope 的“全局已消费”标记。
+
+~~~sql
+CREATE TABLE inbox (
+  consumer_scope text NOT NULL,
+  event_id text NOT NULL,
+  processed_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (consumer_scope,event_id)
+);
+CREATE TABLE reservation (
+  tenant_id text NOT NULL, order_id text NOT NULL,
+  reserved boolean NOT NULL,
+  PRIMARY KEY (tenant_id,order_id)
+);
+BEGIN;
+INSERT INTO inbox (consumer_scope,event_id)
+VALUES ('inventory-v1','E7')
+ON CONFLICT DO NOTHING RETURNING event_id;
+-- 应用只有拿到返回行才做下列业务写入；
+-- 若返回 0 行，消费已完成，不再执行业务写入。
+INSERT INTO reservation VALUES ('T1','O7',true);
+COMMIT;
+-- 数据库事务确认成功后才提交 Kafka 分区 offset=43
+~~~
+
+上述第二个 INSERT 必须由应用按第一个 INSERT 的结果分支执行，不是将两条 SQL 无条件连续跑。并发重复 E7 由唯一约束控制：首个事务未提交，另一个插入可能等待；首个回滚，第二个可以取得处理权；首个提交，第二个返回空。业务写入失败时也回滚 Inbox，不能提前单独提交标志。
+
+| 故障点 | Inbox | reservation | group offset | 恢复结果 |
+| --- | --- | --- | --- | --- |
+| 插入 Inbox 后、业务提交前崩溃 | 无 | 无 | 42 | 重读 42，正常处理 |
+| DB 提交后、offset commit 前崩溃 | E7 | true | 42 | 重读 42，命中 Inbox，跳过效果，再提交 43 |
+| 读 offset 43 | E7 | true | 43 | 仍是 E7，跳过，再提交 44 |
+| 错误方案先 commit 43 再写 DB，崩溃 | 无 | 无 | 43 | offset 42 业务效果可能丢失 |
+
+需要关闭或约束自动提交（例如 consumer enable.auto.commit=false；使用受控 offset commit），并确保一分区的并行任务仅推进已连续完成的 offset 前缀。如果 offset 42 仍失败而 43 完成，不能提交 44。Kafka consumer group offset 是下次读取位置，不是业务数据库事务。外部邮件、支付不在 Inbox 数据库事务内：若支付成功而 Inbox 回滚，下次可能重复扣款。需使用稳定支付业务键、对方幂等接口/状态查询，或在本地业务事务再写一个下游 Outbox；仍要对账未知结果。Kafka EOS 并不能替代这些措施。
+
+### 5.2 同 key 的 Kafka 记录也可能业务版本反序
+
+聚合 O7 的版本必须由权威订单服务在提交状态变化时生成。示例用乐观并发控制：UPDATE orders SET status='CANCELLED',version=version+1 WHERE tenant_id='T1' AND order_id='O7' AND version=1 RETURNING version；返回 1 行时版本=2，在同事务写 Cancellation E8 v2；否则重新读取业务状态再决定，而不是无条件加版本。并发两个更新只有一个能在 version=1 条件下成功。
+
+即使数据库序列先分配 ID=10 的事务 T1 暂停，另一个 T2 先分配 11 并提交，轮询只能读 T2；序列 ID、时间戳、提交序不等价。对于同一 O7，前述 version 更新约束能保证业务版本连续提交（假设每版都有一条事件），但发布顺序可能相反：A 认领 v1 后网络超时，B 认领 v2 后率先发送，Kafka 同 key 分区中 offset 50=v2、51=v1。Kafka 只保存到达日志的顺序，无法重排成领域版本。多个数据库或分区更不存在自动全局顺序。事务 CDC 可减少同一源的并发轮询重排，但快照、重放、路由/生产者配置也需核对。
+
+投影（projection，下游按事件维护的读取状态）初始 O7 version=0：
+
+| 收到 | 仅接受 v=current+1 的状态机 | 如果无条件覆盖 |
 | --- | --- | --- |
-| 本地事务未提交就崩溃 | 业务与事件都不应对外成立 | 只发布已提交变化 |
-| 提交成功，发布器尚未读取 | 稍后继续发送 | 行或日志与进度仍可恢复 |
-| Broker 已接受，确认丢失 | 发布者未知，可能重试 | 原 event_id 保持稳定 |
-| 发送成功，标记/offset 未推进 | 再次发布 | 消费幂等吸收重复 |
-| 先推进进度，发送尚未可靠完成 | 可能永久遗漏 | 不把“已交给客户端缓冲”当可靠接受 |
-| CDC 所需日志已不可恢复 | 不能直接正常续读 | 从可靠快照/归档重建并对账 |
+| v2 CANCELLED | 缺 v1，不能应用；暂存 v2，等待/补查缺口 | 状态 CANCELLED v2 |
+| v1 ACCEPTED | 应用 v1，version=1；再应用暂存 v2 | 错误退回 ACCEPTED |
+| 重复 v2 | Inbox/版本条件识别重复，不再处理 | 可能再次释放库存 |
 
-Kafka 生产事务或连接器宣称的恰好一次能力需要核对具体范围、配置与版本，不能直接扩展到“订单数据库、Broker、所有消费者与外部付款只发生一次”。即便日志传输没有重复，应用可能创建两份等价业务事件，消费者也可能重复执行外部动作。
+处理缺口不能只 nack offset 50 并永远不读 51；若早期版本就在日志后面，会死锁式阻塞。因此可在 DB 事务中保存 v2 到持久 gap buffer（唯一 event_id、aggregate_version），提交 offset 51（代表责任已转给持久缓冲，并非已经产生业务效果），然后读 v1 触发连续应用。只有实际应用时标记 Inbox 已完成；暂存和已应用要分不同状态。另一方案是在发布器按 aggregate 分桶并保证前一版确认才发下一版（失败阻塞该聚合而非所有键）；固定 Kafka key/partition 映射、受控消费并发、版本条件共同保证所需粒度。增加 partition 数可能改变默认按 key 的映射，迁移期间需单独定义顺序策略。对于“最新状态快照”而非每步不可丢的副作用，可用 version>current 的条件更新直接忽略旧版本；对增减库存、财务流水等每步事实不能这样跳过差额。顺序需要针对业务语义选择。
 
-消费者可在本地事务中利用“消费者范围+事件 ID”唯一约束协调处理记录与业务更新。提交后再确认消息，重复时返回已知结果。外部付款、邮件等不在该事务内，需要对应业务幂等键、查询和对账。Outbox 解决发送责任，不消除下游全部分布式事务问题。
+### 5.3 毒记录与修复：失败不等于已发布
 
-## 7. 顺序：自增 ID、提交序与消费完成序不同
+E8 v2 的 payload amountCents="abc" 不符合 schema；E9 v3 合法。Broker 连接超时可用有上限的指数退避和抖动；永久序列化错误继续每秒尝试没有价值。把 E8 标记 QUARANTINED（隔离），保留原 payload/错误类型/event_id/aggregate/version/重试记录；不得改 PUBLISHED 或删除来制造“零积压”。若 v3 依赖 v2，暂停 O7 的后续事件或在消费者保存缺口，其他 O8 不受影响。隔离到 DLQ（Dead Letter Queue，死信队列）需要确认其持久接受，再保存责任转移状态，否则丢失未修复责任；错误与原 payload 可能含敏感数据，限权和脱敏。
 
-Outbox 表有自增 ID 并不保证 ID 顺序就是事务提交顺序。事务 A 先拿到 ID 后变慢，事务 B 后拿到 ID 却先提交；发布器只看已提交行可能先发 B。按 created_at 排序也可能遇到并发与时钟、事务时间语义差异，不能凭一个时间戳证明全局有序。
+修复分两种：
 
-多发布器通过 SKIP LOCKED 取不同记录后并发发送，后取的可能先到 Broker。重试也可能把较早事件延后。若每个订单需顺序，可以在业务权威生成聚合版本，并按聚合分片串行发布或采用满足顺序约束的 CDC 路径；消费者仍需识别重复、旧版本和缺口。
+- 事件原本合法，只是新发布器不识别旧 schema：部署兼容转换器，按原 ID、原事实重试，尝试 ID 另记。若部分消费者早已成功，Inbox 去重。
+- 业务事实本身错误：不应把同 E8 的历史内容悄悄改成新业务结果（不同消费者可能处理不同内容却都去重）；按业务批准发布显式 correction 事件，引用原 E8，说明撤销/补偿；若尚未任何消费者看到，也需审计确定同 ID 修复的边界。
 
-同一 Key 进入同一 Kafka 分区只提供特定日志顺序，不修复发布之前已经颠倒的领域版本。不同数据库的 CDC 流也没有天然全局顺序。Consumer 并行完成还可能再次打乱效果，应按键执行、条件版本更新或有界重排。
+CDC 的 source offset 可能代表批次/事务/位置，不能用“跳一条 offset”想当然解决毒记录，可能漏同批正常记录。先保存源记录和部署配置、准确定位 ID/LSN、broker offset，确认可恢复范围；通过修转换或受控重放，核对业务 ID 和目标消息，避免把连接器 reset 到日志末尾。普通重放仍使用稳定 ID；若确实要重建新 projection，使用隔离的新 consumer_scope、目标存储和完整的数据起点，而非清生产 Inbox 让所有历史支付再执行。
 
-严格排序会牺牲吞吐与故障隔离。可以仅阻塞失败聚合而让其他键继续；不能把一个毒事件阻塞全系统当无代价正确性。顺序要求必须来自业务，分析计数与订单状态转换可能需要不同策略。
-
-## 8. Poison Record：隔离之前先明确责任转移
-
-毒记录（Poison Record）指序列化、Schema、不合法数据或实现缺陷导致反复无法发布的记录。临时 Broker 故障可以退避重试，永久结构错误应告警并隔离，避免高速重试消耗全部能力。隔离不代表业务事件已成功发布。
-
-若把记录转入修复队列后继续发布后续版本，需要说明顺序如何恢复。关键事件可暂停对应聚合或分片；允许跳过的展示流也应记录缺口。原事件证据和业务关联必须可追溯，不能直接 DELETE 一行让未发数量下降。
-
-修复可能是部署兼容序列化器、补齐登记的 Schema，或发布带明确关系的更正事件。不能在没有审计的情况下把历史 Payload 改成当前业务状态，然后当作原事件重发。正常重试保留逻辑 ID，修复批次 ID 另存，并按业务有效性决定是否允许重放。
-
-CDC 路径发生错误时，“跳过 offset”可能跳过同一批内其他有效变化，风险与配置相关。操作前需要圈定日志位置和记录范围、备份证据并验证恢复结果；不能靠盲目重置连接器从最新位置开始掩盖问题。
-
+<!-- WIP: 以下原文尾部尚待复审 -->
 ## 9. Cleanup、Partition 与恢复窗口
 
 轮询模式常按确认发布状态和保留窗口清理，必须确保没有尚未完成的发送责任。PUBLISHED 的具体定义应是已满足 Broker 持久接受条件，而不是进入本地发送队列。后续消费者仍可能失败，因此 Broker 保留与业务对账不能因为 Outbox 清理而取消。

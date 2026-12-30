@@ -3,11 +3,11 @@
   "path": "05-微服务架构/03-分布式数据一致性/03-Transactional-Outbox、CDC与可靠事件发布.md",
   "base_commit_sha": "c78a320879e5edc21fa63712a26ecefd3a45e651",
   "base_blob_sha": "3bedace5840bd9c4e0b8da2d86d4edbd23c9e5b8",
-  "draft_blob_sha": "cd81a01b98e745492a1765841f7e03d0c5ff50ea",
+  "draft_blob_sha": "197aa4e4b8e5fe6ba8bbe306b94119cb62761777",
   "run_token": "v2-1798626662289-bmjn0s9w8bd",
   "lease_epoch": 44,
-  "checkpoint_seq": 2,
-  "previous_checkpoint_commit_sha": "7c9cdc7f64badceb6848b30fe1dd2cbd234fc8ce",
+  "checkpoint_seq": 3,
+  "previous_checkpoint_commit_sha": "fe7e1ed78609b77363d807e9aad91a1f67000eee",
   "knowledge_units": [
     {
       "id": "U1",
@@ -28,14 +28,18 @@
     {
       "id": "U3",
       "title": "CDC WAL、LSN/复制槽、快照和 Debezium 路由",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "PG18 槽、LSN/保留、Debezium 3.4 官方 connector/EventRouter 配置及快照衔接；观察位置/投递/业务效果独立"
+      ]
     },
     {
       "id": "U4",
       "title": "顺序、幂等消费、毒记录与重放",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "Inbox 原子去重和 offset 连续前缀；顺序反例、gap buffer、隔离修复及重放 scope；SQL 静态核查"
+      ]
     },
     {
       "id": "U5",
@@ -51,8 +55,8 @@
     }
   ],
   "pending_issues": [
-    "U3-U6 尚待重写与验证；现保留原文尾部供覆盖检查"
+    "U5-U6 尚待重写、官方故障切换核验、隔离实验与整章检查"
   ],
-  "next_action": "CDC、顺序及消费幂等 U3-U4",
+  "next_action": "清理、容量与恢复 U5；实验及面试 U6",
   "final_review": "PENDING"
 }
