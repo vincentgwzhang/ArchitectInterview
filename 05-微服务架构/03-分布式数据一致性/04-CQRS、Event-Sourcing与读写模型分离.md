@@ -1,110 +1,204 @@
 # 04. CQRS、Event Sourcing 与读写模型分离
 
-> 目标：能分别决定是否拆分读写模型、是否以事件保存业务事实，并解释并发写入、读延迟、重建、版本演进和失败恢复。本文账户与订单例子均为虚构教学场景。示例为设计伪代码，未实际运行数据库、事件存储或故障实验。
+学习本章后，应能从同库读写模型出发，设计权威事件流、原子追加和投影，并推演冲突、重复、乱序、读延迟、重建、版本演进和灾难恢复。下文账户、订单、ID、时间、容量均为虚构教学数据；账户只表示简化的单币种聚合，不是完整资金账本（真实资金业务还需复式记账、结算、对账和合规设计）。
 
-## 一、先区分三项决策
+## 1. 三个独立决策：写入行为、查询形状、权威事实
 
-**命令查询职责分离（Command Query Responsibility Segregation，CQRS）**：写入使用表达业务行为的命令模型，查询使用面向读取的模型。命令（Command）可以被拒绝，例如“取款100元”；事件（Event）表示已成立的事实，例如“已取款100元”；查询（Query）返回数据，不承担业务状态变更。查询可以产生访问日志，但不能顺便扣款。
+### 1.1 命令、事件、查询分别承诺什么？
 
-**事件溯源（Event Sourcing，ES）**：将按顺序持久保存的领域事件作为权威事实来源（Source of Truth），当前状态是这些事实的计算结果。普通系统也能发布事件，但若恢复时仍以当前业务表为准，它并没有因此成为事件溯源系统。
+- Command（命令）：请求改变领域状态，例如 WithdrawMoney(A7, 8000, CNY)，可能因权限、余额、状态或并发冲突被拒绝。
+- Domain Event（领域事件）：某次业务行为已经成立的事实，例如 MoneyWithdrawn(A7, 8000, CNY)；只有被权威存储成功提交后才成为持久事实。命令处理器暂时构造的候选事件不算已成立。
+- Query（查询）：请求信息，例如 GetAccountSummary(A7)，返回查询 DTO（Data Transfer Object，即为调用接口设计的数据形状），不改变领域业务状态。访问日志、指标等技术副作用不等于业务变更；不能 GET 余额时顺便扣钱。
 
-**投影（Projection）**：把事实转换成某种读取结构，例如每个客户的订单摘要表。投影可以同步计算，也可以异步维护。读模型分离不自动要求不同数据库、消息中间件或微服务。
+CQRS（Command Query Responsibility Segregation）把写侧行为模型与读侧查询模型分开；Event Sourcing（ES，事件溯源）决定权威状态的存储方式：有序领域事实是权威，当前状态由事实计算得出。Projection（投影）是将权威事实转换成可查询结构（如账户余额、客户月度收支）；可同步维护、异步增量维护或按需计算。
 
-| 方案 | 权威事实 | 读写关系 | 适用判断 |
-|---|---|---|---|
-| 普通 CRUD | 当前业务表 | 常共用实体模型 | 简单表单、约束较少，开发成本优先 |
-| CQRS，同库 | 当前业务表 | 写侧领域对象，读侧专用 SQL/DTO | 复杂写规则与列表查询冲突，但不需要异步一致性 |
-| CQRS，异库 | 当前业务表或事件流 | 通过可靠变更传播维护视图 | 搜索、报表等读取负载确需独立扩容 |
-| ES，可配 CQRS | 事件流 | 写侧恢复聚合，读侧通常维护投影 | 历史解释、状态重建价值足以支付长期治理成本 |
+| 设计 | 权威事实 | 命令怎样校验 | 怎么读 | 是否要求消息 |
+| --- | --- | --- | --- | --- |
+| CRUD 共用实体 | 当前业务行 | 业务规则+数据库约束 | 同行或关联查询 | 否 |
+| 逻辑 CQRS、同库 | 当前业务行 | 独立领域行为模型 | 专用 SQL/DTO、索引 | 否 |
+| 物理 CQRS、异库 | 当前业务行或事件流 | 仅在权威写侧校验 | 专用读库存储投影 | 通常需可靠变更传播，不限定 Broker |
+| ES，无独立读库 | 持久事件流 | 恢复聚合、原子追加 | 从流/快照恢复单对象 | 否 |
+| ES + 异步 CQRS | 持久事件流 | 同上 | 异步投影及搜索/报表库 | 需可靠订阅/传播 |
 
-因此，“用了 Kafka 就是 ES”“用了两个数据库就是 CQRS”都不能成立。Kafka 可以传输事件，数据库可以保存投影，但架构语义取决于谁是权威、命令如何验证、恢复依赖什么。ES 也可直接恢复对象后读取，不强制提供独立读模型，只是大列表查询通常不适合逐个重放。
+两个数据库若只是主从复制同一 schema、同一应用 CRUD 模型，不必然是 CQRS；CDC/Kafka/审计表有事件不代表事件是权威；ES 也可直接恢复对象读取，但大规模检索逐流重放通常成本过高。ES 不是简单把 SQL UPDATE 改为 INSERT，还要能恢复全部业务状态和守住并发不变量。
 
-## 二、CQRS：业务不变量与查询优化分别放在哪里
+### 1.2 从同库读写模型演进：场景 A（不是测量结果）
 
-### 2.1 写模型处理意图，读模型处理形状
+假设客服查询订单列表，每次按 customer_id、状态、最近更新时间检索；命令包含下单、确认、取消各自不同规则。初始表 orders(T1, O7, C1, ACCEPTED, total=12000, version=3)，库存状态在库存服务。写模型定义 CancelOrder(orderId, expectedVersion)，而非任意 SetStatus；例如已发货不能走普通取消。查询用专用 DTO，不必加载订单领域对象以及全部子对象。
 
-业务不变量（Invariant）是每次成功提交后必须成立的规则。例如账户不能透支、已关闭账户不能再取款。写侧接受 WithdrawMoney，而非任由客户端 SetBalance；服务端鉴权后加载权威状态、判断规则并提交。客户端禁用按钮只能改善体验，不能防止并发请求越过规则。
+~~~sql
+-- PostgreSQL 18，同库逻辑 CQRS 示例：写入和查询独立代码路径
+CREATE TABLE orders (
+ tenant_id text NOT NULL, order_id text NOT NULL,
+ customer_id text NOT NULL, status text NOT NULL,
+ total_minor bigint NOT NULL, version bigint NOT NULL,
+ updated_at timestamptz NOT NULL,
+ PRIMARY KEY (tenant_id,order_id)
+);
+CREATE INDEX order_service_search
+ ON orders (tenant_id,customer_id,status,updated_at DESC,order_id);
 
-读模型则直接返回界面所需的数据传输对象（Data Transfer Object，DTO），例如账户余额、最近一笔交易、展示名称。它可以反范式化，把多处数据预先组合，减少运行时关联查询。这是在写入或投影阶段支付计算和存储成本，换取读取简单，并不是消灭成本。
+-- 领域规则允许时，用条件写作为最终并发防线
+UPDATE orders SET status='CANCELLED',version=version+1,updated_at=now()
+WHERE tenant_id='T1' AND order_id='O7'
+  AND version=3 AND status='ACCEPTED'
+RETURNING version;
+-- 1 行、version=4；并发先发货使条件不成立时 0 行，不能宣称取消成功
 
-同库方案中，写侧使用聚合方法保证约束，读侧用索引和专用 SQL 返回 DTO。若查询直接读已经提交的同一权威数据库，可以避免异步投影延迟；仍要说明事务快照和副本读取的影响。不能因为“逻辑 CQRS”就声称获得跨库独立扩展。
+-- 查询仅按业务授权的租户及客户读取 DTO，不返回整个 ORM graph
+SELECT order_id,status,total_minor,updated_at
+FROM orders
+WHERE tenant_id='T1' AND customer_id='C1' AND status='CANCELLED'
+ORDER BY updated_at DESC,order_id
+LIMIT 20;
+~~~
 
-### 2.2 何时拆出存储，何时保留同库
+该 SQL 假设取消不涉及另一个聚合事务（实际库存释放可走已介绍的 [Saga](02-Saga编排、事件协同与补偿事务.md)）。若直接在权威库以新的 READ COMMITTED 语句查询，且取消事务已提交，该客户的 O7 可出现在查询结果（没有其他变动且排序页包含它）；若在旧 REPEATABLE READ 事务快照或异步副本读取，则可能仍看到旧值。逻辑 CQRS 没有自动升级隔离级别，也没隔离数据库 IOPS 和连接池。
 
-虚构订单后台：下单只需要校验订单项和价格，但客服搜索要求按手机号、物流状态、商品名组合筛选。先评估索引、查询 SQL、分页和物化视图；只有搜索能力、资源竞争或扩容边界成为实际瓶颈，才把搜索读模型拆出去。订单创建不能依赖搜索库判断订单是否存在，否则异步延迟会侵入写入正确性。
+改变需求：客服要按商品名、手机号、物流状态模糊查询，读峰值假设 3000 QPS、写 100 QPS，且分析扫描造成写查询超出 50 ms 目标。先用真实 EXPLAIN (ANALYZE, BUFFERS)（测试环境避免执行带副作用写 SQL）检查索引/分页/谓词，尝试查询专用索引、同步物化结构、缓存或只读副本；若仍需要独立扩容或倒排索引，才设专用 read index。投影可在写/变更阶段预先组合必要字段，读时减少 join；每个更新可能复制至多个索引，写放大、存储和重建成本并未消失。
 
-异库的收益是可分别选用关系库、搜索引擎和分析存储，隔离查询压力；代价包括多份数据、消息传播、补数、权限、版本兼容和告警。读取 QPS 高不等于必须 CQRS：缓存、只读副本也可能更便宜。写规则简单、查询没有特殊形状、团队缺少恢复能力时，同库模型分离通常足够。
+| 约束 | 优先方案与原因 | 何时不够 |
+| --- | --- | --- |
+| 简单表单，读写规则近似 | CRUD（最少模型和运维） | 领域行为多、列表不应加载整个聚合 |
+| 同库、必须读刚提交权威状态 | 逻辑 CQRS：专用 SQL | 搜索能力/资源竞争无法通过同库优化解决 |
+| 读取多但访问同一种实体结构 | 副本/缓存，规定滞后和失效 | 独立查询形状、聚合查询仍需大量计算 |
+| 可容忍有界目标延迟，查询极不同 | 异步投影，可独立扩容/换引擎 | 不能提供无条件立即一致；重建/数据复制成本 |
+| 要解释、重算过去业务状态 | 评估 ES | 仅需要普通审计历史，事务表+审计或时态数据已足够 |
 
-读写分离也不是安全控制本身。查询接口仍必须按租户和资源授权；投影复制了敏感字段，就增加了访问控制、删除、备份与审计范围。只复制读取需要的字段，不能用“读库只读”解释泄露风险。
+Counterexample：搜索库中 O7 因延迟尚不存在，若 OrderService 用其结果决定允许创建/取消，可能重复下单或拒绝已经合法存在的 O7。业务判断必须使用权威写侧状态，查询库仅为查询。只读搜索凭据可以保护写资源不被直接修改，却不能防止用户读到其他租户手机号。每个数据副本仍需租户/资源级授权、最小字段、删除/备份治理；不能把读写物理隔离冒充安全边界。
 
-## 三、Event Sourcing：从事实折叠出状态
+来源：[Microsoft Azure Architecture Center — CQRS](https://learn.microsoft.com/en-us/azure/architecture/patterns/cqrs)（模式指南，不是事务规范）、[PostgreSQL 18 Transaction Isolation](https://www.postgresql.org/docs/18/transaction-iso.html)。本章 PostgreSQL SQL 仅作具体产品协议示例，未在真实 PG 实例运行；后文独立 SQLite 实验实际执行。
 
-### 3.1 Fold 的实际含义
+## 2. Event Store：从事件折叠到并发写入
 
-折叠（Fold）是从初始状态开始，按事件流顺序逐个应用状态转换：
+### 2.1 事件流与聚合（Aggregate）
 
-| 流版本 | 事件 | 应用后的状态 |
-|---|---|---|
-| 1 | AccountOpened(currency=CNY) | 已开户，余额0 |
-| 2 | MoneyDeposited(amount=10000) | 余额10000分 |
-| 3 | MoneyWithdrawn(amount=3000) | 余额7000分 |
+聚合是具有共同业务不变量的一次原子提交边界。这里单账户 A7 是聚合，stream_id=(T1,A7)；stream_version 是该流内连续顺序（本章自定义从 1 开始，空流版本 0；产品可能用从 0 开始的 revision）。不表示其他流版本或系统时钟。事件 ID 标识事实，命令 ID 标识原始意图，一个命令可产生多个事件。Snapshot 记录状态在精确版本的切点，非权威替代物。
 
-金额用最小货币单位的整数并携带币种，避免浮点误差与跨币种误加。账户只是讲解聚合的简化模型，不是完整会计账本；真实资金系统还需要复式记账、结算与对账等独立设计。
+~~~text
+A7 (stream)                         derive
+v1 AccountOpened(CNY)  ------+
+v2 MoneyDeposited(10000)     +---- fold ---> {open:true, currency:CNY, balance:7000}
+v3 MoneyWithdrawn(3000) -----+
+~~~
 
-聚合（Aggregate）是一次一致性检查和提交的业务边界。账户事件流通常按账户组织；流版本是该流内单调递增的序号，不是全系统时钟。恢复（Rehydration）得到当前状态后，命令处理器才能决定是否允许新动作。
+Fold（折叠）从空状态按 v1→v3 应用：
 
-事件应保存当时已经确定且未来恢复必需的结果，例如实际扣取金额、适用费率版本或最终费用，而不是重放时调用今天的汇率服务重新算一次。应用旧事件应尽量是确定性纯状态转换：相同初始状态和事件序列得到相同结果，不依赖当前时间、随机数、网络或今天的配置。
+| 输入 | 初始/前状态 | apply 的确定性状态变化 |
+| --- | --- | --- |
+| AccountOpened(CNY) | 未开户 | open=true, currency=CNY, balance=0 |
+| MoneyDeposited(amountMinor=10000,currency=CNY) | 0分 | +10000 = 10000分 |
+| MoneyWithdrawn(amountMinor=3000,currency=CNY) | 10000分 | -3000 = 7000分 |
 
-### 3.2 记录事实与重新决策不能混为一谈
+使用最小货币单位整数和币种，拒绝负数/零金额、错误币种和越界输入（生产需明确数值范围与溢出检查）。回放必须能校验序号连续、已知类型和必要字段。一旦事件未知、缺失或同一版本出现另一事实，停止并隔离，不是悄悄跳过。
 
-命令处理的两个阶段应分离：
+decide(state, command, currentPolicy) 校验现在的新意图，产生候选事实；apply(state, event) 只解释已提交历史事实。比如旧规则允许取款30元，v3 已记录3000分；今天最低额50元，恢复 v3 时仍扣3000分，不能执行今天规则拒绝旧合法事实。若费用由当天决定，事件记录实际费用/币种与费率版本（不是重放时再次访问汇率服务或读当前配置）。历史错误用新的 AdjustmentRecorded（含原事件引用、金额、原因、审批）纠正，过去已知结果仍可解释；投影算法错误则修读模型，不虚构领域事实。状态应用纯函数不执行支付、发送消息、调用时间/随机服务。不可变的工程语义是业务层不覆盖历史，非天然可信/防篡改，也不意味着可以无视隐私删除义务。
 
-- decide：根据当前状态和当前规则校验新意图，生成待提交事件；
-- apply：应用已经接受的历史事实，恢复状态。
+### 2.2 数据模型与原子追加（Atomic Append）
 
-若新政策规定最低取款额50元，不能在恢复旧事件时拒绝历史上合法的30元取款。修复历史错误通常追加纠正事件，例如 AdjustmentRecorded，并记录原因、原事件引用和审批信息；不能悄悄把旧取款改成另一金额，否则审计与既有投影失去共同依据。
+以下以 PostgreSQL 18 为一种实现契约；并不声称某个商用 Event Store 都具备这些约束。若同一命令需要两个事实（如 MoneyWithdrawn 与 FeeCharged），必须整批原子追加。简化 DDL：
 
-“不可变”指正常业务流程不覆盖既成事实，不意味着永远不需要依法删除数据，也不意味着事件天然可信。写入口仍需授权、验证、审计和受限存储权限，备份及恢复必须防止未经授权的修改。
+~~~sql
+CREATE TABLE stream_head (
+ tenant_id text NOT NULL, stream_id text NOT NULL,
+ version bigint NOT NULL CHECK (version>=0),
+ PRIMARY KEY(tenant_id,stream_id)
+);
+CREATE TABLE domain_event (
+ tenant_id text NOT NULL, stream_id text NOT NULL,
+ seq bigint NOT NULL CHECK (seq>0),
+ event_id uuid NOT NULL UNIQUE,
+ event_type text NOT NULL, schema_version integer NOT NULL,
+ payload jsonb NOT NULL,
+ effective_at timestamptz NOT NULL,
+ recorded_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+ PRIMARY KEY(tenant_id,stream_id,seq),
+ FOREIGN KEY (tenant_id,stream_id)
+   REFERENCES stream_head(tenant_id,stream_id)
+);
+CREATE TABLE command_result (
+ tenant_id text NOT NULL, stream_id text NOT NULL,
+ command_id text NOT NULL, request_fingerprint text NOT NULL,
+ response jsonb NOT NULL,
+ PRIMARY KEY(tenant_id,stream_id,command_id),
+ FOREIGN KEY (tenant_id,stream_id)
+   REFERENCES stream_head(tenant_id,stream_id)
+);
+~~~
 
-## 四、并发命令：追加日志也需要事务与冲突控制
+stream head 是并发协调与尾部索引，不是余额事实。写入口需鉴权，限制直接改事件表的权限；版本递增与事件完整性由事务协议负责，DDL 主键只能防重复序号，不能单独防缺口或证明领域合法。存储业务事件尽量 INSERT-only，若需要对外传播可靠意图，按本目录 [Outbox/CDC](03-Transactional-Outbox、CDC与可靠事件发布.md) 一并落盘或使用可靠事件订阅。recorded_at 为实际写入时间字段，不等同提交时间/commit order；effective_at 是业务生效时间，后文区分。
 
-### 4.1 Expected Version 防止两次合法检查组合成非法结果
+读取权威聚合：在 REPEATABLE READ 的只读事务中先查询 stream_head 得 version，再 SELECT ... WHERE seq<=version ORDER BY seq（若已有精确 snapshot，从其 version+1 开始），检查不缺号和最终版本，结束读事务。或者用同一个 SQL 快照返回 head 和事件；不能在 READ COMMITTED 先读事件、再读较新的 head，把旧余额和新版本配对。空流初始版本 0；开户提交时可 INSERT head ON CONFLICT DO NOTHING 并在同事务锁定，再写第一条，失败回滚空 head；事件与 head 从不分别提交。
 
-余额100元，两个请求同时读取流版本7，各取80元。两者各自检查都通过；若无条件追加，余额会变成负数。只追加而不更新当前行并不能避免这种业务竞争。
+### 2.3 具体并发时序与 SQL 事务
 
-事件存储应提供带预期版本（Expected Version）的原子追加：仅当当前版本仍为7，才能提交该命令产生的全部事件，并推进版本。另一个请求遇到冲突后必须重新加载版本8，再判断余额不足，不能只换一个版本号直接重交旧事件。
+初始：A7 已有 v1..v7，折叠余额 10000分。T1 命令 K1 取 8000分、T2 命令 K2 也取 8000分，两者各自从同一个一致快照读取 v7，余额检查都通过。下表是 expected-version（预期版本）控制的实际操作顺序：
 
-```text
-handle(command):
-  authorize(command.actor, command.tenant, command.account)
-  oldResult = findCommandResult(command.scope, command.id)
-  if oldResult exists:
-    require sameRequestFingerprint(command, oldResult)
-    return oldResult
+| 时刻 | T1 | T2 | committed head/余额 |
+| --- | --- | --- | --- |
+| 0 | 恢复 v7 | 恢复 v7 | 7 / 10000 |
+| 1 | 得到行锁，核对 v7，形成 E8 | 等待同一行锁 | 7 / 10000 |
+| 2 | 原子提交 E8、command_result K1、head=8 | 锁可获取 | 8 / 2000 |
+| 3 | 返回成功 version=8 | 读到 8 != expected7，回滚并重新读取 | 8 / 2000 |
+| 4 | -- | 重新判断 2000<8000，业务拒绝 | 8 / 2000 |
 
-  state, version = loadFromSnapshotAndEvents(command.account)
-  events = decide(state, command)
-  atomicAppend(
-    stream = command.account,
-    expectedVersion = version,
-    commandId = command.id,
-    requestFingerprint = fingerprint(command),
-    events = events,
-    result = acceptedResult(version + count(events))
-  )
-  return savedResult
-```
+具体协议（参数由驱动绑定，不拼 SQL；以下是 SQL+应用分支，其中 $1 等对应各语句自身参数；假设该 head 已存在，初始流创建上节说明）：
 
-这里 atomicAppend 是必须由存储实现的契约：版本检查、多个事件、幂等记录和结果要原子生效；伪代码没有实现这个存储层。并发相同命令还要有唯一约束或等效机制，避免两个处理器同时通过 find 检查。冲突后的有限重试只适用于重新决策仍合理的命令；业务拒绝不能无限重试。
+~~~sql
+BEGIN; -- READ COMMITTED
+SELECT version FROM stream_head
+ WHERE tenant_id=$1 AND stream_id=$2 FOR UPDATE;
+-- 应用取得该行锁，下面查询命令结果，优先处理已经提交过的命令。
+SELECT request_fingerprint,response FROM command_result
+ WHERE tenant_id=$1 AND stream_id=$2 AND command_id=$3;
+-- 存在：比较规范化请求摘要；一致则结束事务并返回保存结果，
+-- 不一致拒绝。不存在：比较锁定的 version 与 expectedVersion；
+-- 不相等则 ROLLBACK 返回版本冲突，绝不把旧候选事件直接改号重交。
+-- 相等且候选事件通过业务校验时，执行整批 INSERT：
+INSERT INTO domain_event
+ (tenant_id,stream_id,seq,event_id,event_type,schema_version,payload,effective_at)
+VALUES
+ ($1,$2,$3,$4,$5,$6,$7,$8);
+-- 若多条，连续 expected+1..expected+n，全部在同一事务插入。
+UPDATE stream_head SET version=$3
+ WHERE tenant_id=$1 AND stream_id=$2 AND version=$4;
+-- $3=expected+n, $4=expected；必须影响 1 行
+INSERT INTO command_result
+ (tenant_id,stream_id,command_id,request_fingerprint,response)
+VALUES ($1,$2,$3,$4,$5);
+COMMIT;
+~~~
 
-### 4.2 超时与重复：命令 ID 和事件 ID 各管一层
+应用伪代码体现带返回结果的契约：
 
-提交成功但响应丢失时，客户端不知道结果。重试应沿用命令幂等键，并校验同键请求内容一致，返回原结果，而不是再产生一次 MoneyWithdrawn。事件 ID 则用于投递和投影去重；一个命令可能产生多个事件，两者不能互相代替。键的作用域应包含租户和业务操作，保留期限要覆盖允许重试的期限。
+~~~text
+handle(actor, tenant, stream, commandId, intent):
+    authorize(actor, tenant, stream, intent)      // 包括重试访问结果的权限
+    fingerprint = canonicalHash(intent)           // 包含语义参数、币种、操作
+    for attempt in 1..boundedRetry:
+        state, v = consistentLoad(tenant, stream)
+        # 旧命令若已经成功而现在余额不足，不能先依据余额否定重复请求。
+        old = lookupCommandResult(tenant, stream, commandId)
+        if old exists: return verifyFingerprintAndReturn(old)
+        proposed = decide(state, intent)
+        outcome = atomicCheckAndAppend(tenant, stream, v, commandId,
+                    fingerprint, proposed)
+        if outcome == CONFLICT: continue
+        return outcome
+    return retryableConflict
+~~~
 
-跨两个账户转账也不会因 ES 自动原子化。若两个流属于不同事务边界，可选择本地事务支持的多流原子提交、重新划定聚合边界，或明确使用预留、Saga 与补偿。Saga 是一组本地提交和业务恢复动作，不提供全局隔离；不能让余额投影的旧值决定可否转账。
+atomicCheckAndAppend 必须在锁内复查已有 command_result（即使本次 proposed 是业务拒绝），在缺失的情况下验证版本，再根据决定追加全部事件、结果或者在当前版本确定拒绝。此设计只持久化接受结果，拒绝不持久化；若 API 承诺同键永久返回拒绝，就要在锁内保存拒绝结果且不追加事件。避免无界冲突重试；外部副作用不得进入可重试 decide。若 T2 取 1000分而非8000，冲突后重读余额2000，重新决策为合法，再追加 v9，余额1000分；若直接在 T1 后将 T2 旧事件改 v9，无论取款8000还是交易费变化，都是跳过重新验证的不安全决策。无条件追加情形，旧两个候选都进流会得 -6000分。
 
-热门单流仍受顺序处理和版本冲突限制。扩容消费者不会提高同一账户的可并发决策数量。应先判断是否真需同一不变量，能否按业务分桶或预留额度；拆分不能以破坏总额约束为代价。
+### 2.4 响应超时、幂等与跨流边界
 
+K1=取8000，提交 E8 但响应断开；客户端以相同 tenant/stream/command_id、相同规范化参数重试，返回保存的 version=8 结果，即使 A7 当前已余额0也不再扣。K1 改取9000是请求键冲突，应拒绝；K3 同样取8000是新的意图，按新余额判断。命令键范围这里是租户+聚合+命令 ID；跨聚合全局幂等必须另行设计一致的键范围/锁顺序。保留期覆盖客户端重试和对账窗口，不能因清结果而默默让很久前的键重新执行。event_id 唯一管的是事实/投递，不管两个不同命令产生的不同 ID。若批次插第一条后第二条违反约束，整个事务回滚，head、结果、第一条均不推进；如果 ORM 捕获异常改为部分提交，会破坏领域事实。连接丢失表示提交结果未知，按原键查，而不是当失败或换键重试。
+
+跨账户 A7→B7 转账需要同时保护扣款、入账和交易身份，两个 stream 的分别成功不等于原子。若同一 PG 实例且业务事务边界允许，可以按统一键顺序锁两个 head、检查二者条件并一起提交两个事件批次，减少死锁；不同存储没有此原子边界时，需预留/确认/Saga 补偿或其他实际支持的协调事务，不能根据滞后余额投影作决策（见 [分布式事务](01-分布式事务、2PC与最终一致性.md)）。单热门账户的强不变量意味着竞争必须串行化，增加分区或消费者不会增加同一余额的安全并行决策；只有能验证新的分桶/配额不变量，例如先分配各桶额度总和≤余额，才可拆分写热点。
+
+来源：[Microsoft Azure Architecture Center — Event Sourcing](https://learn.microsoft.com/en-us/azure/architecture/patterns/event-sourcing)（事件权威、快照与冲突）；[PostgreSQL 18 SELECT 行锁](https://www.postgresql.org/docs/18/sql-select.html)、[Transaction Isolation](https://www.postgresql.org/docs/18/transaction-iso.html)、[Explicit Locking](https://www.postgresql.org/docs/18/explicit-locking.html)。实际 PG 并发 SQL 未运行，本章末使用 SQLite 独立隔离模拟 CAS 与完整事务。
+
+<!-- WIP: 以下为尚待复审的原文，非发布稿 -->
 ## 五、事件持久化、发布与投影：分别确认成功
 
 ### 5.1 成功边界和可靠传播

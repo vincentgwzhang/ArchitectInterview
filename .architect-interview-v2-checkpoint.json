@@ -3,23 +3,27 @@
   "path": "05-微服务架构/03-分布式数据一致性/04-CQRS、Event-Sourcing与读写模型分离.md",
   "base_commit_sha": "244705fd9fed22e3068c4dc7fdbd165f85fc6505",
   "base_blob_sha": "6d9129725f75050dacc342712faa3a9fd28bb56a",
-  "draft_blob_sha": "6d9129725f75050dacc342712faa3a9fd28bb56a",
+  "draft_blob_sha": "190a1be4fbc2987de1cb63863bdb69441c68e78c",
   "run_token": "v2-1798644586961-skp3r8i4aif",
   "lease_epoch": 45,
-  "checkpoint_seq": 1,
-  "previous_checkpoint_commit_sha": null,
+  "checkpoint_seq": 2,
+  "previous_checkpoint_commit_sha": "812a249eb98771890e3f5c7790f4e42a23e9e96d",
   "knowledge_units": [
     {
       "id": "U1",
       "title": "CQRS 逻辑/物理模型、业务不变量与读存储选型",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "原主题 1-2：三项决策、同库 SQL/DTO/并发条件更新、读库延迟、索引和权限取舍；官方 CQRS/PG18"
+      ]
     },
     {
       "id": "U2",
       "title": "ES 事件流、decide/apply、权威重建及并发原子追加/命令幂等",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "原主题 3-4：event/stream/fold/decide-apply、可执行 DDL/事务协议、预期版本冲突及重试、命令结果、跨流边界；PG18 静态核验"
+      ]
     },
     {
       "id": "U3",
@@ -47,8 +51,8 @@
     }
   ],
   "pending_issues": [
-    "原文已通读，U1-U6 需要具体机制及可运行验收"
+    "U3-U6 尚待原位重写和实验验证"
   ],
-  "next_action": "U1-U2；其余按原文覆盖继续",
+  "next_action": "下一组 U3-U4：投影、读己之写、Snapshot/Temporal Query、重建",
   "final_review": "PENDING"
 }
