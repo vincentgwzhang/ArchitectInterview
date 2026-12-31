@@ -2525,16 +2525,7 @@
       "07-AWS云架构/08-成本优化与FinOps/04-Spot、Savings-Plans、Reserved-Instances的组合策略.md",
       "07-AWS云架构/08-成本优化与FinOps/05-单位经济成本、成本异常检测与FinOps文化.md"
     ],
-    "active": {
-      "path": "05-微服务架构/04-弹性与稳定性/04-故障注入、Chaos-Engineering与恢复演练.md",
-      "base_commit_sha": "b4f875914807de13e9bc0e98fe8ae9a9aa0307fd",
-      "base_blob_sha": "e3335275835315a8af9c6f749a17f5f785bf626b",
-      "wip_branch": "architect-interview/v2-wip/bf26eaf12d8d59a1",
-      "run_token": "186ef3cb-accf-4eb4-ab69-4b67ef99150a",
-      "lease_epoch": 50,
-      "lease_until": "2026-12-31T16:59:00.943Z",
-      "last_checkpoint_commit_sha": "3500b67f9579d9252abb8f25593d674dcd07a043"
-    },
+    "active": null,
     "lease_epoch": 50,
     "lease_duration_seconds": 900,
     "lease_renew_interval_seconds": 300,
@@ -3932,6 +3923,34 @@
         ],
         "commit_sha": null,
         "checkpoint_commit_sha": "65775349b5e1e3dc4665f8f23f85c4cc84d59d0a"
+      },
+      "05-微服务架构/04-弹性与稳定性/04-故障注入、Chaos-Engineering与恢复演练.md": {
+        "path": "05-微服务架构/04-弹性与稳定性/04-故障注入、Chaos-Engineering与恢复演练.md",
+        "status": "REWRITTEN",
+        "quality_standard_id": "mechanism-scenario-v2",
+        "reviewed_at": "2026-12-31T16:44:38.692Z",
+        "base_blob_sha": "e3335275835315a8af9c6f749a17f5f785bf626b",
+        "content_blob_sha": "da2868a67ce57572843271b43f4e5fa7d7f06c94",
+        "coverage": [
+          "稳态指标、假设、对照与精确爆炸半径",
+          "中止预算、独立控制面、TTL及AWS FIS语义",
+          "延迟/超时与提交后丢响应：幂等实验及结果推演",
+          "节点/AZ、消息、资源、凭证/DNS故障及恢复能力",
+          "Game Day、RTO/RPO、数据对账与复盘闭环",
+          "逐节面试追问、自测答案、版本来源与验收"
+        ],
+        "checks": [
+          "分母、P99、对照污染、判决及UID白名单推演；旧实验流程和范围保留",
+          "100笔预算、停止时间和本地TTL模型；AWS FIS stopConditions/targets官方核验；Python本地断言通过：scope, budget, ownership, expiry",
+          "固定时序/剩余deadline、资源持有位置、SQLite提交前/后超时和幂等键反例",
+          "Python deadline模型及SQLite事务实验全部断言通过",
+          "Pod/Node/AZ容量及故障域、offset提交窗口、积压追赶、CPU/内存/磁盘/身份/DNS/控制面时序",
+          "Python backlog模型断言通过；未运行外部Broker/容器",
+          "实验卡、样本/停止预算、Detection/Degradation/Recovery证据；Game Day角色和权限时间线；RTO/RPO、同ID金额对账模型实际断言通过；报告Owner和复测闭环",
+          "逐节检查原16节主题全部覆盖，机制及参数变化、反例、连续追问和12题完整答案；5个Python块实际执行通过，JSON和YAML语法及停止预算检查，4个仓库相对链接存在；官方文档核验，外部真实故障实验明确未执行"
+        ],
+        "commit_sha": null,
+        "checkpoint_commit_sha": "3500b67f9579d9252abb8f25593d674dcd07a043"
       }
     },
     "checkpoint_protocol": {
