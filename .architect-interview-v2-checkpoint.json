@@ -3,23 +3,27 @@
   "path": "05-微服务架构/04-弹性与稳定性/04-故障注入、Chaos-Engineering与恢复演练.md",
   "base_commit_sha": "b4f875914807de13e9bc0e98fe8ae9a9aa0307fd",
   "base_blob_sha": "e3335275835315a8af9c6f749a17f5f785bf626b",
-  "draft_blob_sha": "e3335275835315a8af9c6f749a17f5f785bf626b",
+  "draft_blob_sha": "196b71fd39c76a712954c1c6f4239682d12c88dd",
   "run_token": "186ef3cb-accf-4eb4-ab69-4b67ef99150a",
   "lease_epoch": 50,
-  "checkpoint_seq": 1,
-  "previous_checkpoint_commit_sha": null,
+  "checkpoint_seq": 2,
+  "previous_checkpoint_commit_sha": "3276be30a8c096db7905d6bc286e024817c61d82",
   "knowledge_units": [
     {
       "id": "U1",
       "title": "稳态指标、假设、对照与精确爆炸半径",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "分母、P99、对照污染、判决及UID白名单推演；旧实验流程和范围保留"
+      ]
     },
     {
       "id": "U2",
       "title": "中止预算、独立控制面、TTL及AWS FIS语义",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "100笔预算、停止时间和本地TTL模型；AWS FIS stopConditions/targets官方核验；Python本地断言通过：scope, budget, ownership, expiry"
+      ]
     },
     {
       "id": "U3",
@@ -47,8 +51,8 @@
     }
   ],
   "pending_issues": [
-    "U1-U6待复审整改和实验"
+    "U3–U6 待整改与整章验收"
   ],
-  "next_action": "先完成U1–U2（稳态、对照、范围、停止机制）",
+  "next_action": "下一步：延时、未知提交、消息及资源故障推演和本地实验",
   "final_review": "PENDING"
 }
