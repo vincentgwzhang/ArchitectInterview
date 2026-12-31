@@ -3,11 +3,11 @@
   "path": "05-微服务架构/04-弹性与稳定性/02-Rate-Limiting、Load-Shedding与Backpressure.md",
   "base_commit_sha": "e7b850d3bf44c7d2ba44127240823e30d9c180c5",
   "base_blob_sha": "840a32700ee15b7709348c6ac2f02a87cc6a8112",
-  "draft_blob_sha": "30d0eaf82a6d2c6c15a1ec1a598d8d55ca446879",
+  "draft_blob_sha": "a777103f7121ee7e8e35ad15264898b6b05d5f0c",
   "run_token": "5ff3357b-555d-48af-beb8-20431e8ce088",
   "lease_epoch": 48,
-  "checkpoint_seq": 4,
-  "previous_checkpoint_commit_sha": "eda911d47b68d6d8a9173a46dbb3e91f5793d0f7",
+  "checkpoint_seq": 5,
+  "previous_checkpoint_commit_sha": "bb7f0dab7e6d1ad225af1acb82deb274b5099534",
   "knowledge_units": [
     {
       "id": "U1",
@@ -52,13 +52,15 @@
     {
       "id": "U6",
       "title": "综合设计、实际实验、面试、自测与全文验收",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "综合150/s→100准入→12实际容量、429/503及有效完成率、可信监控口径、故障注入计划；补全6组面试及16题自测答案",
+        "Python3.12.16 模型（窗口边界/令牌/竞态/滞回/恢复）、OpenJDK21.0.13.1 BlockingQueue与真实Flow/SubmissionPublisher demand/drop/非法request，均实际执行退出0；Redis/Kafka/SQS/跨区域/集成压测未执行并说明",
+        "逐节核对原章节主题覆盖、公式/算例一致性、版本官方来源、围栏配对、单H1及标题无重复、相对引用路径存在；弱项原位重写，未越章"
+      ]
     }
   ],
-  "pending_issues": [
-    "U6 待综合场景、实际实验、面试及验收"
-  ],
-  "next_action": "U6：完成实际实验、综合设计与逐节验收",
-  "final_review": "PENDING"
+  "pending_issues": [],
+  "next_action": "全部6个知识单元与整章 V2 通过；从默认分支最新HEAD原子发布并读回",
+  "final_review": "PASSED"
 }

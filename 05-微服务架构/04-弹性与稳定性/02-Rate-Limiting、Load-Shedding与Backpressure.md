@@ -347,7 +347,7 @@ Publisher  -- onComplete / onError ------> Subscriber （终止）
 Publisher  <-- subscription.cancel() ---- Subscriber （最终停止）
 ~~~
 
-Publish 与 subscribe 之间的 `Subscription` 代表一次独立订阅；demand 是尚未兑现的信用。request(n>0) 累加需求，发送一个元素扣1，未终止时累计发送数不得超过累计有效请求；实现可饱和计数避免long溢出，Long.MAX_VALUE可被当作无界。request(0) 或负数为非法，在 Java Flow 接收 IllegalArgumentException 的 onError。cancel 是最终停止接收信号，并非瞬时禁止所有已在途回调，取消订阅不保证业务已提交的动作回滚，也不要求还能收到 onComplete。终止信号不需等待元素需求。有多线程时保证信号串行关系；不要在同步重入实现中无限递归（例如 onNext -> request -> onNext 应由 drain-loop/序列化调度处理）。
+Publish 与 subscribe 之间的 `Subscription` 代表一次独立订阅；demand 是尚未兑现的信用。request(n>0) 累加需求，发送一个元素扣1，未终止时累计发送数不得超过累计有效请求；实现可饱和计数避免long溢出，Long.MAX_VALUE可被当作无界。request(0) 或负数为非法，活动的 Java Flow 订阅会接收 IllegalArgumentException 的 onError。cancel 是最终停止接收信号，并非瞬时禁止所有已在途回调，取消订阅不保证业务已提交的动作回滚，也不要求还能收到 onComplete。终止信号不需等待元素需求。有多线程时保证信号串行关系；不要在同步重入实现中无限递归（例如 onNext -> request -> onNext 应由 drain-loop/序列化调度处理）。
 
 **信用账本（初始未发送，单订阅）**：
 | 动作 | 累计 request | 已发 onNext | 尚余 demand | 业务异步处理 |
@@ -415,7 +415,7 @@ bin/kafka-configs.sh --bootstrap-server localhost:9092 --alter \
 | 30s | 6000 | 满，再来时需使上游减速/明确拒绝或按损失契约丢弃 |
 | 之后入改500/s、处理仍800/s | 每秒减少300 | 满6000时理想20s后清空 |
 
-满时每项平均2KiB，仅载荷6000*2048=12,288,000 bytes≈11.72MiB，未含对象、索引、压缩、复制、在途和解码；若每项200KiB，约1.17GiB，元素有界仍可能超内存。初始有积压Q0、稳定入λ出μ，净增率λ−μ；若λ>μ，到满理想时间=(capacity−Q0)/(λ−μ)，若λ<μ，已有Q0清空时间=Q0/(μ−λ)（不考虑调度、失败/重试及波动）。扩大6000→12000仅把从空到满延长到60s，长期瓶颈没有解决。入恢复800/s而出800/s，积压始终不减；需要暂时增加真实能力或进一步减入口。
+满时每项平均2KiB，仅载荷6000*2048=12,288,000 bytes≈11.72MiB，未含对象、索引、压缩、复制、在途和解码；若每项200KiB，约1.14GiB，元素有界仍可能超内存。初始有积压Q0、稳定入λ出μ，净增率λ−μ；若λ>μ，到满理想时间=(capacity−Q0)/(λ−μ)，若λ<μ，已有Q0清空时间=Q0/(μ−λ)（不考虑调度、失败/重试及波动）。扩大6000→12000仅把从空到满延长到60s，长期瓶颈没有解决。入恢复800/s而出800/s，积压始终不减；需要暂时增加真实能力或进一步减入口。
 
 **年龄 vs 深度：** 如果某Partition仅1条毒消息已经等待2h，队列深度很小仍可能违反业务SLO；如果1000条刚入队但有800/s稳定服务，预计尾部需约1.25s，既能看到突发也能评估用户影响。要看最老业务消息年龄、分区/租户积压、完成吞吐和已处理/已确认差异；Kafka端需使用可信事件时间/摄入时间，offset差值不直接等于时间。单条失败导致顺序处理头阻塞时可按业务允许的隔离/重试/DLQ契约处理，不能为降低Lag跳过不可丢的财务事件。
 
@@ -423,92 +423,348 @@ bin/kafka-configs.sh --bootstrap-server localhost:9092 --alter \
 
 同步交互队列需考虑消息年龄（或任务剩余deadline），不合理的等待应在入口拒绝；异步已受理任务有独立业务到期、结果查询、检查点与补偿约定。取消未开始且可取消的任务与回滚已执行副作用是不同操作，不得只删除队列项假装撤销。
 
-<!-- WIP: 以下为尚待复审原始章节 -->
-## 九、综合设计与落地验证
+## 7. 综合设计与故障定位：入口额度、实际容量、可持久工作
 
-虚构电商平台同时有下单、推荐与历史导出。入口对未认证流量做廉价防护，认证后按租户和接口加权限流；下单有独立并发份额，导出只允许少量在途且必须持久化受理。推荐压力高时降级，导出暂停启动，已完成订单的审计事件不丢。
+### 7.1 从需求到可计算的保护策略
 
-下游消费跟随实际数据库容量，按空闲并发拉取；Lag增长时先判断瓶颈，再在分区与数据库允许范围扩容，并同步收紧生产受理。集中限流不可用时，下单采用受控本地应急额度与硬并发保护；高成本导出拒绝新受理。该取舍需经过业务确认，不是通用默认策略。
+虚构商城有下单、推荐查询和历史导出。订单的业务事实必须准确，推荐可降级，导出可靠受理后允许延迟。数据库有40个安全连接预算，本例划分管理4、订单24、非核心12（固定上限，无借用）。订单请求教学 deadline=3000ms（含清理及返回预算300ms），正常占用一个连接200ms，变慢可到2000ms；只有真实释放连接才归还并发。
 
-| 验证场景 | 必须观察到的行为 |
+单个大租户入口订单合同100个成本1的请求/s，本例假设稳态、忽略瞬间桶 burst，真实提供150/s：
+
+~~~text
+Client -> 边缘连接/IP/大小 -> AuthN/AuthZ -> tenant/route rate quota
+   -> core/optional admission (deadline + in-flight + queue)
+      -> 订单：持久业务状态 -> 确认 / PENDING
+      -> 推荐：独立资源 + 可选降级
+      -> 导出：持久任务 + 有界消费，HTTP 202 + operationId
+   -> 结果/拒绝反馈给客户与上游生产者
+~~~
+
+| 观测阶段 | 过额度门槛/秒 | DB订单实际容量 | 理想结果（假设无队列、每项均成功） |
+|---|---:|---:|---|
+| 正常稳态 | 100（另50为429） | 24/0.2=120/s | 100成功/s，在途约20 |
+| 变慢稳态 | 100（另50为429） | 24/2=12/s | 约12完成/s，约88在资源准入处503 |
+| 若deadline只有800ms | 仍100 | 工作仍需2s | 启动的工作也无法按时完成；按预计耗时尽早拒绝/业务语义处理，而非仅设置QPS |
+| 健康恢复 | 100 | 120/s | 控制恢复斜率，旧工作不重复释放，订单先恢复 |
+
+真实离散到达有并发波动、冷连接、额外工作/失败，因此100/88/12是特定稳态算例，不是压测数据。示例中额度按尝试准入消耗，不对后端容量拒绝无条件退还；独立账本仅对真实业务结算。若付款调用结果未知，必须用同一操作ID查证，不能把“超时拒绝”当成未执行。推荐可在压力上升时按第5.2节 cap 减12→8→4，降级通用列表；若订单占用达到24仍须拒绝部分订单。非核心长任务占用12中尚未释放的许可，在cap下降时仍算真实工作，禁止伪归还。导出最大每请求允许扫描/分块20成本单位，入口有独立更小的配额和待执行任务上限；只有持久任务被可靠创建才返回202。后续 worker 根据实际连接和空闲并发领取；暂停启动并不删除已受理任务。
+
+集中限流查询失败时：核心若预先获少量应急份额则在有限额度和真实24许可下继续，未获则拒绝；推荐可依合约降级，导出拒绝新受理。应急份额若不是预留，明确可能额外发出的上限，不宣称严格合同。若消息积压满，收紧新工作的生产受理，历史已受理订单的审计不随意丢。恢复过程中留出净追赶能力，逐步恢复非核心（不直接从4恢复12），验证订单SLO、后台有进展且不会再占满DB。
+
+### 7.2 监控和诊断必须基于正确分母
+
+在10秒独立观测 cohort 中，假设1000个不同逻辑请求中有200被首次429、100首次503、700首次准入并各产生真实依赖尝试；部分请求合法重试共60次（其中40次实际准入，20次被拒绝），最终500个逻辑请求在deadline内正确完成、100个超时但状态待确认、400个未完成或确定拒绝。则入口attempt=1060，真实依赖启动740，逻辑成功率500/1000=50%，不是把首次和重试混合成“500/1060”，也不能把所有429快速返回算有效成功。分别统计限流次数/成本、容量拒绝次数、真正依赖尝试次数。对跨窗口的重试和迟到结果用 correlation/窗口口径，不能照搬这个同cohort假设。高拒绝率可能是保护生效，要看业务损失与核心有效吞吐。
+
+| 异常表现 | 排查什么 | 反例/验证 |
+|---|---|---|
+| 每实例符合100/s，总量却400/s | scope、实例数、桶B/r分配、滚动发布 | 把同一个键打到4实例，观察总准入量 |
+| Redis响应慢/失败后额度异常 | 明确超时是否已扣、重试ID、TTL/驱逐、故障转移与时钟、授权generation | 注入执行后丢响应/重启/分区；观察实际超额上限而非只看最终计数 |
+| 拒绝率低但 P99极高 | 队列年龄/深度/字节、连接获取及真实在途占用、是否空等 | CPU低也可能DB满，不能先调大队列 |
+| 高429仍持续下游压力 | SDK/代理重试、旧工作未结束、不同scope的额外准入 | 比较逻辑请求与实际尝试数、真实资源释放 |
+| Lag上升、消费扩容不改善 | 分区不均、DB瓶颈/提交缺口、生产速率/bytes | 暂停worker后检查消费者缓存和broker/producer反馈，避免内存无界 |
+| 推荐减流后后台永久不动 | cap、最低份额、控制器sample、业务暂停截止 | 持续高优先级压测，验证有声明的后台进度或暂停契约 |
+| 恢复时再次超时 | cap恢复斜率、历史追赶预算、重试同步 | 把原始流量和追赶流量分开看，计算净消化能力 |
+
+实施前可做影子判断（仅计“若启用将拒绝”的规则；不把影子结果计成真实扣费/许可）、锁定版本参数，先小流量施行并保存可回滚配置。真实验证应覆盖固定窗边界和同键并发、扩缩容和重启、权威服务超时/复制与分区、消费暂停/生产不停、CPU低而DB饱和、优先级持续繁忙、恢复追赶及重试取消。每项记录受理身份、资源最大值、错误分类、有效完成吞吐/尾延迟、最老消息年龄及可能误差边界。聚合指标按有限的 operation/tenant tier/reject reason/key class 等标签，不把任意用户ID或订单ID作为label；受控日志/trace定位具体工作，不记录敏感数据。日志链路本身需限流，关键审计另有可靠通道。
+
+## 8. 本地可复现实验（已执行）
+
+以下实验在临时隔离环境运行（2026-12-31，Python 3.12.16，OpenJDK 21.0.13.1）。用显式输入与断言验证机制，不使用生产服务、额外付费 API 或声称有真实吞吐基准。
+
+### 8.1 Python：窗口、令牌、并发竞争与恢复算例
+
+保存 pressure_lab.py，执行 `python3 pressure_lab.py`。Barrier 强制两个线程读完同一余额后才写，Lock 版则在一个临界区更新 tokens/last；该程序是单机教学模型，不是 Redis 实现。固定窗口只计算两次边界通过；滚动日志按入参顺序运行，模型为小队列直接求和（生产加权日志维护聚合/原子更新）。
+
+~~~python
+from collections import deque
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier, Lock
+
+# Fixed and exact rolling windows; integer ms, nondecreasing times.
+fixed = {}
+for t in (59900, 60100):
+    w = t // 60000
+    fixed[w] = fixed.get(w, 0) + 100
+    assert fixed[w] <= 100
+assert sum(fixed.values()) == 200
+print("fixed boundary: 200 in 200ms")
+
+log = deque()
+def rolling(t, c):
+    while log and log[0][0] <= t - 10000:
+        log.popleft()
+    if sum(cost for _, cost in log) + c > 4:
+        return False
+    log.append((t, c))
+    return True
+results = [rolling(t, c) for t, c in
+           [(0, 2), (3000, 1), (9000, 2), (10000, 2), (13000, 2)]]
+assert results == [True, True, False, True, True]
+assert list(log) == [(10000, 2), (13000, 2)]
+print("rolling:", results, list(log))
+assert 2 + 0.5 * 8 + 4 == 10 and 2 + 8 + 4 == 14
+print("counter estimate 10, true 14 (concentrated previous events)")
+
+# A single in-process token bucket model, not Redis.
+class Bucket:
+    def __init__(self):
+        self.tokens, self.last = 100000, 0
+        self.lock = Lock()
+    def admit(self, cost, now):
+        if type(cost) is not int or not 1 <= cost <= 100:
+            raise ValueError("invalid cost")
+        with self.lock:
+            dt = max(0, min(5000, now - self.last))
+            self.tokens = min(100000, self.tokens + dt*20)
+            self.last = max(self.last, now)
+            c = cost*1000
+            ok = self.tokens >= c
+            if ok:
+                self.tokens -= c
+            wait = 0 if ok else (c-self.tokens+19)//20 + max(0,self.last-now)
+            return ok, self.tokens, wait
+
+b = Bucket()
+actual = [b.admit(c, t) for t, c in
+    [(0,90),(0,12),(100,12),(350,7),(450,7),(6000,5)]]
+expected = [(True,10000,0),(False,10000,100),(True,0,0),
+            (False,5000,100),(True,0,0),(True,95000,0)]
+assert actual == expected
+print("bucket:", actual)
+b = Bucket()
+assert b.admit(100, 0)[0]
+assert b.admit(21, 1000) == (False, 20000, 50)
+assert b.admit(21, 900) == (False, 20000, 150)
+print("clock regression: no extra refill; estimated wait 150ms")
+
+# Deterministically force two reads before either write.
+balance = 5
+barrier = Barrier(2, timeout=3)
+def racy():
+    global balance
+    seen = balance
+    barrier.wait()
+    if seen >= 4:
+        balance = seen - 4
+        return True
+    return False
+with ThreadPoolExecutor(2) as pool:
+    fs = [pool.submit(racy) for _ in range(2)]
+    r = [f.result(timeout=3) for f in fs]
+assert sum(r) == 2 and balance == 1
+b = Bucket()
+assert b.admit(95,0)[0]
+with ThreadPoolExecutor(2) as pool:
+    fs = [pool.submit(b.admit, 4, 0) for _ in range(2)]
+    r = [f.result(timeout=3)[0] for f in fs]
+assert sum(r) == 1 and b.tokens == 1000
+print("race: 2 passes vs locked 1 pass; both final balances 1")
+
+cap, hi, lo = 12, 0, 0
+caps = []
+for p in (90,100,85,90,40,25,28,20,55):
+    hi = hi+1 if p >= 80 else 0
+    lo = lo+1 if p <= 30 else 0
+    if hi == 2:
+        cap, hi = max(0, cap-4), 0
+    elif lo == 3:
+        cap, lo = min(12, cap+2), 0
+    caps.append(cap)
+assert caps == [12,8,8,4,4,4,4,6,6]
+assert 6000//(1000-800) == 30
+assert 6000//(800-500) == 20
+print("shedding caps:", caps, "fill=30s, drain=20s")
+~~~
+
+实际输出（退出码0）：
+~~~text
+fixed boundary: 200 in 200ms
+rolling: [True, True, False, True, True] [(10000, 2), (13000, 2)]
+counter estimate 10, true 14 (concentrated previous events)
+bucket: [(True, 10000, 0), (False, 10000, 100), (True, 0, 0), (False, 5000, 100), (True, 0, 0), (True, 95000, 0)]
+clock regression: no extra refill; estimated wait 150ms
+race: 2 passes vs locked 1 pass; both final balances 1
+shedding caps: [12, 8, 8, 4, 4, 4, 4, 6, 6] fill=30s, drain=20s
+~~~
+
+余额读写竞态即使最终存的都是1，也产生两个准入（实际消耗8）。只有原子版本能排除超发。在时钟从1000倒退到900时，不应再补充，也要把100ms追赶时间纳入等待估计。实验未测真实墙钟跳变、GC、分布式时钟或日志内存成本。
+
+### 8.2 Java：有界队列等待、Demand和缓冲丢弃
+
+保存 PressureLab.java，执行 `java PressureLab.java`（JDK21 source-file mode）。单订阅者与单执行器，先用 latch 确保 onSubscribe 已发生，订阅者明确不申请初始需求；断言 JDK 实际最大缓冲=2（该参数的实际容量需核对）。所有等待有上限。
+
+~~~java
+import java.util.concurrent.*;
+import java.util.concurrent.Flow.*;
+import static java.util.concurrent.TimeUnit.*;
+
+class PressureLab {
+    static void check(boolean ok) {
+        if (!ok) throw new AssertionError();
+    }
+    static void await(CountDownLatch l) throws Exception {
+        check(l.await(3, SECONDS));
+    }
+    static class Sub implements Subscriber<String> {
+        final CountDownLatch subscribed = new CountDownLatch(1);
+        final CountDownLatch terminated = new CountDownLatch(1);
+        final BlockingQueue<String> seen = new ArrayBlockingQueue<>(4);
+        volatile Subscription subscription;
+        volatile Throwable error;
+        public void onSubscribe(Subscription s) {
+            subscription = s;
+            subscribed.countDown(); // no initial demand
+        }
+        void ask(long n) { subscription.request(n); }
+        public void onNext(String x) { seen.add(x); }
+        public void onError(Throwable e) { error = e; terminated.countDown(); }
+        public void onComplete() { terminated.countDown(); }
+        String get() throws Exception {
+            String x = seen.poll(3, SECONDS);
+            check(x != null);
+            return x;
+        }
+    }
+
+    public static void main(String[] args) throws Exception {
+        var q = new ArrayBlockingQueue<String>(2);
+        q.put("A"); q.put("B");
+        check(!q.offer("C"));
+        check(!q.offer("C", 20, MILLISECONDS));
+        check(q.take().equals("A") && q.offer("C"));
+        check(q.take().equals("B") && q.take().equals("C"));
+        System.out.println("queue: immediate/timed reject, then B,C");
+
+        var executor = Executors.newSingleThreadExecutor();
+        try (var publisher = new SubmissionPublisher<String>(executor, 2)) {
+            var sub = new Sub();
+            publisher.subscribe(sub);
+            await(sub.subscribed);
+            check(publisher.getMaxBufferCapacity() == 2);
+            check(publisher.offer("A", (s,x) -> false) >= 0);
+            check(publisher.offer("B", (s,x) -> false) >= 0);
+            check(publisher.offer("C", (s,x) -> false) == -1);
+            System.out.println("zero demand: A,B buffered, C dropped");
+            sub.ask(2);
+            check(sub.get().equals("A") && sub.get().equals("B"));
+            check(publisher.offer("D", (s,x) -> false) >= 0);
+            check(sub.seen.poll(30, MILLISECONDS) == null);
+            sub.ask(1);
+            check(sub.get().equals("D"));
+            System.out.println("request 2 -> A,B; request 1 -> D");
+            sub.ask(0);
+            await(sub.terminated);
+            check(sub.error instanceof IllegalArgumentException);
+            System.out.println("request 0 -> IllegalArgumentException");
+        } finally {
+            executor.shutdownNow();
+            check(executor.awaitTermination(3, SECONDS));
+        }
+    }
+}
+~~~
+
+实际输出（退出码0）：
+~~~text
+queue: immediate/timed reject, then B,C
+zero demand: A,B buffered, C dropped
+request 2 -> A,B; request 1 -> D
+request 0 -> IllegalArgumentException
+~~~
+
+当队列满且无消费者，立即和限时 offer 都失败；take A 后新提交C才成功。Flow 实验在 demand=0时A/B进入订阅缓冲，C因容量被丢，收到 request(2) 才交付A/B，D待后续request(1)，request(0)触发错误；这验证了发送信用与发布端缓冲是两回事。30ms观察窗口没有收到D不是对所有时序的证明，关键契约由 Flow API/规范约束；实验不等同完整协议竞态测试。
+
+**验证范围：** 未安装真实 Redis，Lua/redis-cli 片段仅静态检查并按 Redis 官方 API核对；没有运行 Kafka broker、SQS、真实网络分区、数据库、跨区域租约和业务故障压测。实验只证明本地状态计算及实际 JDK 队列/订阅行为；生产需按第7.2节核验实际客户端、服务器版本和所有缓冲/故障域。不得把数学推演的容量当性能成绩。
+
+## 9. 面试练习：完整回答与连续追问（非公司官方题）
+
+### 9.1 为什么既要限流、也要负载丢弃和背压？
+
+**答：** 限流按额度与时间决定入口，例如100/s；实际并发还依赖工作耗时，200ms变2s且40许可时真实能力仅约20/s。Load Shedding 根据当前资源饱和、队列年龄和 deadline 拒绝无价值或低优先级工作，避免所有请求一起超时。Backpressure 是下游通过信用、等待或明确失败反馈上游减少发送，例如consumer只允许在途4个消息。三者不能互替：大队列也不能缓解长期入大于出，必须减生产、拒绝或增加实际能力。
+
+**追问：限流已经拒绝一部分，为什么CPU20%仍要503？** 如果DB连接全占满且队列最老300ms、本次只剩200ms，CPU空闲说明线程可能在等IO。继续接收任务会浪费内存及增加超时，应该按瓶颈准入。
+
+**继续：429和503的区别？** 本系统429用于caller超额，503用于临时整体过载；两者都可按协议附Retry-After，调用者遵循deadline和幂等/重试预算。已持久接受的操作不能以保护错误伪装成未执行。
+
+### 9.2 选择 Token Bucket 还是 Sliding Window？并发怎样保证？
+
+**答：** 令牌桶B决定突发，r决定长期补充，区间长t的通过成本最多B+rt（单调、无重置/退款）。固定窗边界59.9/60.1秒各100，可瞬时200；若合同任意滚动窗口<=100，精确日志按(timestamp,cost)淘汰与原子判断，或使用已证明满足硬界的算法。近似滑动计数可被上一桶事件集中在边界击穿：估计10、实际14，需明确容差。具有平滑输出要求且可等待时可选有界漏桶整形，而不是以令牌桶假装固定节奏。
+
+**追问：余额5，两请求cost4，为什么只用 AtomicInteger 不一定行？** 「读余额5、检查、补充、更新last、扣减」是复合操作。两个线程均读5最终写1可能双放；应单锁或对完整{tokens,last} CAS并重算，集中存储则原子执行。
+
+**继续：空桶1秒TTL是否节省内存且正确？** B=100,r=20/s自然补满5秒。1秒删除后重建满会多送约80，违反约束。按补满/窗口且可信时间安全回收；限制键基数，重启/驱逐不能无条件满桶。cost>B永久无法准入，等待没有作用。
+
+### 9.3 如何做分布式限流，Redis 故障怎么办？
+
+**答：** 先问硬合同还是近似资源保护。本地4*100/s=400/s，固定份额低延迟但热点浪费；集中同一原子状态决策统一，引入网络/单权威容量和故障语义。Redis脚本用TIME、HMGET、计算、HSET一次执行，不与同节点其他命令穿插；多key在Cluster普通同槽约束下才可原子检查。Redis默认异步复制，主已扣8但切换到旧余额10，下一次又扣8，会超发；WAIT改善复制安全不保证线性一致。严格上限需满足一致性/持久性契约的权威设计，或全局原子预发不可重复份额。
+
+**追问：扣额timeout应立刻补偿吗？** 不。可能已提交但丢响应，可能没有执行。用稳定真实尝试ID在同一状态边界记录并查询，业务执行端防重复使用；否则保守拒绝允许浪费额度，不无条件退款或盲重扣。
+
+**继续：租约到期就能把未报告的额度重发吗？** 若1000总额度已授予，旧Pod可能已用、分区还可花，重发100最坏1100；用预扣、generation验证、实际使用证明和可信过期隔离。无法证明时保守不回收，下一窗口重新发不同epoch。应急份额5实例各20且不可刷新时额外最多100；若不能允许超额，应提前预扣该份额。
+
+### 9.4 Demand 是否等于业务处理完成？Kafka pause 是否会限制生产者？
+
+**答：** Reactive Streams demand是可发送的元素信用，request(3)之后累计最多3个onNext，不能因异步 dispatch完成就补无限信用。实际处理结束后按容量申请新额度；取消只意味着最终停止信号，远端已执行不可逆。SubmissionPublisher还可以在需求0时缓存元素，缓冲满时submit等待或offer按策略丢弃；必须计算所有边界和字节。Kafka `pause` 暂停当前分区记录交付，仍poll维护组关系；Broker可继续被独立生产者写入，所以需要生产端 quota、存储和业务入口准入，否则Lag继续增长。
+
+**追问：P0:11先完成、10还没处理，可提交12吗？** 不行；offset=12意味着恢复时从12开始，10可能丢失。必须按每分区已连续完成的offset+1推进；DB成功但offset未提交可能重放，要幂等。
+
+**继续：max.poll.records=4是否保证整个consumer只占4条内存？** 不。只限制一次poll返回数量，底层可能缓存fetch批次，还需fetch/消息尺寸、worker与结果队列限制。Kafka bytes/s quota通常per broker，并非集群硬全局；客户端缓冲满应把压力传给真正生产者。
+
+### 9.5 Consumer Lag升高后怎样计算恢复？为什么不能无脑扩容？
+
+**答：** 输入1000/s、输出800/s，Q初始0、容量6000，30秒满。恢复入500/s后净消化300/s，6000条要20秒；若新入仍800/s，积压不减。扩容受topic分区与DB等瓶颈，6 partition最多6个同组活跃分区拥有者；DB只能800/s时，consumer理论1200/s也无法有效完成1200。应查每分区积压、最老消息年龄、实际吞吐、DB锁/连接，并同步生产端保护。
+
+**追问：只要队列够大就不丢？** 它只延后耗尽；可靠不丢要有持久确认、有限存储、拒绝/减速和恢复策略。已受理不可丢任务不能删除追求Lag指标，过期新工作按业务语义拒绝。
+
+**继续：小队列、长年龄怎么判断？** 可能毒消息或局部热点，平均 depth/age掩盖问题，按分区/租户看最老业务等待及确认缺口。
+
+### 9.6 优先级、动态降级与过载恢复如何设计？
+
+**答：** 明确核心与可丢能力，保护实际资源份额；例如DB40，管理4、核心24、非核心12。非核心在压力连续>=80ms时逐步减cap，连续<=30ms才慢恢复，防阈值附近振荡；减cap只限制新开始，不能杀已提交交易。核心也有上限，低价值推荐走合规缓存、Batch持久暂停，不丢财务审计。严格优先会让后台饿死，按真实成本加权公平或预留份额。
+
+**追问：8核心、1后台、1共享，为什么不完全让核心抢占？** 若每轮高优先级一直有10项，严格优先导致后台0进展，有明确SLA时就是失约。保留至少1份额，空闲可安全借用；若不可抢占的后台长任务占满核心连接则不是真隔离。
+
+**继续：后台队头cost5、每轮分2怎么避免永远不处理？** Deficit Round Robin 累积2→4→6，第三轮可支付5，余1，前提总调度能力能承载该成本且申请合理；不能将不可执行的大任务无限等待。事故恢复时限定追赶净能力，观察核心有效完成率而非只看429变少。
+
+## 10. 扫雷自测（含答案与推理）
+
+| 题目 | 答案与推理 |
 |---|---|
-| 窗口边界突发与同键并发 | 算法承诺范围内额度不超发，成本扣减原子 |
-| 增减实例、滚动发布 | 全局误差/租约额度可解释，重启不能凭空补满 |
-| 限流服务超时与网络分区 | open/closed/应急策略符合契约，依赖调用量受控 |
-| 消费者暂停且生产不停 | 所有缓冲有界，受理或反馈路径明确 |
-| 数据库变慢、CPU仍低 | 依据真实饱和收紧准入，不盲目扩消费 |
-| 高优先级持续流量 | 后台有保留份额或明确暂停承诺 |
-| 恢复与积压追赶 | 追赶流量有预算，核心SLO不被再次压垮 |
-| 重试与取消 | 拒绝不诱发洪峰，已受理副作用有稳定业务身份 |
+| 限流100/s是不是保证并发<=100？ | 否。耗时2s时在稳定100/s完成假设下平均在途需要200，速率和并发是不同约束。 |
+| 100 cost units，导出cost20、查询cost1，先4次导出再25次查询，各通过多少？ | 导出4花80，余20，只通过20次查询，后5拒绝（忽略补充）。 |
+| 固定窗口100/min，在59.9s、60.1s各100是否违规？ | 不违规；合同若是任意60s才违反，应选满足滚动约束的算法。 |
+| 精确日志W=10s，(0,2),(3,1)，t=10再cost2？ | 删除timestamp<=0，余1，加2总3<=4，通过；t=9则余3+2=5拒绝。 |
+| prev8、curr2、f=0.5，近似估计后再cost4是否保证实际<=10？ | 估计10可通过，但prev8全在t9时真实14；近似非硬上限。 |
+| B=100,r=20/s，空桶等0.35s后cost8？ | 补7，不足，估计再等0.05s；若其他竞争先花，则不保证0.05后成功。 |
+| 桶cost101，容量100，等多久能通过？ | 永不，余额上限100，拆任务/拒绝/独立通道。 |
+| Redis Lua是否保证切主后不重复发额度？ | 否，原子执行与复制持久性不同；旧余额可在切换后恢复，多发已执行许可。 |
+| 租约300中已用200但P1失联，还能立即重发100吗？ | 未能证明旧grant剩余且不能再用就不应重发，最坏多发100；固定窗口保守扣全部授予。 |
+| 429 Retry-After:1，deadline剩300ms能立刻重试？ | 不应；等待建议1秒不能满足预算。合法持久异步任务可在独立时限处理，而非同步循环。 |
+| DB40/40、CPU20%，说明可接更多任务吗？ | 否，连接饱和、队列可能过期；应以实际资源上限和用户时限准入。 |
+| demand=3而已onNext 2，又request(2)，还有几份信用？ | 3（3+2−2），不是2；业务是否已完成另行判断。 |
+| SubmissionPublisher demand=0，容量2，第三次offer能正常无损发给单订阅者吗？ | 前两项若仍占缓冲，第三次无空间，可能丢并给负返回；需处理实际返回或改为可背压/可靠持久受理。 |
+| Kafka暂停所有已分配分区后能永远不poll吗？ | 否，组管理有poll间隔约束，可能触发重新分配；仍定期poll，worker完成才恢复。 |
+| 容量6000、入1000/s出800/s，输入变500/s后多久清满积压？ | 先30s满；恢复时净300/s，20s清空；入出相等则清不掉。 |
+| 核心永久积压，严格优先是否保证后台完成？ | 不保证，会饿死；按成本保留份额、加权欠额或明确暂停/恢复契约。 |
 
-本文未实际执行上述实验。实现后应在隔离环境压测并测量有效完成吞吐、尾延迟、拒绝率、队列年龄和资源占用。有效吞吐只计在业务时限内正确完成的结果，不能把快速429也当业务成功提高“吞吐”。
+## 11. 面试前速记
 
-配置发布可先影子判断（只记录若启用会拒绝什么），核对误伤，再小流量执行并保留回滚。监控attempt与logical request两个口径，避免重试掩盖用户成功率。指标包括按原因拒绝、额度余额/耗尽、许可等待、最老消息年龄、消费者Lag、每成本单位资源消耗、租约闲置与人工积压。
+- 速率管时间/额度，并发管真实占用，Load Shedding 管当前饱和，Backpressure 管上游反馈。
+- 固定窗边界可突发、滚动日志精确但成本高、滑动计数近似；Token Bucket 的B/r分别管突发与平均，漏桶的队列/虚拟排程含义不同。
+- 身份要可信，成本可加权；准入扣减与业务计费/执行许可不同。
+- 读取、补充、判断、扣减须原子；TTL/驱逐/时间跳变/重启都可能改变保证。
+- 429 vs 503按契约；Retry-After不是预约，不可越过deadline，已受理副作用不能假装拒绝。
+- Redis同主脚本原子不等于跨槽/故障切换强一致；租约预扣、避免双花和无界应急额度。
+- 有界缓冲只是边界；Flow需求信用非业务完成，Kafka pause不自动减独立producer速度。
+- Queue增长用入减出、清理用出减入，观察最老年龄与字节而不只是depth/Lag。
+- 真实容量保留核心，低优先级按契约舍弃/保留进展；滞回与渐进恢复避免再次拥塞。
 
-避免把任意用户ID作为指标标签，使用受控分组并通过安全日志定位个体。过载时也要保护日志、指标与控制面，否则看不到事故或调整配置本身被堵住。阈值应依据压测和运行趋势演进，业务成本模型变化后重新校准，不能把一次测量永久写死。
+## 12. 官方核验来源与版本边界
 
-## 十、面试完整回答与深入追问
+核验日期：2026-12-31。所有配额和容量示例为教学假设，版本相关API/行为以文档核验范围为准。
 
-### 1. 限流、负载丢弃与背压有什么区别？
-
-**完整回答：**“限流按配额与速率规则决定入口，负载丢弃依据实际饱和优先拒绝低价值工作，背压把下游可处理能力反馈给上游。我会组合租户加权配额、实际在途上限和有界队列，再根据业务时限决定等还是拒绝。队列与扩容只能缓冲或增加能力，必须存在反馈或拒绝路径才不会无限积压。”
-
-**追问：只设100QPS足够吗？** 不够，请求成本与耗时可能变化。还要限制并发、请求大小与成本单位，观测连接池和队列年龄，按真实容量收紧准入。
-
-### 2. Token Bucket与Sliding Window怎么选？
-
-**完整回答：**“允许闲时积累后短突发时选令牌桶，容量决定Burst，补充速率决定长期放行速度；若合同要求任意滚动窗口都严格不超过额度，选精确滑动日志或满足该约束的算法，并支付状态成本。滑动计数可折中但要说明近似误差。漏桶若用于匀速排出则增加队列等待，交互请求可能不合适。”
-
-**追问：桶容量100、速率20/s，是否每秒最多20？** 不是，满桶瞬间可花100，任意t秒理想通过成本受100+20t约束。若需要更小突发，必须缩小桶或增加其他规则。
-
-### 3. 怎样做分布式限流，Redis挂了怎么办？
-
-**完整回答：**“先区分严格全局合同与近似容量保护。本地计数低延迟但随实例数放大；集中原子扣减更统一却增加依赖，分块预发可降低网络开销但要防重复回收。故障时按业务选择closed或有界本地应急额度，open也保留硬并发限制。网络超时可能已经扣额度，需去重或接受明确的保守误差。”
-
-**追问：Lua原子就保证故障切换不超额吗？** 不保证。脚本不被其他命令穿插与复制持久性、主从切换是不同问题；应验证部署和目标版本契约，严格预算需相应权威设计。
-
-### 4. Consumer Lag增加，为什么不一直扩容？
-
-**完整回答：**“扩容受分区、热点键与下游容量限制，并存在启动延迟。数据库已饱和时多消费者只会增加等待与重试。我会看消息年龄、分区Lag、实际处理耗时及资源，限制拉取和未确认量，必要时收紧生产准入。恢复时还要为消化旧积压留净能力。”
-
-**追问：队列足够大就能防丢吗？** 只能承受有限突发，长期入大于出仍会满。还需持久化与确认契约、存储配额、满时受理策略及恢复窗口，不能把容量当可靠性证明。
-
-### 5. 如何在过载下保护核心业务？
-
-**完整回答：**“在昂贵工作开始前做Admission Control，为核心路径保留并发和连接份额；暂停Batch、限制导出、关闭可选推荐，只丢明确可再生成的数据。核心也有上限，防止无限受理。用加权公平或保留份额防后台永久饥饿，恢复时逐步放量并追踪队列年龄。”
-
-**追问：拒绝率上升是不是保护失效？** 不一定，保护可能正在避免全站超时。要同时看核心有效完成率、尾延迟、误伤与被拒绝业务损失，不能只以零拒绝为目标。
-
-## 十一、扫雷自测与答案
-
-1. **每实例100/s，10实例是否等于全局100/s？** 不是，可能接近1000/s；全局规则需要权威协调、份额分配或明确误差。
-2. **固定分钟窗口100次，跨分钟可短时过200次吗？** 可以，边界两侧各100次合法；严格滚动窗口需不同算法或附加约束。
-3. **令牌余额读写分开为何不安全？** 并发请求可同时看到足额并各自扣减，重复花同一额度；判断和更新需原子。
-4. **Redis限流调用超时能直接退额度吗？** 不能，原扣减可能已经成功。需要操作去重/查证或明确保守多扣策略，无条件退款可能超发。
-5. **限流键TTL一分钟能随意设吗？** 不能，提前删除并重建满桶会改变额度。TTL应与补满、配额窗口和闲置语义一致。
-6. **消费者加到100个一定比10个快吗？** 不一定，受分区、热点和数据库容量限制，可能增加争用并更慢。
-7. **有界队列offer失败后无限重试算背压吗？** 不是有效治理，只会忙循环或放大负载；应等待反馈、退避、拒绝或明确丢弃。
-8. **Reactive request(n)代表n条业务已完成吗？** 不代表，只是允许发送的需求额度；业务事务确认与失败恢复需另外设计。
-9. **输入1000/s、输出800/s、容量6000，多久满？** 从空开始且速率恒定约30秒，因为每秒净增200。
-10. **输入恢复500/s后，800/s消费清6000条要多久？** 理想20秒，净消化300/s；只按800/s计算忽略了新流量。
-11. **CPU只有20%，连接全被占满，继续放量合理吗？** 不合理，系统可能阻塞在数据库。应按瓶颈资源和队列等待控制，而非单CPU。
-12. **高优先级永远繁忙，后台一直不执行正常吗？** 若无明确暂停契约就是饥饿，应通过保留份额、公平调度或老化保证进展，并受整体容量限制。
-
-## 十二、面试前速记
-
-- 速率、并发、成本与队列年龄是不同维度；单QPS保护不够。
-- 令牌桶容Burst，漏桶需解释排队/准入语义，滑动精度有状态成本。
-- Scope与身份可信，扣减原子；TTL、重启和故障切换不能凭空补额。
-- 429帮助调用者遵守配额，503可表达整体不可用；拒绝必须早于副作用。
-- 本地快但全局近似，集中统一但依赖更强；租约需防重复分配。
-- 背压必须反馈到生产，不等于只加队列或只扩消费者。
-- 队列转移时间，不消除工作；Age、Depth与恢复净能力一起看。
-- 丢弃须遵守业务契约，优先级须防饥饿，恢复须有节奏。
-
-## 十三、官方来源与适用范围
-
-核验日期：2026-12-11。算法与容量数值为教学设计，不宣称特定产品默认提供严格全局限额。
-
-- [Reactive Streams官方说明](https://www.reactive-streams.org/)：核验异步非阻塞背压目标及JVM 1.0.4版本范围，JDK 9起Flow接口具有相应语义。具体操作符缓冲与网络适配仍需按实际库版本验证。
-- [RFC 6585：429 Too Many Requests](https://www.rfc-editor.org/rfc/rfc6585#section-4)：核验429及可选Retry-After；RFC未规定必须按用户/IP计数，也未规定具体限流算法。
-- [Redis官方：Scripting with Lua](https://redis.io/docs/latest/develop/programmability/eval-intro/)：核验脚本执行隔离与阻塞特征。文档为latest持续更新页面，不能据此推导跨分片事务或故障切换零丢失；生产需锁定部署版本并验证恢复语义。
+- [RFC 6585 §4](https://www.rfc-editor.org/rfc/rfc6585#section-4)、[RFC 9110 §10.2.3](https://www.rfc-editor.org/rfc/rfc9110.html#section-10.2.3)、[§15.3.3 202](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.3.3)、[§15.6.4 503](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.6.4)：状态码与等待建议语义，不规定具体计数算法。
+- [Redis Scripting with Lua](https://redis.io/docs/latest/develop/programmability/eval-intro/)、[Lua API](https://redis.io/docs/latest/develop/programmability/lua-api/)、[TIME](https://redis.io/docs/latest/commands/TIME/)：脚本执行、KEYS/ARGV、effects replication（本章脚本按Redis7+）、权威服务器时间。
+- [Redis Cluster specification](https://redis.io/docs/latest/reference/cluster-spec/)、[Replication](https://redis.io/docs/latest/manual/replication/)、[WAIT](https://redis.io/docs/latest/commands/WAIT/)：hash tag与多键约束、异步复制及故障边界。latest页面持续更新，部署需锁定具体版本与配置；不提供跨节点强一致承诺。
+- [Reactive Streams JVM 1.0.4](https://www.reactive-streams.org/announce-1.0.4)、[JDK21 Flow.Subscription](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/Flow.Subscription.html)、[SubmissionPublisher](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/SubmissionPublisher.html)、[BlockingQueue](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/BlockingQueue.html)：按需求发送、取消、JDK API及缓冲策略。真实操作符预取、取消传播需按具体库核验。
+- [Kafka 4.1 KafkaConsumer API](https://kafka.apache.org/41/javadoc/org/apache/kafka/clients/consumer/KafkaConsumer.html)、[Consumer configs](https://kafka.apache.org/41/generated/consumer_config.html)、[Producer configs](https://kafka.apache.org/41/configuration/producer-configs/)、[Design: Quotas](https://kafka.apache.org/41/design/design/)、[Operations: client quotas](https://kafka.apache.org/41/operations/basic-kafka-operations/)：poll、暂停/恢复、缓冲与按broker的客户端配额，未声称其他版本的默认值或其他消息产品相同。
