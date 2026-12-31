@@ -3,11 +3,11 @@
   "path": "05-微服务架构/04-弹性与稳定性/03-健康检查、优雅启动、优雅关闭与滚动发布.md",
   "base_commit_sha": "afe46baa4db4d9bd5fb468e9544f0c208d09490e",
   "base_blob_sha": "70af1772d8bb12fce06cdd107a163fbf65df9e00",
-  "draft_blob_sha": "7e54aeb5df076542306b3b290863adb29c5038ff",
+  "draft_blob_sha": "57fb88dc22c2be5c91beaa6fe76a439ecb12f073",
   "run_token": "f210c5cc-80ba-45d2-ab17-b77bb9ed78f4",
   "lease_epoch": 49,
-  "checkpoint_seq": 3,
-  "previous_checkpoint_commit_sha": "871926ee3441c8164df10e57bd3711c2505fdba0",
+  "checkpoint_seq": 4,
+  "previous_checkpoint_commit_sha": "11f25881c8516cbebde22130de5feb700ca8a190",
   "knowledge_units": [
     {
       "id": "U1",
@@ -44,8 +44,10 @@
     {
       "id": "U5",
       "title": "滚动发布：可用副本、容量、调度、PDB 与兼容",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "核验 Deployment rounding/minReadySeconds/progressDeadlineSeconds/terminating 及 PDB Eviction 边界；Python 3.12.16 七阶段计数、取整、冷容量、连接预算断言通过；事件/API/DB、session/Job、回滚兼容推演"
+      ]
     },
     {
       "id": "U6",
@@ -55,8 +57,8 @@
     }
   ],
   "pending_issues": [
-    "U5–U6 待整改及验收"
+    "U6 待完整面试与验收；全文链接与示例检查"
   ],
-  "next_action": "U5 滚动发布容量、PDB、兼容性；U6 面试与验收",
+  "next_action": "U6 排障、面试、自测、来源和整章检查",
   "final_review": "PENDING"
 }
