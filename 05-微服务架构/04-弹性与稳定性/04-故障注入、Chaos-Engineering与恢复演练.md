@@ -148,41 +148,208 @@ FIS 用目标名将动作绑定到目标定义，COUNT(1) 是从符合定义的�
 
 **追问：** 若实验已到期、规则解除、熔断器还在 OPEN，是否已恢复？没有。FAULT_REMOVED 与 RECOVERED 之间可能需等待半开探测成功、池释放、恢复路由、消费积压追平和业务对账。若 Kill Switch 返回成功但目标上的规则仍在，要按未清理处置。权限不足时应停止试验计划、修权限并预演，不临时发全局管理员权限。
 
-<!-- WIP: 以下为尚待复审原始章节 -->
-## 六、实验类型：注入机制必须匹配真实风险
+## 3. 注入点决定测试到的故障语义：延迟、丢响应与未知提交
 
-| 类型 | 要验证的机制 | 有代表性的证据与局限 |
+### 3.1 延迟的三种位置与 Resource Exhaustion
+
+客户端（caller）、注入点（fault point）、服务端（callee）及其存储是四个不同环节。应用代理增加响应延迟只覆盖经过代理的调用，可能发生在服务端已经完成工作之后；网络层单向分区（partition）可能使请求能到达、响应无法返回，也可能让握手或重传失败。DNS 失败可能只影响新建连接，不影响已有连接。固定每请求 +500ms 与每包 +500ms 不等价（多包、握手、重传的时序不同）。
+
+设 checkout 的总 deadline = 1000ms，其其他步骤固定共 400ms（含付款与返回所需时间），正常推荐耗时 50ms。推荐接口调用超时 150ms，推荐仅提供可选展示，超时后允许无推荐完成结算。先不考虑实际调度抖动、排队；推荐在剩余 deadline 内最多尝试一次，客户端严格限制本地等待。
+
+| 情形 | 推荐服务实际准备响应时刻（从调用起） | caller 结束等待 | 核心时长（理想） | 结果 |
+|---|---:|---:|---:|---|
+| 正常 | 50ms | 50ms | 450ms | 正常 |
+| 响应额外 +500ms | 550ms | 150ms 超时 | 550ms | 无推荐 |
+| 同故障，错误配置超时 800ms | 550ms | 550ms | 950ms | 未降级，余 50ms |
+| 同 800ms，增加一次 100ms 排队 | 650ms（含排队） | 650ms | 1050ms 需求 | 截止前无法完成；若正确传播总 deadline 应提前终止 |
+| 固定 150ms，超时重试 4 次（总 5 次，不退避） | 各 550ms | 最多累计 750ms | 1150ms 需求 | 超预算；实际须按剩余 deadline 限制 |
+
+如果实际等待 150ms，但服务端继续处理 550ms，caller 超时**不等于请求被取消**。假设吞吐 100/s 均匀到达且无额外重试，稳定在途量（Little's Law 在稳态的近似）=吞吐×持有时间：正常约 5，注入后若工作资源实际占用 550ms 则约 55；20 个槽位不足。若延迟只在代理缓冲响应而服务端在 50ms 释放，服务端槽位仍约 5，代理/连接持有资源可能增至 55；要测具体持有时间而不是看到 caller 变慢就断言 server CPU 高。若把 checkout 核心与推荐放同一线程/连接池，拥塞会传播；独立 bulkhead（隔板，限制推荐在途）、短 deadline、明确拒绝/降级和受限重试保护核心。墙钟并发测量须结合池指标、队列及 trace，不能用上式当性能基准。相关保护机制的完整实现见同目录超时/重试及隔离主题，本章聚焦怎样验证这些保护。
+
+本地时序模型（虚拟毫秒、固定输入、没有真正的 HTTP 请求）可验证预期，不依赖 sleep 的抖动：
+
+~~~python
+def checkout(delay_ms, timeout_ms, attempts=1, queue_ms=0,
+             deadline_ms=1000, other_ms=400):
+    remaining = deadline_ms - other_ms
+    elapsed = 0
+    for _ in range(attempts):
+        if elapsed >= remaining:
+            return ("fallback", deadline_ms)
+        actual = 50 + delay_ms + queue_ms
+        budget = min(timeout_ms, remaining - elapsed)
+        elapsed += min(actual, budget)
+        if actual <= budget:
+            return ("normal", other_ms + elapsed)
+    return ("fallback", other_ms + elapsed)
+
+assert checkout(0, 150) == ("normal", 450)
+assert checkout(500, 150) == ("fallback", 550)
+assert checkout(500, 800) == ("normal", 950)
+assert checkout(500, 800, queue_ms=100) == ("fallback", 1000)
+assert checkout(500, 150, attempts=5) == ("fallback", 1000)
+print("deadline model: PASS")
+~~~
+
+第四行模型用总 deadline 留出其他步骤 400ms，在第 600ms 停推荐、走 fallback，刚好 1s；实际不应卡满预算，应考虑调度、序列化和取消开销，预留 margin。真实系统还需测底层连接/工作是否释放；这个模型不模拟并发线程、取消、网络和熔断状态。
+
+### 3.2 立即失败与提交后丢响应是不同的实验
+
+以订单 O-7 支付 500 分为例。考察的不是 HTTP 状态码，而是**提交点（commit point）**相对丢包位置。
+
+~~~text
+Caller                   Payment/DB
+  | -- O-7,key=K7,500 -->    |
+  |                         | BEGIN, INSERT debit(K7,500)
+  |                         | COMMIT
+  |    X response lost      | 已扣款500
+  | timeout                |
+  | -- O-7,key=K7,500 -->    | 查 K7，返回原结果，不二次扣款
+  | <-- result(K7,500) ---- |
+~~~
+
+| 扰动位置 | 首次服务端状态 | caller 看到 | 重试结果 |
+|---|---|---|---|
+| 请求未到达 | 无记录 | 超时 | 同 key 可首次执行 |
+| 写入后、提交前异常回滚 | 无记录 | 超时/错误 | 同 key 可首次执行 |
+| 提交成功、响应丢失 | 已有记录 | 超时 | 同 key 应返回原结果；新 key 可能造成第二次扣款 |
+| 提交后服务进程退出，客户端连不上 | 已有记录（持久存储完好假设） | 连接失败/超时 | 重连后必须查询/幂等重试，不猜未执行 |
+
+对上层 caller 三种超时可完全一样，不能凭超时推导未扣。幂等键 idempotency key 应与一次逻辑意图绑定，重试沿用，服务端将去重事实与本地业务副作用同事务提交，并验证相同 key 的请求内容一致（冲突不是成功）。多实例并发依靠存储唯一约束/原子操作处理竞争，而不是先在进程 Map 查询再插入。真实外部付款由另一系统承担，不能用本地唯一键声称原子覆盖外部调用：须利用支付方幂等接口/业务状态查询、对账和可恢复状态机；独立新意图才使用新 key。
+
+以下本地 SQLite 实验实际执行事务和模拟异常；无真实资金、网络和外部资源。每次测试新建内存数据库；用同一 key 与新 key 对比，以及提交前异常回滚。显式 BEGIN/COMMIT 模式采用 isolation_level=None（Python 3.12.16 的 legacy transaction control），不是任何生产支付系统实现。
+
+~~~python
+import sqlite3
+
+def db():
+    conn = sqlite3.connect(":memory:", isolation_level=None)
+    conn.execute("CREATE TABLE debit (key TEXT PRIMARY KEY, cents INT NOT NULL)")
+    return conn
+
+def debit(conn, key, cents, fault=None):
+    conn.execute("BEGIN")
+    try:
+        # 唯一键去重，重试读取原始结果；模型无外部副作用
+        conn.execute("INSERT INTO debit VALUES (?, ?) ON CONFLICT(key) DO NOTHING",
+                     (key, cents))
+        old = conn.execute("SELECT cents FROM debit WHERE key=?", (key,)).fetchone()[0]
+        if old != cents:
+            raise ValueError("same key, different intent")
+        if fault == "before_commit":
+            raise TimeoutError("before commit")
+        conn.execute("COMMIT")
+    except Exception:
+        if conn.in_transaction:
+            conn.execute("ROLLBACK")
+        raise
+    if fault == "after_commit":
+        raise TimeoutError("client lost response after commit")
+    return old
+
+def loss(conn, key, fault):
+    try:
+        debit(conn, key, 500, fault)
+    except TimeoutError:
+        pass
+    else:
+        raise AssertionError("fault expected")
+
+def totals(conn):
+    return conn.execute("SELECT COUNT(*), COALESCE(SUM(cents),0) FROM debit").fetchone()
+
+c = db()
+loss(c, "K7", "after_commit")
+assert totals(c) == (1, 500)
+assert debit(c, "K7", 500) == 500
+assert totals(c) == (1, 500)
+try:
+    debit(c, "K7", 600)
+except ValueError:
+    pass
+else:
+    raise AssertionError("different intent must not succeed")
+assert totals(c) == (1, 500)
+# 反例：同次逻辑付款错误地生成新 key
+debit(c, "K8", 500)
+assert totals(c) == (2, 1000)
+c.close()
+
+c = db()
+loss(c, "K7", "before_commit")
+assert totals(c) == (0, 0)
+assert debit(c, "K7", 500) == 500
+assert totals(c) == (1, 500)
+c.close()
+print("commit/rollback, retry identity, conflicting intent: PASS")
+~~~
+
+这个实验只证明单连接 SQLite 本地事务的选择和确定性模拟所示结果，不验证多线程争抢、磁盘持久性、主从切换和真实 payment API。扩展实验的断言应是同 orderId 的实际付款记录数量与金额（加外部账单对账），不只是请求返回次数。故障解除后依旧未知的订单应保持待确认、查询原 key；不能用 fallback 伪造成功或绕过授权。与“直接返回 500”相比，只有在业务提交点后丢失响应才能覆盖这种未知提交窗口。
+
+## 4. 选择故障层级：故障域、消息、容量和低频依赖
+
+### 4.1 Pod、节点、AZ：区分局部进程死亡和共同失效域
+
+虚构 6 个 checkout 实例，AZ-A/B/C 各 2，单实例经测试的可持续容量假设 100 req/s，基线 450 req/s 均匀负载（此容量是题设，非实测）。设故障后可及时摘除失效端点但还不能扩容，每实例同质、负载均衡理想。
+
+| 故障 | 剩余实例 | 容量 | 剩余实例平均需求 | 可能结果 |
+|---|---:|---:|---:|---|
+| 1 Pod 死亡 | 5 | 500/s | 90/s | 具余量50/s；在途可能失败 |
+| 1 节点同时跑2个实例，失联 | 4 | 400/s | 112.5/s | 每秒缺50容量 |
+| AZ-A 整体失效 | 4 | 400/s | 112.5/s | 同样容量不足，且可能有跨域依赖 |
+| 基线改 350/s、AZ-A 失效 | 4 | 400/s | 87.5/s | 仅计算层有余量 |
+
+若缺 50/s 且没有拒绝/降载，20s 就可能积压 1,000 请求；队列有限则提早拒绝，长等待又可能使 deadline 失效而造成无用工作。若剩余容量 400/s，安全要求故障后不超过 80% 利用，则正常受理最多 320/s，或预先提高故障域冗余；不能假设自动扩容会在瞬间补齐。若按每区 3 实例部署（共 9）失去一区后 6×100=600/s，450/600=75%，但成本增加且存储、入口容量和仲裁仍需验证。
+
+正常滚动删除有 readiness 摘流、drain、宽限时间，进程突然终止可能来不及完成在途事务；应该分别测试。节点失联可能连带本机 sidecar、监控、卷挂载，控制面需要发现并重新调度。若只是模拟 AZ 不可用而抽掉应用实例，却数据库主节点、DNS、跨域网络都正常，结论只限于应用层容量。若共享 DB 写入需要 3 副本中的多数（2），失去 1 副本可能继续提交，失去 2 副本则不能正常写；取决于实际产品仲裁与配置。详细部署和故障域架构在后续灾备主题，本节不把单 Pod 试验扩展成完整 AZ 容灾证明。
+
+### 4.2 Kafka Lag、Broker Loss 与 Offset：故障解除后还要追赶
+
+Kafka partition 有有序 offset；consumer position 是下一条要交付的位置，而 group committed offset 是恢复时读取起点。以 Kafka Java Consumer 4.0 API 为例，poll 推进 position，commitSync/commitAsync 提交组进度。用一条 partition（无压缩、事务空洞，仅假设连续 offset）推演：
+
+- 开始 committed=100，poll 收到 offset 100–104，position=105。
+- 业务写入到 102 后进程异常。若 committed 仍是 100，恢复从 100 重放，100–102 可能重复（应依稳定事件 ID 去重），103–104 待处理。
+- 若程序在业务完成前就提交了 105，恢复从 105，103–104 可能没有业务副作用却被跳过；这是业务处理丢失，不是 broker 一定丢数据。
+- 若处理完 104 后成功提交 105，恢复从 105。处理与 offset 提交间仍有崩溃窗口，至少一次处理的常见重复需对账。不能把 position 105 当成业务已完成 104 的证明。
+
+Lag 可用 log-end offset 与 group committed offset 差近似观察尚未确认范围，但 Kafka offset 可能不连续（压缩、事务等），read_committed 的可见终点也受 Last Stable Offset 限制；差值不一定等于实际消息数。必须同时看最老业务待处理年龄、分区倾斜和真实完成速率。
+
+假设持续有 1,000 条/s 到来，消费者完全停止 30s，新增 30,000 条。恢复后业务完成并确认能力 1,500/s，且初始旧积压为 0、输入稳定、下游不成为新瓶颈：
+
+~~~text
+lag(t) = max(0, 30000 + (1000-1500)*t)
+t=0:30000  t=20:20000  t=40:10000  t=60:0
+~~~
+
+理想 60s 追平；若用 30000/1500=20s，漏算新流量。若恢复容量降到 1000/s，永远追不掉旧堆积；若升到 2000/s，理想 30s，但需下游能承受该速率。若最热 partition 已积压 6,000 且单分区上当前消费者只比输入多 100/s，则该 partition 自己需 60s，即使全局净速率足够也不能假设平均追平。选择限入、增加分区并行能力、临时安全提高消费速率或降载需看分区与下游限制；避免恢复风暴。
+
+~~~python
+def backlog(initial, arrival, completed, seconds):
+    return max(0, initial + (arrival-completed)*seconds)
+
+assert [backlog(30000, 1000, 1500, t) for t in (0,20,40,60)] == [30000,20000,10000,0]
+assert backlog(30000, 1000, 1000, 600) == 30000
+assert backlog(30000, 1000, 2000, 30) == 0
+assert backlog(6000, 500, 600, 60) == 0
+print("backlog model: PASS")
+~~~
+
+暂停消费实验主要验证积压、重平衡、重放、下游饱和和恢复；Broker Loss 则须核对实际 replication factor、同步副本集合（in-sync replicas, ISR）、producer acks 和 min.insync.replicas。假设 RF=3，ISR=3，acks=all，min.insync.replicas=2；失去 1 个同步副本可能在剩余健康 leader/ISR=2 条件下继续确认；ISR 降至 1 时配置要求不足，正常生产者写入会失败/重试，不是仍能无条件确认。acks=1 只等待 leader 接受，不保证已经复制到足够副本；leader 故障后重选能否保留已确认消息取决于复制进度与选举配置。不要破坏真实权威日志验证这一点：先在隔离可丢弃主题验证 producer 结果、重选、已确认 ID 集合、消费提交、业务对账、重复/丢失。若测试仅暂停消费者，不能对 broker 容灾作结论。
+
+### 4.3 资源、证书、DNS、Control Plane：区分症状与注入方式
+
+| 故障及隔离方式 | 精确的场景及观察 | 条件变化与工程解释 |
 |---|---|---|
-| Pod失败 | 进程死亡后路由、重投、幂等 | 杀进程与正常删除排空不同，不能互相代替 |
-| Node失败 | 节点失联、重新调度、卷与容量 | 停一个Pod不覆盖节点上其他服务或存储影响 |
-| AZ失败 | 多故障域容量、依赖与仲裁 | 仅摘应用实例不等于模拟所有跨区网络和托管服务故障 |
-| 网络延迟/丢包/分区 | Deadline、重试、连接恢复与所有权 | 明确方向、协议、端口与已建连接，不能只测平均延迟 |
-| Dependency 5xx/Timeout | 熔断、隔离、Fallback与未知结果 | 立即500和服务端已提交但丢响应是不同窗口 |
-| Kafka Lag/Broker Loss | 消费追赶、复制、再均衡与确认 | 暂停消费者不等于Broker数据损失，副本配置决定风险 |
-| Disk Full/CPU/Memory | 资源饱和、拒绝与恢复 | OOM可能直接杀进程，宽限关闭未必执行 |
-| Credential/Certificate到期 | 轮换、缓存、重连与时钟依赖 | 只测新连接可能漏掉长连接和缓存旧凭据 |
-| DNS/Control Plane失败 | 解析缓存、运行面与管理面分离 | 控制面故障不一定立即影响已运行请求，但影响扩容与恢复 |
+| Disk Full（使用专用测试卷/配额，不填宿主机盘） | 空间 100MiB，已用 95MiB，事务需增写 10MiB；应用需观察写失败、事务 rollback 或消息未确认，不能把未持久化当提交成功。 | 若日志与业务数据共享卷，日志也可能失败，告警与证据须独立；只是返回 mock ENOSPC 不测试存储真实回收。清理后仍检查读写恢复、积压、临时数据。 |
+| CPU 饱和（受控独立容器） | 已有每秒 80 CPU 工作单位，能力 100；注入额外 40，需求 120，理想每秒缺 20 单位。看节流、队列、deadline，不能只看 CPU 总均值。 | 若 cgroup 限额让 Pod 独享 100 单位，影响可能局限；若共享 worker/节点，其他服务可能被抢占。移除负载后必须确认进程停止、等待队列消化。 |
+| Memory pressure（受限测试进程） | 512MiB 上限，正常工作集 400MiB，新一批缓存需 200MiB；若无回收会越界，可能 OOM Kill，来不及执行关闭钩子。 | 若内存可回收如缓存共 200MiB，可能仅 GC/回收变慢；不能保证每次都被杀。检查重启原因、在途和幂等恢复，不只观察 Pod Ready。 |
+| 凭据/证书轮换 | 测试证书 C1 于 t=60s 到期，新证书 C2 于 t=30s 加载；验证 t=40、t=61 建立新 TLS 连接和重连，记录实际选用证书、验证链及拒绝。 | 已建连接通常不会因证书过期就立即执行新握手验证；连接池可掩盖问题。若程序仅启动时读文件，C2 已写入磁盘但进程仍使用 C1。应在测试身份上模拟，不调整共享时钟、不暴露密钥。 |
+| DNS（测试解析器/域名） | 假设 DNS 正缓存 TTL=30s、t=0缓存旧地址 A、t=10 解析器不可用。t=20 使用缓存可能正常；t=31 冷解析可能失败。 | 不假设所有客户端严格遵循 DNS TTL：应用/JVM、OS、代理与负缓存策略可能不同。已有连接继续用 A 不涉及解析；同时测试新连接、失效缓存和重连，不把旧连接成功当全路径健康。 |
+| Control Plane（管理面） | 假设运行中 3 副本可由现有路由持续服务，控制面暂不可用；一实例崩溃后，扩容/调度不可完成，可用容量从300/s变200/s。 | 若现有数据面也依赖该 API 每次求值，则会立刻受影响；不能把管理面/数据面完全独立当公理。若清理实验也依赖控制面，必须预先提供独立出口或本地 TTL。 |
 
-### 6.1 网络与依赖失败：特别关注部分成功
+上述资源注入均为推演，未运行真实容器/平台实验。具体 cgroup、卷、DNS 缓存和 TLS 行为依实际版本/配置验证。每类试验单独挑主假设，逐渐组合；避免同时更改多个变量后无法定位因果。所有清理动作应包括负载进程、临时磁盘数据、代理规则、测试身份/连接，并检查遗留容量与额外资源占用。 
 
-网络分区（Partition）是部分节点之间无法按协议通信，不等于“整个网络都断”。单向丢包、连接建立失败、响应体中断会触发不同客户端路径。应注明注入在应用代理、容器网络还是基础设施层；应用代理只能覆盖经过代理的流量。
-
-延迟需说明是每请求固定延迟、概率分布还是所有包延迟。包级延迟可能与重传交互，不能直接把配置500ms解释成业务调用必增500ms。验证服务端提交后丢响应，可发现客户端把超时当未执行造成重复副作用；只返回一个模拟500不能覆盖这个语义。
-
-### 6.2 消息与资源失败：既看停机，也看追赶
-
-Kafka积压实验要观察消息年龄、分区Lag、处理并发、数据库压力与追赶速率。输入1000条/秒、恢复后处理1500条/秒，净消化500条/秒，积压30000条理想需60秒，而非20秒。若业务时限30秒，恢复服务还不够，需要更多安全净容量或准入控制。
-
-Broker丢失实验须基于实际复制、确认和保留策略，检查已确认消息、消费进度与数据对账。不能在未验证备份/复制的环境故意丢权威数据来测试“会不会丢”。
-
-Disk Full应限定到专用卷或受控配额，避免填满宿主机和监控盘；CPU/Memory压力需限制强度并记录回收效果。测试完删除临时数据、进程和规则，检查残余资源与账单，避免“实验结束但压力进程仍运行”。
-
-### 6.3 身份、DNS与控制面失败：覆盖低频高影响路径
-
-凭据/证书轮换实验可在测试身份上缩短有效期或模拟拒绝，不泄露密钥、不修改真实用户权限。验证应用是否加载新材料、是否需要重启、过期连接何时重建以及告警是否提前触发。系统时钟变化会影响证书与租约，需独立实验，不能随意调整共享节点时钟。
-
-DNS故障要同时测试缓存命中与冷解析；已建立连接继续成功不证明新连接可恢复。Control Plane不可用时既看现有服务，也看扩容、故障重调度和实验停止通道。若演练本身依赖该控制面清理，应先准备脱离它的恢复途径。
-
+<!-- WIP: 以下为尚待复审原始章节 -->
 ## 七、一张可执行实验卡：推荐慢调用不拖垮结算
 
 以下为虚构设计，不代表已获得任何生产操作授权，也未实际运行。

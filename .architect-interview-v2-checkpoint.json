@@ -3,11 +3,11 @@
   "path": "05-微服务架构/04-弹性与稳定性/04-故障注入、Chaos-Engineering与恢复演练.md",
   "base_commit_sha": "b4f875914807de13e9bc0e98fe8ae9a9aa0307fd",
   "base_blob_sha": "e3335275835315a8af9c6f749a17f5f785bf626b",
-  "draft_blob_sha": "196b71fd39c76a712954c1c6f4239682d12c88dd",
+  "draft_blob_sha": "7de4e062c7c4e9e692595145fe0120dc6eaa0c0c",
   "run_token": "186ef3cb-accf-4eb4-ab69-4b67ef99150a",
   "lease_epoch": 50,
-  "checkpoint_seq": 2,
-  "previous_checkpoint_commit_sha": "3276be30a8c096db7905d6bc286e024817c61d82",
+  "checkpoint_seq": 3,
+  "previous_checkpoint_commit_sha": "5ec6364956fc4ca8671b91fc41860726ab09c4eb",
   "knowledge_units": [
     {
       "id": "U1",
@@ -28,14 +28,20 @@
     {
       "id": "U3",
       "title": "延迟/超时与提交后丢响应：幂等实验及结果推演",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "固定时序/剩余deadline、资源持有位置、SQLite提交前/后超时和幂等键反例",
+        "Python deadline模型及SQLite事务实验全部断言通过"
+      ]
     },
     {
       "id": "U4",
       "title": "节点/AZ、消息、资源、凭证/DNS故障及恢复能力",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "Pod/Node/AZ容量及故障域、offset提交窗口、积压追赶、CPU/内存/磁盘/身份/DNS/控制面时序",
+        "Python backlog模型断言通过；未运行外部Broker/容器"
+      ]
     },
     {
       "id": "U5",
@@ -51,8 +57,8 @@
     }
   ],
   "pending_issues": [
-    "U3–U6 待整改与整章验收"
+    "U5–U6 待整改与整章验收（恢复、Game Day、面试及来源）"
   ],
-  "next_action": "下一步：延时、未知提交、消息及资源故障推演和本地实验",
+  "next_action": "下一步：完整实验卡/恢复证据/追问/自测、运行最终所有代码及检查",
   "final_review": "PENDING"
 }
