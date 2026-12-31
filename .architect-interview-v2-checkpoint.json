@@ -3,11 +3,11 @@
   "path": "05-微服务架构/04-弹性与稳定性/02-Rate-Limiting、Load-Shedding与Backpressure.md",
   "base_commit_sha": "e7b850d3bf44c7d2ba44127240823e30d9c180c5",
   "base_blob_sha": "840a32700ee15b7709348c6ac2f02a87cc6a8112",
-  "draft_blob_sha": "30dad9eac52e0dfa93bf1c5a72a5c74b3a00eaf8",
+  "draft_blob_sha": "30d0eaf82a6d2c6c15a1ec1a598d8d55ca446879",
   "run_token": "5ff3357b-555d-48af-beb8-20431e8ce088",
   "lease_epoch": 48,
-  "checkpoint_seq": 3,
-  "previous_checkpoint_commit_sha": "f0382997f56807749864f2a9dc5fc0f53e678560",
+  "checkpoint_seq": 4,
+  "previous_checkpoint_commit_sha": "eda911d47b68d6d8a9173a46dbb3e91f5793d0f7",
   "knowledge_units": [
     {
       "id": "U1",
@@ -44,8 +44,10 @@
     {
       "id": "U5",
       "title": "背压、Reactive Streams信用、消息队列及恢复容量",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "BlockingQueue具体操作、Flow信用/无效请求/取消与真实完成、SubmissionPublisher缓冲及drop、Kafka4.1 poll/pause/offset缺口/每broker配额/producer缓冲、SQS边界与积压/恢复计算；JDK21/Kafka官方文档核验"
+      ]
     },
     {
       "id": "U6",
@@ -55,8 +57,8 @@
     }
   ],
   "pending_issues": [
-    "U5–U6 待整改及实验"
+    "U6 待综合场景、实际实验、面试及验收"
   ],
-  "next_action": "U5：Reactive demand、消息系统、队列恢复；U6：综合场景、实际实验、面试及验收",
+  "next_action": "U6：完成实际实验、综合设计与逐节验收",
   "final_review": "PENDING"
 }
