@@ -2525,16 +2525,7 @@
       "07-AWS云架构/08-成本优化与FinOps/04-Spot、Savings-Plans、Reserved-Instances的组合策略.md",
       "07-AWS云架构/08-成本优化与FinOps/05-单位经济成本、成本异常检测与FinOps文化.md"
     ],
-    "active": {
-      "path": "05-微服务架构/04-弹性与稳定性/05-多可用区、多区域与灾难恢复架构.md",
-      "base_commit_sha": "f5ac0938d38391c6cfed11f92ae96a6a30db55ef",
-      "base_blob_sha": "949dd15a4e7729c6710c42e1203b336b32bdad95",
-      "wip_branch": "architect-interview/v2-wip/8573a3b7f5c59172",
-      "run_token": "dc7edec4-96ca-4904-bde9-404cc68b4680",
-      "lease_epoch": 51,
-      "lease_until": "2026-12-31T22:08:03.744Z",
-      "last_checkpoint_commit_sha": "4acaaf58d1649733747602d54344e87db8a1dfff"
-    },
+    "active": null,
     "lease_epoch": 51,
     "lease_duration_seconds": 900,
     "lease_renew_interval_seconds": 300,
@@ -3960,6 +3951,33 @@
         ],
         "commit_sha": null,
         "checkpoint_commit_sha": "3500b67f9579d9252abb8f25593d674dcd07a043"
+      },
+      "05-微服务架构/04-弹性与稳定性/05-多可用区、多区域与灾难恢复架构.md": {
+        "path": "05-微服务架构/04-弹性与稳定性/05-多可用区、多区域与灾难恢复架构.md",
+        "status": "REWRITTEN",
+        "quality_standard_id": "mechanism-scenario-v2",
+        "reviewed_at": "2026-12-31T21:53:38.933Z",
+        "base_blob_sha": "949dd15a4e7729c6710c42e1203b336b32bdad95",
+        "content_blob_sha": "d730ed20b8791fe90e1bed5ecc14e28166646d74",
+        "coverage": [
+          "故障模型、业务等级、RTO/RPO与跨AZ容量/Quorum",
+          "跨区备用策略、依赖容量、成本与决策算例",
+          "复制确认、日志位置、数据一致恢复及冲突",
+          "全局路由、Home Region、Epoch/Fencing与多活",
+          "Failover/Failback状态机、持久证据及备份/PITR",
+          "灾备验收、决策记录、连续面试、自测及官方来源"
+        ],
+        "checks": [
+          "HA/DR故障域、RTO关键路径及RPO缺失、Raft多数派机制与故障后容量；Python模型断言实际通过",
+          "AWS四类灾备策略与主备角色、备份恢复下界、扩容/连接/成本与恢复依赖具体Scenario",
+          "PostgreSQL 18 synchronous_commit、FIRST/ANY、LSN/可见与持久、跨存储一致恢复；LSN虚拟日志断言实际通过；SQL未连库",
+          "DNS TTL/连接时序、Route53故障记录配置、Session与权限、Home Region/escrow/LWW反例；SQLite原子fencing与幂等模型断言实际通过",
+          "Failover 持久状态机、fencing与未知提交、PostgreSQL 18 promotion/pg_rewind/PITR、备份故障域；Python SQLite 临时目录实际备份恢复与连续日志模型均通过；PostgreSQL 未连库执行",
+          "具体决策记录、阶段性RTO/RPO与演练/验收停点；ID级对账Python实际通过；连续面试及14道完整自测、官方版本和边界全文检查",
+          "全文逐节审查：16个原章节主题重新组织为11节，原12项扫雷点及5个面试主题保留；5个Python块实际运行成功，JSON合法、相对链接2条存在、围栏与标题无误，版本与未运行说明明确。"
+        ],
+        "commit_sha": null,
+        "checkpoint_commit_sha": "4acaaf58d1649733747602d54344e87db8a1dfff"
       }
     },
     "checkpoint_protocol": {
