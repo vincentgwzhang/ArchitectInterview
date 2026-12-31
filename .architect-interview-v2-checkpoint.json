@@ -1,0 +1,54 @@
+{
+  "quality_standard_id": "mechanism-scenario-v2",
+  "path": "05-微服务架构/04-弹性与稳定性/05-多可用区、多区域与灾难恢复架构.md",
+  "base_commit_sha": "f5ac0938d38391c6cfed11f92ae96a6a30db55ef",
+  "base_blob_sha": "949dd15a4e7729c6710c42e1203b336b32bdad95",
+  "draft_blob_sha": "949dd15a4e7729c6710c42e1203b336b32bdad95",
+  "run_token": "dc7edec4-96ca-4904-bde9-404cc68b4680",
+  "lease_epoch": 51,
+  "checkpoint_seq": 1,
+  "previous_checkpoint_commit_sha": null,
+  "knowledge_units": [
+    {
+      "id": "U1",
+      "title": "故障模型、业务等级、RTO/RPO与跨AZ容量/Quorum",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U2",
+      "title": "跨区备用策略、依赖容量、成本与决策算例",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U3",
+      "title": "复制确认、日志位置、数据一致恢复及冲突",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U4",
+      "title": "全局路由、Home Region、Epoch/Fencing与多活",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U5",
+      "title": "Failover/Failback状态机、持久证据及备份/PITR",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U6",
+      "title": "灾备验收、决策记录、连续面试、自测及官方来源",
+      "status": "PENDING",
+      "checks": []
+    }
+  ],
+  "pending_issues": [
+    "U1-U6待复审整改和实验"
+  ],
+  "next_action": "先完成U1–U2：故障域/RTO/RPO、跨区策略/容量/成本",
+  "final_review": "PENDING"
+}
