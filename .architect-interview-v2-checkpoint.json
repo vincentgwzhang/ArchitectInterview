@@ -3,11 +3,11 @@
   "path": "05-微服务架构/04-弹性与稳定性/03-健康检查、优雅启动、优雅关闭与滚动发布.md",
   "base_commit_sha": "afe46baa4db4d9bd5fb468e9544f0c208d09490e",
   "base_blob_sha": "70af1772d8bb12fce06cdd107a163fbf65df9e00",
-  "draft_blob_sha": "6fd18da9b6eb406a257892442769defabe34b8ed",
+  "draft_blob_sha": "7e54aeb5df076542306b3b290863adb29c5038ff",
   "run_token": "f210c5cc-80ba-45d2-ab17-b77bb9ed78f4",
   "lease_epoch": 49,
-  "checkpoint_seq": 2,
-  "previous_checkpoint_commit_sha": "f6292aed78eae2df9ee00f2e233095f4862e82b3",
+  "checkpoint_seq": 3,
+  "previous_checkpoint_commit_sha": "871926ee3441c8164df10e57bd3711c2505fdba0",
   "knowledge_units": [
     {
       "id": "U1",
@@ -28,14 +28,18 @@
     {
       "id": "U3",
       "title": "优雅关闭：终止时序、信号、原子准入与 HTTP 排空",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "核验 Kubernetes 普通终止流程、Spring Boot 3.5 graceful shutdown；删除/路由异步时序与协议排空；Python 3.12.16 两线程 Gate 实验通过（重复关门、拒绝、超时、排空），未运行真实集群/HTTP 框架"
+      ]
     },
     {
       "id": "U4",
       "title": "消费进度、长任务恢复、资源关闭与预算",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "核验 Kafka 4.0 Consumer API、pause/poll/commit/wakeup；连续提交、空洞、失权、长 Job 恢复、60s 总预算/异常变体逐步推演"
+      ]
     },
     {
       "id": "U5",
@@ -51,8 +55,8 @@
     }
   ],
   "pending_issues": [
-    "U3–U6 待整改及实验"
+    "U5–U6 待整改及验收"
   ],
-  "next_action": "U3–U4 终止时序、准入屏障、消费与恢复",
+  "next_action": "U5 滚动发布容量、PDB、兼容性；U6 面试与验收",
   "final_review": "PENDING"
 }
