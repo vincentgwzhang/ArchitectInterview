@@ -3,11 +3,11 @@
   "path": "05-微服务架构/04-弹性与稳定性/04-故障注入、Chaos-Engineering与恢复演练.md",
   "base_commit_sha": "b4f875914807de13e9bc0e98fe8ae9a9aa0307fd",
   "base_blob_sha": "e3335275835315a8af9c6f749a17f5f785bf626b",
-  "draft_blob_sha": "7de4e062c7c4e9e692595145fe0120dc6eaa0c0c",
+  "draft_blob_sha": "da2868a67ce57572843271b43f4e5fa7d7f06c94",
   "run_token": "186ef3cb-accf-4eb4-ab69-4b67ef99150a",
   "lease_epoch": 50,
-  "checkpoint_seq": 3,
-  "previous_checkpoint_commit_sha": "5ec6364956fc4ca8671b91fc41860726ab09c4eb",
+  "checkpoint_seq": 4,
+  "previous_checkpoint_commit_sha": "2d7b7dc7f89bbf6c01925076670faeec02c6407f",
   "knowledge_units": [
     {
       "id": "U1",
@@ -46,19 +46,21 @@
     {
       "id": "U5",
       "title": "Game Day、RTO/RPO、数据对账与复盘闭环",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "实验卡、样本/停止预算、Detection/Degradation/Recovery证据；Game Day角色和权限时间线；RTO/RPO、同ID金额对账模型实际断言通过；报告Owner和复测闭环"
+      ]
     },
     {
       "id": "U6",
       "title": "逐节面试追问、自测答案、版本来源与验收",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "逐节检查原16节主题全部覆盖，机制及参数变化、反例、连续追问和12题完整答案；5个Python块实际执行通过，JSON和YAML语法及停止预算检查，4个仓库相对链接存在；官方文档核验，外部真实故障实验明确未执行"
+      ]
     }
   ],
-  "pending_issues": [
-    "U5–U6 待整改与整章验收（恢复、Game Day、面试及来源）"
-  ],
-  "next_action": "下一步：完整实验卡/恢复证据/追问/自测、运行最终所有代码及检查",
-  "final_review": "PENDING"
+  "pending_issues": [],
+  "next_action": "整章通过V2，待默认分支原子发布及远端核验",
+  "final_review": "PASSED"
 }
