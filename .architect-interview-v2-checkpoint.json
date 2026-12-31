@@ -3,11 +3,11 @@
   "path": "05-微服务架构/04-弹性与稳定性/05-多可用区、多区域与灾难恢复架构.md",
   "base_commit_sha": "f5ac0938d38391c6cfed11f92ae96a6a30db55ef",
   "base_blob_sha": "949dd15a4e7729c6710c42e1203b336b32bdad95",
-  "draft_blob_sha": "9c9ee82f983ecbcad27e899df9b9fb8c341082b8",
+  "draft_blob_sha": "63553a756b2f22bb465a083259c0bd0cc658d4f0",
   "run_token": "dc7edec4-96ca-4904-bde9-404cc68b4680",
   "lease_epoch": 51,
-  "checkpoint_seq": 3,
-  "previous_checkpoint_commit_sha": "1dd197f746776a686ba350d9e572fc0f5cd8b844",
+  "checkpoint_seq": 4,
+  "previous_checkpoint_commit_sha": "8502dbfe09763d5466e85eca9db2c88e81adbf17",
   "knowledge_units": [
     {
       "id": "U1",
@@ -44,8 +44,10 @@
     {
       "id": "U5",
       "title": "Failover/Failback状态机、持久证据及备份/PITR",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "Failover 持久状态机、fencing与未知提交、PostgreSQL 18 promotion/pg_rewind/PITR、备份故障域；Python SQLite 临时目录实际备份恢复与连续日志模型均通过；PostgreSQL 未连库执行"
+      ]
     },
     {
       "id": "U6",
@@ -55,8 +57,8 @@
     }
   ],
   "pending_issues": [
-    "U5–U6 待整改与整章验收（Failover/Failback/Backup/PITR与演练/面试）"
+    "U6 待整改与整章验收（演练、面试、自测与来源）"
   ],
-  "next_action": "下一步：恢复状态机、备份/PITR、完整验收",
+  "next_action": "下一步：完成演练、问题、答案、来源，核验全文后发布",
   "final_review": "PENDING"
 }
