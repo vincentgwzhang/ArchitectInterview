@@ -1,0 +1,54 @@
+{
+  "quality_standard_id": "mechanism-scenario-v2",
+  "path": "05-微服务架构/04-弹性与稳定性/01-Timeout、Retry、Circuit-Breaker与Bulkhead.md",
+  "base_commit_sha": "0f6082cdf1464c3a3f947bd903bc10340d651c44",
+  "base_blob_sha": "4394cffc358690a41f9cd7ce67eae378f04d583f",
+  "draft_blob_sha": "4394cffc358690a41f9cd7ce67eae378f04d583f",
+  "run_token": "v2-1798680989684-kdp1qi350e",
+  "lease_epoch": 47,
+  "checkpoint_seq": 1,
+  "previous_checkpoint_commit_sha": null,
+  "knowledge_units": [
+    {
+      "id": "U1",
+      "title": "故障传播、Timeout阶段与端到端Deadline、取消/未知结果",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U2",
+      "title": "Retry资格、退避抖动、总预算与放大",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U3",
+      "title": "Circuit Breaker窗口、分类、状态机、实例范围",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U4",
+      "title": "Bulkhead资源、容量、拒绝及真实占用",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U5",
+      "title": "组合顺序、降级、结算场景与诊断",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U6",
+      "title": "实验、面试、自测与全文验收",
+      "status": "PENDING",
+      "checks": []
+    }
+  ],
+  "pending_issues": [
+    "原文已通读，U1-U6待整改及实验"
+  ],
+  "next_action": "U1-U2：故障传播、Deadline与Retry预算",
+  "final_review": "PENDING"
+}
