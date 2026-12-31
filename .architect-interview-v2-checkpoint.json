@@ -3,11 +3,11 @@
   "path": "05-微服务架构/04-弹性与稳定性/01-Timeout、Retry、Circuit-Breaker与Bulkhead.md",
   "base_commit_sha": "0f6082cdf1464c3a3f947bd903bc10340d651c44",
   "base_blob_sha": "4394cffc358690a41f9cd7ce67eae378f04d583f",
-  "draft_blob_sha": "63ef815cc08c3d3e95ccfc7473d77edea1c0db6a",
+  "draft_blob_sha": "b4867c242d237ed66f74fbf8b4e51b485b9e9226",
   "run_token": "v2-1798680989684-kdp1qi350e",
   "lease_epoch": 47,
-  "checkpoint_seq": 3,
-  "previous_checkpoint_commit_sha": "2274a359c9643c05e46b2e5480d5313cd038c141",
+  "checkpoint_seq": 4,
+  "previous_checkpoint_commit_sha": "9808f0e524c7cb39b628f372abad0fe3883da840",
   "knowledge_units": [
     {
       "id": "U1",
@@ -44,8 +44,10 @@
     {
       "id": "U5",
       "title": "组合顺序、降级、结算场景与诊断",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "按 F/F/S 比较嵌套统计、阈值及时间，逐阶段许可、主备100/20及缓存年龄，P7未知/迟到、排障实际计数；相邻章节链接校验"
+      ]
     },
     {
       "id": "U6",
@@ -55,8 +57,8 @@
     }
   ],
   "pending_issues": [
-    "U5-U6待整改及实验"
+    "U6待实验与整章验收"
   ],
-  "next_action": "U5-U6：组合、降级、结算/排障，实际实验、面试与整章验收",
+  "next_action": "U6：完成本地对照实验，面试练习、自测、来源和整章审核",
   "final_review": "PENDING"
 }
