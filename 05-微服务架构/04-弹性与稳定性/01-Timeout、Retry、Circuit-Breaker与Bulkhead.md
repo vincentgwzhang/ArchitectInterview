@@ -170,7 +170,20 @@ C->D  每个 C 收到请求最多再 3   = 27
 
 重试预算是整体/单依赖额外出流量的上限，不替代单请求次数或 bulkhead。若10个调用者实例各本地100枚，最多额外1,000，扩容前核算全局份额；每实例按健康容量分配或集中配额（考虑控制面失败）。对冲（Hedging）是在首尝试未完成时额外并行请求以降低尾延迟，必须满足并行重复安全、能限制额外工作且取消 loser；不适合结果未知的扣款。
 
-Resilience4j Retry 在线指南中还有 retryOnResultPredicate、retryExceptionPredicate、ignoreExceptions 及 intervalFunction/intervalBiFunction；结果值/异常都可做资格判定。maxAttempts 与间隔配置本身不承载跨实例预算或端到端 deadline；业务需外层封装，并为当前依赖版本显式记录配置、锁定版本测试，不能把库默认“异常都重试”当业务策略。
+Resilience4j Retry 在线指南中还有 retryOnResultPredicate、retryExceptionPredicate、ignoreExceptions 及 intervalFunction/intervalBiFunction；结果值/异常都可做资格判定。例如同步 Supplier 将可安全重试且瞬时的错误映射成应用异常 TransientSafeFailure（RuntimeException 子类），本地拒绝、无幂等保证的未知结果和业务错误不得映射成此类型。
+
+~~~java
+RetryConfig cfg = RetryConfig.custom()
+    .maxAttempts(3)
+    .retryExceptions(TransientSafeFailure.class)
+    .intervalFunction(attempt -> ThreadLocalRandom.current()
+        .nextLong((attempt == 1 ? 40L : 80L) + 1))
+    .build();
+Retry retry = Retry.of("inventory-read", cfg);
+Supplier<Response> decorated = Retry.decorateSupplier(retry, safeRead);
+~~~
+
+这是第三方 API 示意（Response、safeRead、TransientSafeFailure 为应用类型，未实际运行该库）。attempt 为重试间隔函数接收的失败尝试序号，最多两次等待，抽样0~40/0~80ms；改变 maxAttempts 则需相应修改间隔策略。该片段没有处理 Retry-After，也未限制整个逻辑请求的 deadline、获取许可或跨实例预算；不能直接用于第2.2节付款流程。应在真实尝试/调度前扣除剩余时长，并有独立资格和额外流量控制；若用 intervalBiFunction 还可基于上一次结果或异常计算间隔，不要同时配置两个相冲突的间隔函数。接入时锁定版本测试并显式配置，不能把库默认“异常都重试”当业务策略。
 
 ## 4. Circuit Breaker：反馈控制而不是并发锁
 
@@ -413,69 +426,279 @@ Fallback 也消耗时间与资源。假设主推荐失败流量100/s，备用最
 
 指标 label 用有界的 dependency/operation/outcome/attempt type/stage；订单 ID、任意用户 ID 不应成为无限基数 label，按受控日志或 trace 关联，敏感载荷不记录。发布前明确库版本、实际装饰顺序、预算和回滚配置，小流量比较上述计数、资源和业务正确性，不能仅比对 HTTP 200。
 
-<!-- WIP: 以下为尚待复审原始章节 -->
-## 十、面试完整回答与深入追问
+## 8. 可复现实验：先验证本地语义，再验证实际客户端
 
-### 1. 如何设置微服务超时与重试？
+以下两份完整独立程序已在临时隔离环境执行，未访问网络或生产系统。环境：OpenJDK 21.0.13.1、Python 3.12.16，2026-12-31。Java 用单个许可使“错误归还”的反例可直接观察；用 CountDownLatch 固定关键时序，而非靠 sleep 猜线程调度。测试刻意忽略一次中断且由有限时长的 latch 释放，这不是推荐的生产取消写法。
 
-**回答示例：**“先从业务端到端Deadline分配预算，覆盖排队、建连、TLS、读取、退避与清理。每次尝试用剩余预算限制，重试只给瞬时且重复安全的操作，复用业务幂等键。明确总尝试数、指数退避、Jitter和重试预算，并盘点SDK和网关，避免多层相乘。付款超时按未知结果处理，不能认为下游没执行。”
+### 8.1 Java：Future 取消不是 worker 退出；独立池拒绝边界
 
-**追问：下游平均20ms，设30ms可以吗？** 不能据平均值决定。要看尾延迟、冷连接、业务误超时容忍度与剩余预算，观察被超时截断的请求，避免误超时引发重试放大。
+保存为 ResilienceLab.java，执行 `java ResilienceLab.java`（JDK21 source-file mode）。
 
-### 2. 有Timeout为什么还要熔断与Bulkhead？
+~~~java
+import java.util.concurrent.*;
+import static java.util.concurrent.TimeUnit.MILLISECONDS;
+import static java.util.concurrent.TimeUnit.SECONDS;
 
-**回答示例：**“Timeout限制一次等待，但在时限内仍可能同时占满资源。Bulkhead限制该依赖在途数量和排队，熔断根据近期失败或慢调用减少新尝试。熔断形成统计前仍可能有大量并发，所以三者互补。它们都不自动保证远端取消或副作用幂等。”
+class ResilienceLab {
+    static void check(boolean ok) {
+        if (!ok) throw new AssertionError();
+    }
+    static void waitFor(CountDownLatch latch) throws Exception {
+        check(latch.await(3, SECONDS));
+    }
+    static ThreadPoolExecutor pool(int workers, int queue) {
+        return new ThreadPoolExecutor(workers, workers, 0, SECONDS,
+            new ArrayBlockingQueue<>(queue),
+            new ThreadPoolExecutor.AbortPolicy());
+    }
+    public static void main(String[] args) throws Exception {
+        var permits = new Semaphore(1);
+        var started = new CountDownLatch(1);
+        var interrupted = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        var exited = new CountDownLatch(1);
+        var executor = Executors.newSingleThreadExecutor();
+        try {
+            Future<?> f = executor.submit(() -> {
+                check(permits.tryAcquire());
+                started.countDown();
+                try {
+                    // Deliberate non-cooperative task, bounded by the test.
+                    while (true) {
+                        try {
+                            check(release.await(5, SECONDS));
+                            break;
+                        } catch (InterruptedException ignored) {
+                            interrupted.countDown();
+                        }
+                    }
+                } finally {
+                    permits.release();
+                    exited.countDown();
+                }
+            });
+            waitFor(started);
+            try {
+                f.get(20, MILLISECONDS);
+                throw new AssertionError("expected timeout");
+            } catch (TimeoutException ex) {
+                check(!f.isDone());
+                System.out.println("get timeout, future still incomplete");
+            }
+            check(f.cancel(true));
+            waitFor(interrupted);
+            check(f.isDone() && f.isCancelled());
+            check(exited.getCount() == 1 && !permits.tryAcquire());
+            System.out.println("cancelled future, real permit unavailable");
+            release.countDown();
+            waitFor(exited);
+            check(permits.tryAcquire());
+            permits.release();
+            System.out.println("worker exited, permit available");
+        } finally {
+            release.countDown();
+            executor.shutdownNow();
+            check(executor.awaitTermination(3, SECONDS));
+        }
 
-**追问：熔断器窗口100次是不是只允许100并发？** 不是，统计窗口与并发许可是不同维度；并发限制需隔离器、连接池或等效机制承担。
+        var recommendation = pool(2, 2);
+        var payment = pool(2, 1);
+        var running = new CountDownLatch(2);
+        var finish = new CountDownLatch(1);
+        Runnable hold = () -> {
+            running.countDown();
+            try {
+                check(finish.await(5, SECONDS));
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        };
+        try {
+            recommendation.execute(hold);
+            recommendation.execute(hold);
+            waitFor(running);
+            recommendation.execute(hold);
+            recommendation.execute(hold);
+            check(recommendation.getQueue().size() == 2);
+            try {
+                recommendation.execute(hold);
+                throw new AssertionError("expected rejection");
+            } catch (RejectedExecutionException expected) {
+                System.out.println("recommendation R5 rejected, queue=2");
+            }
+            check(payment.submit(() -> 7).get(3, SECONDS) == 7);
+            System.out.println("independent payment returned 7");
+        } finally {
+            finish.countDown();
+            recommendation.shutdown();
+            payment.shutdown();
+            check(recommendation.awaitTermination(3, SECONDS));
+            check(payment.awaitTermination(3, SECONDS));
+        }
+    }
+}
+~~~
 
-### 3. Retry应该在Circuit Breaker内还是外？
+实际输出（退出码0）：
 
-**回答示例：**“先确定要统计实际尝试还是最终请求。我通常希望每次真实依赖尝试经过熔断与并发限制，退避不占尝试许可，总Deadline包住整个逻辑请求。若熔断只看到最终成功，会隐藏中间失败；但逐尝试统计也要正确分类本地拒绝。具体库的同步异步、超时取消与许可结算必须用失败路径测试验证。”
+~~~text
+get timeout, future still incomplete
+cancelled future, real permit unavailable
+worker exited, permit available
+recommendation R5 rejected, queue=2
+independent payment returned 7
+~~~
 
-**追问：Fallback返回成功后，原错误还要记录吗？** 要，分别记录依赖失败、逻辑结果和降级结果。否则降级掩盖事故，熔断也可能错误地认为依赖健康。
+前3行证明等待超时未自动取消、显式取消后 Future 立即进入终态但许可仍不能取得，直到执行体真正退出。最后2行在 R1/R2 被 latch 阻塞、R3/R4 已排队的初始状态下，验证 R5 被拒绝且付款可独立执行。若换共享2线程池且队列已满，付款也会被拒绝；若改无界队列且工作持续阻塞，R5 会进入队列但没有及时完成的保证。场景推演未另外执行这些变体。
 
-### 4. 付款超时后怎样保证体验和正确性？
+### 8.2 Python：预算与熔断阈值的确定性算术实验
 
-**回答示例：**“返回原操作ID和待确认状态，禁止换键重复付款；查询或恢复任务沿用稳定幂等身份，从供应商证据确认结果。前台Deadline结束不等于业务取消，库存预留、迟到成功和退款由持久状态机协调。查询也有时限，不能让用户请求无限等待。”
+保存为 resilience_lab.py，执行 `python3 resilience_lab.py`。这是第2.2、4.2、4.3节的简化教学模型，非 Resilience4j 实现；不验证冷却定时器、并发、实际装饰器、具体版本的状态回调或迟到结果归属。
 
-**追问：可以用备用付款方立即再扣吗？** 只有能证明原操作未生效并有跨渠道业务去重/结算策略时才可能安全。原渠道结果未知时切换供应商可能造成两次扣款，本地锁不能消除该窗口。
+~~~python
+from collections import deque
 
-### 5. 如何证明隔离有效？
+def plan(second_delay):
+    stop = 900
+    t = 320 + 180 + 40 + 180  # first two attempts and first backoff
+    remaining_after_delay = stop - t - second_delay
+    return (t, remaining_after_delay,
+            min(180, remaining_after_delay)
+            if remaining_after_delay >= 120 else 0)
 
-**回答示例：**“让非核心依赖持续挂起，观察核心路径的成功率和延迟、各池连接与真实在途量；验证队列边界、Deadline出队检查、取消后释放和重试额度。不能只看配置分了两个线程池，如果最后共享同一个耗尽的数据库池，隔离仍不完整。”
+assert plan(80) == (720, 100, 0)
+assert plan(20) == (720, 160, 160)
+print("deadline:", plan(80), plan(20))
 
-**追问：完全每租户独立资源最好吗？** 不一定，浪费与管理成本很高。可用共享底座加受控分类配额、核心份额与整体上限，结合噪声邻居风险和公平要求决定边界。
+def state(window, minimum=4):
+    if len(window) < minimum:
+        return "CLOSED"
+    failures = sum(not ok for ok, ms in window)
+    slow = sum(ms > 200 for ok, ms in window)
+    n = len(window)
+    return ("OPEN" if failures * 100 >= 50 * n
+            or slow * 100 >= 60 * n else "CLOSED")
 
-## 十一、扫雷自测与答案
+w = deque(maxlen=5)
+states = []
+for item in [(False, 50), (True, 260), (True, 70), (False, 300)]:
+    w.append(item)
+    states.append(state(w))
+assert states == ["CLOSED", "CLOSED", "CLOSED", "OPEN"]
+print("count window:", states)
+w[-1] = (True, 300)
+assert state(w) == "CLOSED"
+w.append((True, 300))
+assert state(w) == "OPEN"  # 3/5 slow, only 1/5 failed
+print("slow window: OPEN at 3/5")
 
-1. **三个调用层各总尝试3次，底层最多几次？** 在全部触发重试的路径上可达27次，即3×3×3。若“3次”仅指额外重试，则总尝试4次，结果64次，因此要统一语义。
-2. **读超时100ms代表整个HTTP调用不超过100ms吗？** 不一定。连接池获取、DNS、TLS和持续流式读取可能不在同一限制内，要设置并验证完整调用预算。
-3. **调用超时能否认定付款失败？** 不能。远端可能已提交但响应丢失，保留原键查询确认，返回未知/待确认，避免再次扣款。
-4. **Future超时后立即释放并发许可总是对的吗？** 不总是。底层可能仍在运行，释放后新任务进入会使真实并发超过限制；按实际资源占用完成结算并配合底层上限。
-5. **熔断OPEN会杀掉所有在途调用吗？** 通常不会，主要拒绝新调用。在途工作仍需Timeout、取消与底层资源治理。
-6. **半开允许所有请求试一次能更快恢复吗？** 容易形成洪峰并把刚恢复服务压垮。应限制探测量、设置探测时限并渐进恢复。
-7. **200ms平均耗时、100请求/秒，平均在途多少？慢到2秒呢？** 稳态约20与200。说明延迟增大会放大资源需求，不能只靠增线程承接。
-8. **队列很长但不报错说明容量足够吗？** 不说明。队列可能隐藏过载，等待已超过Deadline且占内存；看年龄与真实完成率，限制积压和过期执行。
-9. **所有5xx都可以重试吗？** 不可以。需判断错误是否瞬时、是否过载、是否已经产生副作用及预算是否允许，遵守接口契约。
-10. **权限服务失败时用上次允许结果可以吗？** 不能无条件使用。撤权与敏感操作可能要求当前授权；只有明确的短租约及风险契约允许时才可接受缓存，否则拒绝或待确认。
-11. **虚拟线程是否让Bulkhead过时？** 没有。它不增加下游容量、连接和内存，仍须限制实际在途量与资源份额。
-12. **依赖恢复但接口仍失败，是否立即关闭熔断？** 先查本实例半开探测、配置、连接池和真实请求证据。强制关闭可能再冲击依赖，应该解释恢复条件并小流量验证。
+# Evaluate exactly three recorded probe outcomes, not a full library state machine.
+p1 = [(True, 100), (False, 90), (True, 80)]
+p2 = [(False, 100), (False, 90), (True, 80)]
+assert state(p1, 3) == "CLOSED"
+assert state(p2, 3) == "OPEN"
+print("half-open:", state(p1, 3), state(p2, 3))
+~~~
 
-## 十二、面试前速记
+实际输出（退出码0）：
 
-- Deadline管全链时间，Timeout管具体等待；排队、退避、降级都花预算。
-- 超时不证明未执行，取消不证明远程回滚，付款未知先查证。
-- Retry要求瞬时且重复安全；总尝试数、Jitter和额外流量预算缺一不可。
-- 熔断是反馈状态机，样本窗口不是并发上限；半开探测必须有界。
-- Bulkhead隔离真实资源，异步与虚拟线程同样需要容量上限。
-- 组合顺序决定统计、总时限与许可持有范围；必须验证失败路径。
-- Fallback符合业务语义，有独立预算和指标；降级成功不应掩盖依赖失败。
-- 资源、正确性、用户结果一起验收，不能只看HTTP 200。
+~~~text
+deadline: (720, 100, 0) (720, 160, 160)
+count window: ['CLOSED', 'CLOSED', 'CLOSED', 'OPEN']
+slow window: OPEN at 3/5
+half-open: CLOSED OPEN
+~~~
 
-## 十三、官方来源与适用范围
+这里 remaining=100时不发第3次，抽到退避20后则允许160ms；第4次结果引发失败率50%的熔断，改成成功且增加慢样本，失败率不达阈值但慢比例达到60%仍触发 OPEN。三个半开结果分别给出1/3与2/3失败率。没有执行真实 Resilience4j、HTTP/JDBC/gRPC、DNS/TLS、供应商付款、故障注入或集群压测；上线必须按第7节的计划对锁定的客户端和库验证，不能用这两个本地程序替代集成测试。
 
-核验日期：2026-12-10。本文以通用弹性机制为主，数值均为教学假设；不提供未经验证的库默认配置。
+## 9. 面试练习：完整回答与连续追问（非公司官方题）
 
-- [AWS Builders’ Library：Timeouts, retries, and backoff with jitter](https://aws.amazon.com/builders-library/timeouts-retries-and-backoff-with-jitter/)：核验超时、重试副作用及抖动原则，属于工程经验指南，不是所有客户端的实现保证。
-- [Resilience4j：CircuitBreaker](https://resilience4j.readme.io/docs/circuitbreaker)：核验窗口、最小样本、失败与慢调用状态转换。该在线指南持续更新，本文不把其默认值当作固定版本承诺。
-- [Resilience4j：Bulkhead](https://resilience4j.readme.io/docs/bulkhead)：核验信号量与线程池两类隔离及等待边界。接入项目需记录实际依赖版本，针对同步、CompletionStage或响应式适配器分别测试取消和资源释放语义。
+### 9.1 Timeout：为什么多个100ms配置不能保证100ms响应？
+
+**答：** 连接获取、连接建立、请求发送、响应首字节、body读取、退避可能是先后各自等待。假设连接池等60ms、建连80ms、响应90ms，都低于各100ms局部时限，仍共230ms（忽略其他阶段）。全链需从入口建立 deadline，以剩余预算再缩短局部等待。读空闲超时也可能被连续的小块响应不断重置；流式 body 的消费应有明确空闲和总生命周期限制。
+
+**追问：下游平均20ms，设30ms可行吗？** 平均值不足以得知误超时比例；看尾分布、冷连接、排队和被超时截断数据。若99%在80ms内、端到端只剩120ms，80ms是一个可试验起点，而非由平均20ms直接推出。设置太短可能造成额外重试反而变慢。
+
+**继续：Future.get 超时后能否确定未执行？** 不能。等待超时只抛出 TimeoutException，不取消任务；cancel(true) 也只是尝试中断，远端提交独立。应从真实执行结束和交易状态分别证明，不能混为一个信号。
+
+### 9.2 Retry：三层各重试3次，底层几次？
+
+**答：** 先确认“3次”是总尝试还是额外重试。三层均总3次，完整失败路径最多3^3=27；首次再重试3次则4^3=64。预算与错误分类可使实际数字下降，但不能依赖偶然提前超时。应由能维护业务幂等与截止时间的一层拥有重试权，控制代理及SDK额外出流。
+
+**追问：总尝试3次、每次120ms、退避40/80，300ms业务预算还能跑满吗？** 至多480ms，且未含清理和排队；在300ms情况下要用实际剩余与清理余量裁剪，可能两次即用尽；第三次不能无条件开启。
+
+**继续：429 Retry-After=1秒但只剩200ms？** 不应立即重试或等1秒后继续这个请求，应给当次结果或稍后处理的明确契约；若后台有持久化任务及独立预算，可定时恢复。抖动只能分散到达，不能突破服务端等待建议。
+
+### 9.3 CB：窗口、并发和半开
+
+**答：** 计数窗口收集最近N个已记录结果，最小样本数控制何时作判断，并非N个并发许可；CLOSED 时即使100在途尚未完成也可能都准入。失败率或慢比例达阈值后 OPEN 拒绝新调用；原有在途仍可能占资源。冷却后 HALF_OPEN 按有限许可探测，评估失败/慢结果并限制探测总时限。
+
+**追问：10实例各半开3次，是全局3次吗？** 若每实例独立，最坏同时30次；扩容20实例就是60次。应依据共享依赖的上限限制总探测压力，避免同步冷却与恢复洪峰。
+
+**继续：2远端失败、2成功、2本地取消，失败率是多少？** 忽略本地取消是2/4=50%；把它计成功是2/6；计失败是4/6。要区分依赖健康与本地准入，不应一概 record 或吞成成功。
+
+### 9.4 Bulkhead：为何异步或虚拟线程仍需隔离？
+
+**答：** 线程是否阻塞不决定连接、stream、远程执行和内存是否占用。信号量限制同时执行，独立池隔离阻塞调度；两者都必须计真实资源。两线程两队列中前4任务已接收，第5在 AbortPolicy 下拒绝；对付款的独立资源边界允许其继续工作。
+
+**追问：caller 超时后许可何时归还？** 实际本地占用结束。若早释放，旧任务与新任务可同时运行，实际并发越界。异步 CompletionStage 取消完成不必然表示 worker 或连接已释放，须按真正资源生命周期结算，远端另外自限。
+
+**继续：8 Pod 每个20连接，DB预算100，怎么扩？** 需要160超过上限，应将每Pod总配额降到例如12（96），按支付/报表分配8+4，再压测容量；扩容之前核算总连接，不能只提升 maxPoolSize。
+
+### 9.5 如何选择装饰器顺序？
+
+**答：** 先明确统计单位和资源范围。整体 deadline包住逻辑请求，Retry loop每次检查时间/预算，实际尝试通过 CB 与 Bulkhead 并正确结算许可，退避不占已结束尝试的许可；变成 CB(Retry(call)) 会只统计最终结果。F,F,S 组成逻辑成功，但依赖尝试失败2/3，若保护目标是下游健康就不能隐藏失败。
+
+**追问：CB 已 OPEN，Bulkhead 先拿到许可怎么办？** 不发网络，立即归还未使用的资源许可，并记录本地 CB 拒绝；如果实际拿到半开资格但启动前截止，则按库契约释放未使用资格，不报虚假失败，不重复释放。
+
+**继续：fallback 成功会令 breaker 误判吗？** 如果 fallback 把异常吞在 breaker 内部且无额外分类，可能只看到成功。推荐用外部业务降级处理并独立记录原依赖失败、逻辑结果、缓存年龄。
+
+### 9.6 付款超时如何恢复？主备能否切换？
+
+**答：** 将付款请求与稳定键 PAY-7 持久化；结果丢失时外部可能已扣款，返回 PENDING 与原 operation_id。在幂等契约允许且预算充足时复用原键，否则查询/持久化恢复。绝不能用另一个键“补救重试”。前台结束不自动取消交易；若迟到成功且预留过期，由状态机处理重新预留失败、退款或人工确认。
+
+**追问：推荐超时可用旧缓存，付款/权限也这样吗？** 推荐若契约允许一定陈旧度可降级；付款状态要求外部证据，撤权后的敏感路径也不能默认允许。只有明示可接受的未过期授权租约才允许相应缓存语义。
+
+**继续：切另一家付款供应商就能恢复可用性吗？** 原供应商已扣款但超时时，新供应商再次扣款会重复；必须有原交易未生效的确定证据且有跨通道去重/结算政策。降级是减少非必要能力或提供诚实的替代结果，不是制造业务事实。
+
+## 10. 扫雷自测（含答案和推理）
+
+| 题目 | 答案与推理 |
+|---|---|
+| read idle=100ms，服务端每90ms发一个字节；全响应一定100ms内结束？ | 否。若每次读取重置空闲计时，则一直不违反100ms空闲上限；需单独总时限。 |
+| t=720、依赖截止900、退避80、最小120，是否发第3次？若实际抖动20？ | 前者只剩100，不发；后者剩160，可用单次上限160，但仍要核对幂等、旧尝试与额外流量额度。 |
+| 1000首次请求，严格窗口额外预算10%，200个请求各需两次额外调用，最多几次额外？ | 100，不是400；按原始1,000次乘10%，原始+额外最大1100。令牌桶允许边界突发，口径不同。 |
+| N=5、minimum=4、失败阈值50%，前3个失败，是否立即 OPEN？ | 不到最小样本，不按失败率打开。第4个即使成功，3/4也会达到阈值。 |
+| min=4，慢阈值60%，耗时50F,260S,70S,300S,300S，何时 OPEN？ | 第4个时失败1/4、慢2/4，均未达；第5个慢3/5=60%，OPEN，尽管失败仅20%。 |
+| 滑动窗口最近5次 F,S,S,F,S，之后 S；假定阈值未触发，失败率？ | 最旧 F 被淘汰，1/5=20%；不是累积2/6。 |
+| 半开3个探测槽已用完，另一个请求到来；OPEN/拒绝会杀旧请求吗？ | 新请求被拒绝，没有网络调用；已有请求仍可能执行。所有探测需个别时限和总探测边界。 |
+| 40许可、每项耗时2s，持续100/s进入时系统能稳定完成100/s吗？ | 理想饱和吞吐约40/2=20/s，所以每秒约80项需要拒绝或积压；无限队列不是容量。 |
+| R1/R2都在2线程池运行，2队列已放R3/R4，R5 改 CallerRunsPolicy 后怎样？ | R5 可能在提交线程执行；它绕开 worker/queue 的隔离，若提交者为付款路径线程则有传播风险。 |
+| 异步回调刚因取消完成，但 worker仍在执行，释放 Semaphore 安全吗？ | 不安全。该 worker 仍占真实资源，必须等真实占用终止并确保恰好释放一次，实验已验证这个区别。 |
+| 100/s主失败，备用20/s且无本地缓存，全量切备用？ | 至少80/s不能被持续处理，需按容量准入并显式降级/失败；备用也有独立限时，不能无限排队。 |
+| 改成 CB(Fallback(call))，缓存总命中，CB 失败率会真实吗？ | 若 fallback 返回普通成功且未分类，观察不到原始错误；应分离原尝试与降级指标，明确装饰顺序。 |
+| breaker 关闭了但核心接口仍失败，先看什么？ | 查看本实例实际准入、连接/队列、实际依赖结果和真实在途占用；关闭仅表示反馈状态允许，不证明容量/网络健康。 |
+
+## 11. 面试前速记
+
+- Deadline 管整个时间预算；每一段等待、退避、fallback 都消耗它；Timeout 不等于未执行。
+- Retry 先判断瞬时/重复安全，再计算实际剩余、次数、额外流量；多层按乘法放大；Jitter 不替代限额。
+- CB 以完成样本反馈控制新调用，窗口不等于并发；CLOSED/OPEN/HALF_OPEN，失败和慢是独立标签。
+- Bulkhead 隔离真实许可/线程/连接/队列；总资源预算跨实例，取消完成不等于实际释放。
+- 组合顺序决定观察分母、总时限、许可释放；本地拒绝别污染远端失败率。
+- Fallback 有业务正确性和容量边界，付款 UNKNOWN 保留原身份；不要以第二个副作用换假成功。
+- 先看实际启动/完成/残留、队列年龄和最终业务状态，再调配置。
+
+## 12. 官方核验来源与版本边界
+
+核验日期：2026-12-31。Resilience4j 在线指南持续变化，不宣称本库锁定了某个依赖版本；示例均显式设置教学参数，生产接入需记录实际版本并按该版文档/测试确认。
+
+- [AWS Builders’ Library：Timeouts, retries, and backoff with jitter](https://aws.amazon.com/builders-library/timeouts-retries-and-backoff-with-jitter/)：工程机制、重试放大、超时与抖动，非统一客户端契约。
+- [gRPC Deadline 指南](https://grpc.io/docs/guides/deadlines/)：设置截止时间、传播与取消。
+- [RFC 9110 §10.2.3 Retry-After](https://www.rfc-editor.org/rfc/rfc9110.html#section-10.2.3)：HTTP 等待建议的秒数/日期语义。
+- [JDK21 HttpClient.Builder](https://docs.oracle.com/en/java/javase/21/docs/api/java.net.http/java/net/http/HttpClient.Builder.html)、[HttpRequest.Builder](https://docs.oracle.com/en/java/javase/21/docs/api/java.net.http/java/net/http/HttpRequest.Builder.html)：连接和请求超时边界。
+- [JDK21 Future](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/Future.html)、[CompletableFuture](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/CompletableFuture.html)：等待、取消与超时完成。
+- [JDK21 Semaphore](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/Semaphore.html)、[ThreadPoolExecutor](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/concurrent/ThreadPoolExecutor.html)：许可、队列、拒绝及线程池行为。
+- [JDK21 JDBC Statement](https://docs.oracle.com/en/java/javase/21/docs/api/java.sql/java/sql/Statement.html)、[Connection](https://docs.oracle.com/en/java/javase/21/docs/api/java.sql/java/sql/Connection.html)：查询超时与网络时限、驱动边界。
+- [Resilience4j Retry](https://resilience4j.readme.io/docs/retry)、[CircuitBreaker](https://resilience4j.readme.io/docs/circuitbreaker)、[Bulkhead](https://resilience4j.readme.io/docs/bulkhead)：尝试数、分类、窗口与状态、信号量及线程池配置。
+- [Resilience4j IntervalFunction 源代码](https://github.com/resilience4j/resilience4j/blob/master/resilience4j-core/src/main/java/io/github/resilience4j/core/IntervalFunction.java)：核对间隔函数从1起算和毫秒返回值（上游 master 查阅时的定义，非固定依赖版本承诺）。

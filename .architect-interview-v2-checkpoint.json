@@ -3,11 +3,11 @@
   "path": "05-微服务架构/04-弹性与稳定性/01-Timeout、Retry、Circuit-Breaker与Bulkhead.md",
   "base_commit_sha": "0f6082cdf1464c3a3f947bd903bc10340d651c44",
   "base_blob_sha": "4394cffc358690a41f9cd7ce67eae378f04d583f",
-  "draft_blob_sha": "b4867c242d237ed66f74fbf8b4e51b485b9e9226",
+  "draft_blob_sha": "d0f2b51b071a9ddfe832f082c3276bf329e20894",
   "run_token": "v2-1798680989684-kdp1qi350e",
   "lease_epoch": 47,
-  "checkpoint_seq": 4,
-  "previous_checkpoint_commit_sha": "9808f0e524c7cb39b628f372abad0fe3883da840",
+  "checkpoint_seq": 5,
+  "previous_checkpoint_commit_sha": "e8504c534a3bb1feb4fa3d07102a19a9474b73f1",
   "knowledge_units": [
     {
       "id": "U1",
@@ -52,13 +52,14 @@
     {
       "id": "U6",
       "title": "实验、面试、自测与全文验收",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "OpenJDK 21.0.13.1 Future timeout/cancel/真实许可及2+2独立池；Python 3.12.16预算、计数窗/慢阈值及半开模型，均退出0；Resilience4j/真实HTTP/JDBC/gRPC、集群及付款未跑并说明边界",
+        "逐节原主题覆盖：阶段、SLO、预算/取消、资格/退避/放大、状态/分类、真实资源、组合/降级/结算、指标及故障计划；6个带连续追问练习及13自测答案、速记；围栏成对、单H1及标题无重复、4个仓库引用存在、版本官方来源核验"
+      ]
     }
   ],
-  "pending_issues": [
-    "U6待实验与整章验收"
-  ],
-  "next_action": "U6：完成本地对照实验，面试练习、自测、来源和整章审核",
-  "final_review": "PENDING"
+  "pending_issues": [],
+  "next_action": "全部6个知识单元与整章 V2 通过；从默认分支最新HEAD原子发布并读回",
+  "final_review": "PASSED"
 }
