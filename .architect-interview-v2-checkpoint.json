@@ -1,0 +1,54 @@
+{
+  "quality_standard_id": "mechanism-scenario-v2",
+  "path": "05-微服务架构/04-弹性与稳定性/04-故障注入、Chaos-Engineering与恢复演练.md",
+  "base_commit_sha": "b4f875914807de13e9bc0e98fe8ae9a9aa0307fd",
+  "base_blob_sha": "e3335275835315a8af9c6f749a17f5f785bf626b",
+  "draft_blob_sha": "e3335275835315a8af9c6f749a17f5f785bf626b",
+  "run_token": "186ef3cb-accf-4eb4-ab69-4b67ef99150a",
+  "lease_epoch": 50,
+  "checkpoint_seq": 1,
+  "previous_checkpoint_commit_sha": null,
+  "knowledge_units": [
+    {
+      "id": "U1",
+      "title": "稳态指标、假设、对照与精确爆炸半径",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U2",
+      "title": "中止预算、独立控制面、TTL及AWS FIS语义",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U3",
+      "title": "延迟/超时与提交后丢响应：幂等实验及结果推演",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U4",
+      "title": "节点/AZ、消息、资源、凭证/DNS故障及恢复能力",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U5",
+      "title": "Game Day、RTO/RPO、数据对账与复盘闭环",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U6",
+      "title": "逐节面试追问、自测答案、版本来源与验收",
+      "status": "PENDING",
+      "checks": []
+    }
+  ],
+  "pending_issues": [
+    "U1-U6待复审整改和实验"
+  ],
+  "next_action": "先完成U1–U2（稳态、对照、范围、停止机制）",
+  "final_review": "PENDING"
+}
