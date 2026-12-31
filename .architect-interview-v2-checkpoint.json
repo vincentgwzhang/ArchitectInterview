@@ -3,11 +3,11 @@
   "path": "05-微服务架构/04-弹性与稳定性/05-多可用区、多区域与灾难恢复架构.md",
   "base_commit_sha": "f5ac0938d38391c6cfed11f92ae96a6a30db55ef",
   "base_blob_sha": "949dd15a4e7729c6710c42e1203b336b32bdad95",
-  "draft_blob_sha": "63553a756b2f22bb465a083259c0bd0cc658d4f0",
+  "draft_blob_sha": "d730ed20b8791fe90e1bed5ecc14e28166646d74",
   "run_token": "dc7edec4-96ca-4904-bde9-404cc68b4680",
   "lease_epoch": 51,
-  "checkpoint_seq": 4,
-  "previous_checkpoint_commit_sha": "8502dbfe09763d5466e85eca9db2c88e81adbf17",
+  "checkpoint_seq": 5,
+  "previous_checkpoint_commit_sha": "be80085ed5a71da5df337973e0401505bc4a03a4",
   "knowledge_units": [
     {
       "id": "U1",
@@ -52,13 +52,14 @@
     {
       "id": "U6",
       "title": "灾备验收、决策记录、连续面试、自测及官方来源",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "具体决策记录、阶段性RTO/RPO与演练/验收停点；ID级对账Python实际通过；连续面试及14道完整自测、官方版本和边界全文检查",
+        "全文逐节审查：16个原章节主题重新组织为11节，原12项扫雷点及5个面试主题保留；5个Python块实际运行成功，JSON合法、相对链接2条存在、围栏与标题无误，版本与未运行说明明确。"
+      ]
     }
   ],
-  "pending_issues": [
-    "U6 待整改与整章验收（演练、面试、自测与来源）"
-  ],
-  "next_action": "下一步：完成演练、问题、答案、来源，核验全文后发布",
-  "final_review": "PENDING"
+  "pending_issues": [],
+  "next_action": "整章通过V2，待默认分支原子发布及远端核验",
+  "final_review": "PASSED"
 }
