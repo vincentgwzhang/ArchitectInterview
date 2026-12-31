@@ -1,0 +1,54 @@
+{
+  "quality_standard_id": "mechanism-scenario-v2",
+  "path": "05-微服务架构/04-弹性与稳定性/02-Rate-Limiting、Load-Shedding与Backpressure.md",
+  "base_commit_sha": "e7b850d3bf44c7d2ba44127240823e30d9c180c5",
+  "base_blob_sha": "840a32700ee15b7709348c6ac2f02a87cc6a8112",
+  "draft_blob_sha": "840a32700ee15b7709348c6ac2f02a87cc6a8112",
+  "run_token": "5ff3357b-555d-48af-beb8-20431e8ce088",
+  "lease_epoch": 48,
+  "checkpoint_seq": 1,
+  "previous_checkpoint_commit_sha": null,
+  "knowledge_units": [
+    {
+      "id": "U1",
+      "title": "控制维度、可信身份、加权成本、多级准入及HTTP拒绝契约",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U2",
+      "title": "固定/滚动窗口、令牌桶、漏桶的状态/算法/实现与并发",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U3",
+      "title": "分布式Redis原子扣减、故障不确定性、额度租约、多区域与降级",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U4",
+      "title": "负载丢弃、动态控制、优先级及公平",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U5",
+      "title": "背压、Reactive Streams信用、消息队列及恢复容量",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U6",
+      "title": "综合设计、实际实验、面试、自测与全文验收",
+      "status": "PENDING",
+      "checks": []
+    }
+  ],
+  "pending_issues": [
+    "U1-U6待复审整改和实验"
+  ],
+  "next_action": "先完成U1–U2：可信维度与拒绝契约、算法推演和并发实现",
+  "final_review": "PENDING"
+}
