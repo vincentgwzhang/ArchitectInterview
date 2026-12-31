@@ -3,11 +3,11 @@
   "path": "05-微服务架构/04-弹性与稳定性/02-Rate-Limiting、Load-Shedding与Backpressure.md",
   "base_commit_sha": "e7b850d3bf44c7d2ba44127240823e30d9c180c5",
   "base_blob_sha": "840a32700ee15b7709348c6ac2f02a87cc6a8112",
-  "draft_blob_sha": "0d5ba4c319cdb82fdfc177823b7b53043a6d3569",
+  "draft_blob_sha": "30dad9eac52e0dfa93bf1c5a72a5c74b3a00eaf8",
   "run_token": "5ff3357b-555d-48af-beb8-20431e8ce088",
   "lease_epoch": 48,
-  "checkpoint_seq": 2,
-  "previous_checkpoint_commit_sha": "1a3ab9233f54a4fc88667f69d5688da23662cf65",
+  "checkpoint_seq": 3,
+  "previous_checkpoint_commit_sha": "f0382997f56807749864f2a9dc5fc0f53e678560",
   "knowledge_units": [
     {
       "id": "U1",
@@ -28,14 +28,18 @@
     {
       "id": "U3",
       "title": "分布式Redis原子扣减、故障不确定性、额度租约、多区域与降级",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "本地4→6实例及集中、Redis7+ TIME/HMGET/HSET/EVAL/EVALSHA同槽/TTL/复制WAIT、超时未知与去重，额度租约1000/300及双发、区域和应急上界；官方Redis核验，脚本未在真实Redis运行"
+      ]
     },
     {
       "id": "U4",
       "title": "负载丢弃、动态控制、优先级及公平",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "DB 40/订单24容量及deadline，滞回状态9步/旧工作不撤销，五类舍弃契约与加权公平/欠额调度/借用边界"
+      ]
     },
     {
       "id": "U5",
@@ -51,8 +55,8 @@
     }
   ],
   "pending_issues": [
-    "U3-U6 待整改及实验"
+    "U5–U6 待整改及实验"
   ],
-  "next_action": "U3–U4：集中原子状态、额度租约/故障、过载动态控制及公平",
+  "next_action": "U5：Reactive demand、消息系统、队列恢复；U6：综合场景、实际实验、面试及验收",
   "final_review": "PENDING"
 }
