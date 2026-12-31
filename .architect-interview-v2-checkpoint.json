@@ -3,23 +3,27 @@
   "path": "05-微服务架构/04-弹性与稳定性/02-Rate-Limiting、Load-Shedding与Backpressure.md",
   "base_commit_sha": "e7b850d3bf44c7d2ba44127240823e30d9c180c5",
   "base_blob_sha": "840a32700ee15b7709348c6ac2f02a87cc6a8112",
-  "draft_blob_sha": "840a32700ee15b7709348c6ac2f02a87cc6a8112",
+  "draft_blob_sha": "0d5ba4c319cdb82fdfc177823b7b53043a6d3569",
   "run_token": "5ff3357b-555d-48af-beb8-20431e8ce088",
   "lease_epoch": 48,
-  "checkpoint_seq": 1,
-  "previous_checkpoint_commit_sha": null,
+  "checkpoint_seq": 2,
+  "previous_checkpoint_commit_sha": "1a3ab9233f54a4fc88667f69d5688da23662cf65",
   "knowledge_units": [
     {
       "id": "U1",
       "title": "控制维度、可信身份、加权成本、多级准入及HTTP拒绝契约",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "L=λW及40/2容量反例，可信身份、加权成本与多级扣减/业务结算、429/503/202契约；RFC6585/9110核验"
+      ]
     },
     {
       "id": "U2",
       "title": "固定/滚动窗口、令牌桶、漏桶的状态/算法/实现与并发",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "固定窗口59.9/60.1，精确日志加权边界，滑动计数误差，100桶/20每秒逐步、竞态/TTL/时钟、漏桶整形及虚拟排程具体时序"
+      ]
     },
     {
       "id": "U3",
@@ -47,8 +51,8 @@
     }
   ],
   "pending_issues": [
-    "U1-U6待复审整改和实验"
+    "U3-U6 待整改及实验"
   ],
-  "next_action": "先完成U1–U2：可信维度与拒绝契约、算法推演和并发实现",
+  "next_action": "U3–U4：集中原子状态、额度租约/故障、过载动态控制及公平",
   "final_review": "PENDING"
 }
