@@ -3,23 +3,27 @@
   "path": "05-微服务架构/04-弹性与稳定性/03-健康检查、优雅启动、优雅关闭与滚动发布.md",
   "base_commit_sha": "afe46baa4db4d9bd5fb468e9544f0c208d09490e",
   "base_blob_sha": "70af1772d8bb12fce06cdd107a163fbf65df9e00",
-  "draft_blob_sha": "70af1772d8bb12fce06cdd107a163fbf65df9e00",
+  "draft_blob_sha": "6fd18da9b6eb406a257892442769defabe34b8ed",
   "run_token": "f210c5cc-80ba-45d2-ab17-b77bb9ed78f4",
   "lease_epoch": 49,
-  "checkpoint_seq": 1,
-  "previous_checkpoint_commit_sha": null,
+  "checkpoint_seq": 2,
+  "previous_checkpoint_commit_sha": "f6292aed78eae2df9ee00f2e233095f4862e82b3",
   "knowledge_units": [
     {
       "id": "U1",
       "title": "探针状态、阈值与端点传播",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "核验 Kubernetes 探针字段/EndpointSlice 条件与 HTTP/TCP/exec/gRPC 行为；Python 3.12.16 探针连续阈值实验两组断言通过；共享依赖与过载反例"
+      ]
     },
     {
       "id": "U2",
       "title": "优雅启动：初始化、预热、依赖与消费者",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "核验 Spring Boot 3.5 Actuator health groups；具体初始化状态、连接容量、异步预热与消费启动；未实跑 Spring Boot 或 Kubernetes"
+      ]
     },
     {
       "id": "U3",
@@ -47,8 +51,8 @@
     }
   ],
   "pending_issues": [
-    "U1-U6待复审整改和实验"
+    "U3–U6 待整改及实验"
   ],
-  "next_action": "先完成U1–U2：探针与启动",
+  "next_action": "U3–U4 终止时序、准入屏障、消费与恢复",
   "final_review": "PENDING"
 }
