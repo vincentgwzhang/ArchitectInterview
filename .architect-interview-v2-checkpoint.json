@@ -3,11 +3,11 @@
   "path": "05-微服务架构/04-弹性与稳定性/03-健康检查、优雅启动、优雅关闭与滚动发布.md",
   "base_commit_sha": "afe46baa4db4d9bd5fb468e9544f0c208d09490e",
   "base_blob_sha": "70af1772d8bb12fce06cdd107a163fbf65df9e00",
-  "draft_blob_sha": "57fb88dc22c2be5c91beaa6fe76a439ecb12f073",
+  "draft_blob_sha": "67de174e5024b7132043be0615511789af831bc3",
   "run_token": "f210c5cc-80ba-45d2-ab17-b77bb9ed78f4",
   "lease_epoch": 49,
-  "checkpoint_seq": 4,
-  "previous_checkpoint_commit_sha": "11f25881c8516cbebde22130de5feb700ca8a190",
+  "checkpoint_seq": 5,
+  "previous_checkpoint_commit_sha": "14b4fd8e1205525babf6e967b19b3fcb300f6892",
   "knowledge_units": [
     {
       "id": "U1",
@@ -52,13 +52,13 @@
     {
       "id": "U6",
       "title": "排障验收、连续面试练习、自测及版本来源",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "逐节检查全部旧主题覆盖、5组面试连续追问与14题自测答案；实际12对代码围栏、5条仓库相对路径均通过检查，官方链接实查；重新从最终稿抽取3个 Python 代码块执行，全部断言通过；未运行外部框架/集群/CLI，明确标注"
+      ]
     }
   ],
-  "pending_issues": [
-    "U6 待完整面试与验收；全文链接与示例检查"
-  ],
-  "next_action": "U6 排障、面试、自测、来源和整章检查",
-  "final_review": "PENDING"
+  "pending_issues": [],
+  "next_action": "整章通过；按默认分支最新 HEAD 原子发布正文与进度并清 active",
+  "final_review": "PASSED"
 }
