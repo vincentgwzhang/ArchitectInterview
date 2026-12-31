@@ -2525,16 +2525,7 @@
       "07-AWS云架构/08-成本优化与FinOps/04-Spot、Savings-Plans、Reserved-Instances的组合策略.md",
       "07-AWS云架构/08-成本优化与FinOps/05-单位经济成本、成本异常检测与FinOps文化.md"
     ],
-    "active": {
-      "path": "05-微服务架构/04-弹性与稳定性/03-健康检查、优雅启动、优雅关闭与滚动发布.md",
-      "base_commit_sha": "afe46baa4db4d9bd5fb468e9544f0c208d09490e",
-      "base_blob_sha": "70af1772d8bb12fce06cdd107a163fbf65df9e00",
-      "wip_branch": "architect-interview/v2-wip/ca78e6527eb9fade",
-      "run_token": "f210c5cc-80ba-45d2-ab17-b77bb9ed78f4",
-      "lease_epoch": 49,
-      "lease_until": "2026-12-31T11:59:45.085Z",
-      "last_checkpoint_commit_sha": "65775349b5e1e3dc4665f8f23f85c4cc84d59d0a"
-    },
+    "active": null,
     "lease_epoch": 49,
     "lease_duration_seconds": 900,
     "lease_renew_interval_seconds": 300,
@@ -3906,6 +3897,32 @@
         ],
         "commit_sha": null,
         "checkpoint_commit_sha": "4e92c925385780406585af37f348673fe7cfc269"
+      },
+      "05-微服务架构/04-弹性与稳定性/03-健康检查、优雅启动、优雅关闭与滚动发布.md": {
+        "path": "05-微服务架构/04-弹性与稳定性/03-健康检查、优雅启动、优雅关闭与滚动发布.md",
+        "status": "REWRITTEN",
+        "quality_standard_id": "mechanism-scenario-v2",
+        "reviewed_at": "2026-12-31T11:45:23.098Z",
+        "base_blob_sha": "70af1772d8bb12fce06cdd107a163fbf65df9e00",
+        "content_blob_sha": "67de174e5024b7132043be0615511789af831bc3",
+        "coverage": [
+          "探针状态、阈值与端点传播",
+          "优雅启动：初始化、预热、依赖与消费者",
+          "优雅关闭：终止时序、信号、原子准入与 HTTP 排空",
+          "消费进度、长任务恢复、资源关闭与预算",
+          "滚动发布：可用副本、容量、调度、PDB 与兼容",
+          "排障验收、连续面试练习、自测及版本来源"
+        ],
+        "checks": [
+          "核验 Kubernetes 探针字段/EndpointSlice 条件与 HTTP/TCP/exec/gRPC 行为；Python 3.12.16 探针连续阈值实验两组断言通过；共享依赖与过载反例",
+          "核验 Spring Boot 3.5 Actuator health groups；具体初始化状态、连接容量、异步预热与消费启动；未实跑 Spring Boot 或 Kubernetes",
+          "核验 Kubernetes 普通终止流程、Spring Boot 3.5 graceful shutdown；删除/路由异步时序与协议排空；Python 3.12.16 两线程 Gate 实验通过（重复关门、拒绝、超时、排空），未运行真实集群/HTTP 框架",
+          "核验 Kafka 4.0 Consumer API、pause/poll/commit/wakeup；连续提交、空洞、失权、长 Job 恢复、60s 总预算/异常变体逐步推演",
+          "核验 Deployment rounding/minReadySeconds/progressDeadlineSeconds/terminating 及 PDB Eviction 边界；Python 3.12.16 七阶段计数、取整、冷容量、连接预算断言通过；事件/API/DB、session/Job、回滚兼容推演",
+          "逐节检查全部旧主题覆盖、5组面试连续追问与14题自测答案；实际12对代码围栏、5条仓库相对路径均通过检查，官方链接实查；重新从最终稿抽取3个 Python 代码块执行，全部断言通过；未运行外部框架/集群/CLI，明确标注"
+        ],
+        "commit_sha": null,
+        "checkpoint_commit_sha": "65775349b5e1e3dc4665f8f23f85c4cc84d59d0a"
       }
     },
     "checkpoint_protocol": {
