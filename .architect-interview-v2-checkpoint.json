@@ -3,11 +3,11 @@
   "path": "05-微服务架构/04-弹性与稳定性/05-多可用区、多区域与灾难恢复架构.md",
   "base_commit_sha": "f5ac0938d38391c6cfed11f92ae96a6a30db55ef",
   "base_blob_sha": "949dd15a4e7729c6710c42e1203b336b32bdad95",
-  "draft_blob_sha": "83fcbd83352c04e8f6d0d2c89fb886a95267cc6c",
+  "draft_blob_sha": "9c9ee82f983ecbcad27e899df9b9fb8c341082b8",
   "run_token": "dc7edec4-96ca-4904-bde9-404cc68b4680",
   "lease_epoch": 51,
-  "checkpoint_seq": 2,
-  "previous_checkpoint_commit_sha": "6695b8e4958eed3cfa3b71824ffeac40efd0d8f9",
+  "checkpoint_seq": 3,
+  "previous_checkpoint_commit_sha": "1dd197f746776a686ba350d9e572fc0f5cd8b844",
   "knowledge_units": [
     {
       "id": "U1",
@@ -28,14 +28,18 @@
     {
       "id": "U3",
       "title": "复制确认、日志位置、数据一致恢复及冲突",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "PostgreSQL 18 synchronous_commit、FIRST/ANY、LSN/可见与持久、跨存储一致恢复；LSN虚拟日志断言实际通过；SQL未连库"
+      ]
     },
     {
       "id": "U4",
       "title": "全局路由、Home Region、Epoch/Fencing与多活",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "DNS TTL/连接时序、Route53故障记录配置、Session与权限、Home Region/escrow/LWW反例；SQLite原子fencing与幂等模型断言实际通过"
+      ]
     },
     {
       "id": "U5",
@@ -51,8 +55,8 @@
     }
   ],
   "pending_issues": [
-    "U3–U6 待整改与整章验收"
+    "U5–U6 待整改与整章验收（Failover/Failback/Backup/PITR与演练/面试）"
   ],
-  "next_action": "下一步：复制确认、LSN/切点、多活路由与数据所有权",
+  "next_action": "下一步：恢复状态机、备份/PITR、完整验收",
   "final_review": "PENDING"
 }
