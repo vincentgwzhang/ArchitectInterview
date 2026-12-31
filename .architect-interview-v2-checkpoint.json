@@ -3,23 +3,27 @@
   "path": "05-微服务架构/04-弹性与稳定性/01-Timeout、Retry、Circuit-Breaker与Bulkhead.md",
   "base_commit_sha": "0f6082cdf1464c3a3f947bd903bc10340d651c44",
   "base_blob_sha": "4394cffc358690a41f9cd7ce67eae378f04d583f",
-  "draft_blob_sha": "4394cffc358690a41f9cd7ce67eae378f04d583f",
+  "draft_blob_sha": "c17aeb181c7539eeabd069ea2a5ed0033ed2842a",
   "run_token": "v2-1798680989684-kdp1qi350e",
   "lease_epoch": 47,
-  "checkpoint_seq": 1,
-  "previous_checkpoint_commit_sha": null,
+  "checkpoint_seq": 2,
+  "previous_checkpoint_commit_sha": "50c55bf142880d8ab581d6297e6f95279aaa4dec",
   "knowledge_units": [
     {
       "id": "U1",
       "title": "故障传播、Timeout阶段与端到端Deadline、取消/未知结果",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "分离调用阶段、SLO与资源反馈；JDK21 Future/HttpRequest及gRPC deadline文档；1000ms时序含实际剩余与取消边界"
+      ]
     },
     {
       "id": "U2",
       "title": "Retry资格、退避抖动、总预算与放大",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "Retry-After与错误资格、全抖动、480ms上界/300ms反例、27/64倍及窗口/令牌补充、R4j maxAttempts契约核验"
+      ]
     },
     {
       "id": "U3",
@@ -47,8 +51,8 @@
     }
   ],
   "pending_issues": [
-    "原文已通读，U1-U6待整改及实验"
+    "U3-U6待整改及实验"
   ],
-  "next_action": "U1-U2：故障传播、Deadline与Retry预算",
+  "next_action": "U3-U4：窗口/熔断状态、真实资源隔离",
   "final_review": "PENDING"
 }
