@@ -3,23 +3,23 @@
   "path": "05-微服务架构/05-服务治理与可观测性/03-Service-Mesh、Sidecar与零信任通信.md",
   "base_commit_sha": "cf27b5e050f5db9b9c5b09f7e272c8612463fd73",
   "base_blob_sha": "8b5a44e940818b1cf2be4ba2a414f06501b9f4e2",
-  "draft_blob_sha": "8b5a44e940818b1cf2be4ba2a414f06501b9f4e2",
+  "draft_blob_sha": "6721271f197a8a3bb35236ec2fb7678eee0517c7",
   "run_token": "afb717ef4dbf47f2ad5156187baead1ae042",
   "lease_epoch": 54,
-  "checkpoint_seq": 1,
-  "previous_checkpoint_commit_sha": null,
+  "checkpoint_seq": 2,
+  "previous_checkpoint_commit_sha": "e08724b8b9a808bfb49cf24b6609cb99a447679e",
   "knowledge_units": [
     {
       "id": "U1",
       "title": "请求路径、捕获、xDS 与 Ambient",
-      "status": "PENDING",
-      "checks": "尚未复审通过"
+      "status": "COMPLETED",
+      "checks": "Service/Pod/Endpoint、典型三个连接、捕获、协议与注入、xDS v3 ACK/NACK和两代理版本时序、Ambient ztunnel/waypoint路径；官方文档核验，CLI未运行"
     },
     {
       "id": "U2",
       "title": "mTLS、身份、TLS 证书轮换",
-      "status": "PENDING",
-      "checks": "尚未复审通过"
+      "status": "COMPLETED",
+      "checks": "TLS1.3双向身份、CSR/SDS、SA/SPIFEE映射、续期/时钟/长连接/根轮换演绎；OpenSSL 3.5.10 实际链校验 A成功/B失败/A+B成功、URI SAN一致"
     },
     {
       "id": "U3",
@@ -47,13 +47,11 @@
     }
   ],
   "pending_issues": [
-    "U1",
-    "U2",
     "U3",
     "U4",
     "U5",
     "U6"
   ],
-  "next_action": "先改写U1/U2：实际捕获与xDS、身份签发/TLS和轮换推演。",
+  "next_action": "U3/U4：原位改写授权策略及网络/业务层、具体分流与重试、连接和遥测。",
   "final_review": "PENDING"
 }

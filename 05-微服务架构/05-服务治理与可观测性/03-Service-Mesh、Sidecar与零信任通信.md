@@ -1,50 +1,207 @@
 # 03. Service Mesh、Sidecar 与零信任通信
 
-> 本章讨论如何把服务通信治理做成可运营的平台，而不是把安装代理当作安全完成。案例均为虚构教学场景。版本核验日期为 2026-12-12：Istio 文档当日显示 v1.32；Kubernetes 原生 Sidecar 生命周期需与实际集群版本核对。本文不提供已运行的部署配置，也不声明固定性能开销。
+> 学习目标：从一次实际的 TCP/HTTP 调用出发，能指出代理如何得到目标地址和身份、在哪个阶段决定放行，如何验证版本路由、证书轮换、失败和 Pod 停机；最后能够依据证据选择 Sidecar、Ambient 或不使用 Mesh。以下案例、地址、时钟、成本参数都是教学假设。产品配置以 Istio 1.32（2027-01-01 核验的文档系列）、Envoy xDS v3、Kubernetes 1.33+ 原生 Sidecar 为边界，不代表所有网格都支持相同功能。
 
-## 一、Service Mesh 解决什么问题
+## 一、从一次请求理解 Service Mesh
 
-服务网格（Service Mesh）把部分通信能力移到应用之外：工作负载身份、双向 TLS、流量路由、连接管理和遥测。工作负载（Workload）是运行服务代码的实例或实例集合；身份应跟随运行主体，而不是跟随会变化的 IP。
+### 1.1 Mesh 和 Gateway 到底分别管理什么
 
-假设一个平台同时运行 Java、Go 和 Python 服务。若每种语言分别实现证书更新、重试和访问日志，策略容易漂移。网格可以统一执行这些通信规则，但不能判断“这个用户是否有权退款”“这笔扣款是否已经完成”。前者是业务授权，后者是业务状态与幂等，仍需应用和数据库保证。
+Service Mesh 是应用之外的通信中间层（Infrastructure Layer），而不是一个所有请求都必须经过的中央服务器。工作负载（Workload）是运行服务代码的实例或实例集合。它的身份应随运行主体而非 IP 变化。数据平面（Data Plane）负责在实际连接/请求路径中转发、加密、拒绝及记录；控制平面（Control Plane）负责观察服务发现、身份和期望配置，并编译、分发给数据面。Istio 的控制面是 istiod，经典数据面代理是 Envoy。其他产品的架构和 API 不一定相同。
 
-数据平面（Data Plane）是实际接收、转发和拒绝流量的代理集合；控制平面（Control Plane）把服务发现、身份与声明式策略转换成代理配置。一次请求通常在数据平面执行，控制平面不必同步参与每次转发。因此控制平面失联与数据平面代理故障的影响不同：前者可能暂时使用缓存配置，后者直接影响请求路径；新实例发现、配置更新及证书续期则可能在控制平面失联后逐渐受损。
+假设 Java order、Go inventory、Python report 三个服务都需要 mTLS、超时、服务发现。逐语言 SDK 方案需要分别适配 TLS 密钥、升级、重试语义；网格可以把传输规则通过代理统一，但依旧不能替代业务事务、对象级权限和客户端的一致错误契约。API Gateway 一般承担系统外部入口、用户认证与快慢客户端适配；Service Mesh 管理服务间（East-West）连接，也可提供入口/出口网关。两者不互斥，也不是每次内部调用都要经公共入口转发。
 
-API Gateway 主要管理系统入口，如外部认证、配额和接口生命周期；Mesh 主要管理内部服务间通信。两者可共存，但若重复配置超时和重试，会产生叠加风险。网络插件的连通性策略、语言客户端库和应用自身 TLS 也能解决部分需求，并非所有系统都需要网格。
+设本章统一教学环境：
 
-## 二、一次请求究竟如何经过网格
-
-### 2.1 Sidecar 的执行路径
-
-Sidecar 是与应用共同部署的辅助代理。在 Kubernetes 中通常每个参与网格的 Pod 有一个代理，而不是每个业务容器都必须单独放一个。典型调用从应用的出站连接进入本地代理，代理选择目标实例并建立安全连接，到目标代理再交给目标应用。入口和出口也可能经过专用网关。
-
-流量捕获（Port Capture）通过网络重定向等机制把连接送给代理；具体实现可由初始化容器、CNI 或产品机制承担。透明捕获不代表没有例外：排除端口、特权容器、主机网络、UDP、应用自带加密和不同协议都可能改变覆盖范围。必须按所选版本验证支持矩阵，不能把“HTTP 已接管”推广成“所有通信都受保护”。
-
-代理可以对 HTTP 方法、路由、状态码做七层（Layer 7）处理；对只看连接和字节流的四层（Layer 4）代理，无法自然知道订单接口是否成功。应用自己端到端加密且代理不能解密时，也不能期待代理按 HTTP 路径授权。协议识别错误可能让请求级策略不生效，应检查协议声明与实际监听器配置。
-
-### 2.2 Ambient 与节点代理
-
-节点级代理把部分能力从每个 Pod 移到节点，减少逐 Pod 注入与升级的负担，但共享组件的资源争用和故障半径也随之改变。Istio Ambient 将基础四层安全通路与可选的七层 Waypoint 代理分开：只需要连接级身份和加密时可以不用七层处理，需要 HTTP 授权、路由等能力时再引入对应组件。
-
-不能把 Ambient 简化成“去掉 Sidecar，功能全部一样”。要分别确认协议、跨集群、扩展过滤器、出口路径和升级兼容性；不同产品的节点模式也不是 Istio 模式的同义词。
-
-| 选择 | 有利条件 | 必须承担的代价 |
+| 对象 | Namespace / 标签 | 实际地址或身份 |
 |---|---|---|
-| 应用库/应用 TLS | 服务少、语言集中、已有成熟 SDK | 每种语言的治理、证书与升级责任分散 |
-| Sidecar Mesh | 需要逐工作负载隔离及成熟七层能力 | 每 Pod 资源、注入和生命周期协调 |
-| 节点基础代理加按需七层代理 | 希望解耦应用与代理生命周期，需求可分层 | 共享组件容量、路径变化和功能兼容验证 |
+| order Pod O1 | shop / app=order | 10.1.1.11；ServiceAccount order |
+| inventory Service | shop / app=inventory 选择器 | DNS inventory.shop.svc.cluster.local；ClusterIP 10.96.0.20，port 80 -> targetPort 8080 |
+| inventory Pod I1、I2 | shop / app=inventory, version=v1 | 10.1.2.21:8080、10.1.2.22:8080；ServiceAccount inventory |
+| inventory Pod I3 | shop / app=inventory, version=v2 | 10.1.3.23:8080；同 inventory 身份 |
+| report Pod R1 | shop / app=report | 10.1.1.12；ServiceAccount report |
+| istiod | istio-system | xDS、签发与分发配置，信任域 cluster.local |
 
-选择应围绕实际功能及运维能力，而不是代理数量。节点代理不自动意味着所有场景更快、更便宜或更安全，必须用本系统负载测量。
+Service 是逻辑稳定名称/IP，EndpointSlice（由 Kubernetes 维护的端点列表）记录匹配的实例地址、端口、就绪状态等；Deployment 控制实例模板与副本。ServiceAccount 是工作负载在 Kubernetes 中的身份主体，而不是某个 Pod 的 IP。
 
-## 三、零信任通信：认证、授权与业务权限分层
+### 1.2 Sidecar 的实际路径：三个独立连接，不是一条端到端 TLS
 
-### 3.1 mTLS 如何建立身份
+假设 O1 发 HTTP GET /stock/A，复用前没有现存连接，两端均已注入代理、Service 端口协议为 HTTP、所有端点就绪。典型 Sidecar REDIRECT 模式：
 
-双向 TLS（Mutual TLS，mTLS）让通信两端都验证对方证书，并为传输提供机密性和完整性。证书把身份与公钥绑定，证书签发机构（Certificate Authority，CA）构成信任根的一部分；私钥持有者通过握手证明自己拥有对应密钥。仅加密却不验证身份，不能防止连到错误服务。
+~~~text
+应用 O1 (10.1.1.11)      源 Envoy              目标 Envoy I2       inventory 应用
+ connect(10.96.0.20:80) → outbound listener   mTLS TCP to I2:8080 → local:8080
+      HTTP plaintext     选 v1/I2；建 TLS       inbound filter       GET /stock/A
+      HTTP response  ←    解密/记录    ←       加密响应         ← 200 stock=17
+                    istiod --xDS/SDS等配置-->（控制通路，非请求转发）
+~~~
 
-在工作负载身份系统中，实例先用受信的启动凭据证明自己，取得短期证书，代理使用该证书通信并在到期前轮换。身份可能映射到 Kubernetes ServiceAccount，因此把许多不同权限服务共用一个 ServiceAccount，会削弱授权区分。身份命名、信任域和跨集群映射应作为安全设计的一部分。
+应用先通过 DNS（假设标准 Kubernetes DNS）解析 Service；connect 的原目标是 ClusterIP 和 service port。在 Linux Pod 网络命名空间，入站/出站重定向规则把纳入捕获的 TCP 流量送到 Envoy listener（Istio 典型出站 15001、入站 15006，具体模式以有效配置为准）。代理识别原始目的地址，HTTP connection manager 解析请求，按 Host/:authority、path、method、header 等找路由，选择 upstream cluster，再从健康 endpoint 中挑 I2。代理自己的连接必须排除重复捕获，否则会形成环；Istio CNI 或 init container 可以负责设置规则；CNI 不是为每次 HTTP 请求执行路由的中央组件。
 
-证书短期化缩短泄露窗口，但不等于立即撤销所有已建立连接。证书过期、续期失败、时钟偏差、根证书不一致和长连接生命周期都要测试。根轮换一般需要新旧信任重叠、逐步换证、验证后再撤旧根，直接同时替换容易造成全网握手失败。私钥、CA 和身份签发权限是高价值资产，控制平面被攻破可能影响整个信任域。
+原应用 TCP 与代理到代理的 TCP 不是同一 TLS 会话；目标代理终止 mTLS，通常向同 Pod 的应用转发明文。Pod 内应用与代理共享网络命名空间。若要求连应用进程之间也不可见明文，可以由应用自身端到端加密，但代理不一定能再解析 HTTP。不能把链路加密等同于主机被攻陷时的内存保密。
+
+具体回想三个场景：
+
+| 改变条件 | 代理能做什么 | 结果 / 边界 |
+|---|---|---|
+| HTTP 请求在代理处可见 | 按路径/方法/头做 L7 授权、路由、单请求指标 | 两次 HTTP/2 stream 可以各自做路由，复用 upstream 连接 |
+| 应用直接发 HTTPS，代理只 TLS passthrough | 可处理 TCP 连接及可见 ClientHello SNI 等，不能读取加密 URI | 即使代理间再套 mTLS，也不能按 /admin 授权内层 HTTP |
+| 普通 TCP 自定义协议 | IP、端口、连接级规则；没有 HTTP method/status | 不能以 HTTP 403 表达每种拒绝，常见为关闭连接 |
+| UDP、hostNetwork、排除端口、特权容器、loopback 等 | 是否捕获取决于产品/模式及端口；同 Pod 本地路径非独立安全域 | 仅测试 Service DNS 不足以证明所有管理端口受保护 |
+
+若新建 Pod 打上注入标签，它不是立刻自动变成已注入的存量 Pod：Mutating Admission Webhook 在 Pod 创建阶段修改 PodSpec，添加 istio-proxy、启动参数、必要的卷及捕获配置（若使用 CNI，捕获实现不同）。改变 namespace 注入标签后须重新创建原 Pod 才能改变其模板；先核验 revision、生成的 PodSpec、代理 readiness 和实际抓取流量。Istio Sidecar 还有名为 Sidecar 的配置 CRD，用于限制代理可见的服务配置/监听器等；它不是注入容器本身，更不是安全 ACL。应用仍可能通过直接地址或其他出口访问，不能把配置裁剪当作隔离。
+
+### 1.3 xDS：控制面如何使路由真正生效
+
+Envoy 通过 xDS（发现协议集合）得到动态配置。以下是 Sidecar 模式的概念映射，非固定生成 JSON：
+
+| 发现资源 | 负责状态 | 本例 |
+|---|---|---|
+| LDS Listener | 监听地址、端口、Filter Chain | outbound 15001 上捕获 TCP/HTTP |
+| RDS RouteConfiguration | 虚拟主机、匹配、目标 cluster/权重 | host inventory；GET /stock -> v1 |
+| CDS Cluster | 上游连接、负载均衡、TLS、熔断 | outbound\|80\|v1\|inventory.shop.svc.cluster.local |
+| EDS ClusterLoadAssignment | upstream 的具体 endpoint、健康/权重 | I1、I2 的 IP:8080 |
+| SDS Secret | 动态密钥证书与信任材料 | order 私钥、证书、CA bundle |
+
+Istiod 观察 Service、EndpointSlice、VirtualService、DestinationRule 和安全规则等，将其转换成代理的配置；代理使用 gRPC discovery stream（常用 ADS 聚合多个资源类型）接收。SDS 的工作负载证书典型由 Pod 内 agent 提供，不是每个业务请求直接向 CA 查询。对 State-of-the-World xDS 来说，一种资源类型的响应带 version_info、nonce；代理回传 nonce 与已接受版本、若拒绝则带 error_detail。Delta xDS 订阅与资源版本表示不同，不能把 SotW 的 version 字段规则机械套给它。
+
+教学推演，初始两源代理 P1/P2 的 EDS cluster 版本 X1 都含 I1/I2；RDS 都指 v1。I2 被替换为 I4(10.1.2.24)，期望 X2=[I1,I4]：
+
+| 时刻 | istiod / P1 | P2 | 结果 |
+|---|---|---|---|
+| t0 | X1 | X1 | 两者均可能选 I2 |
+| t1 | watch 收到 EndpointSlice 更新；发送 nonce=n2 的 X2 | 与控制面断连 | 没有跨代理瞬时原子更新 |
+| t2 | P1 ACK n2/version X2；假设配置已生效 | 仍用 X1 | P1 新选择可能到 I4，P2 仍可能尝试 I2 |
+| t3 | I2 已停止监听 | 仍选 I2 的请求 | connect failure 或超时；其他 I1 请求可能成功 |
+| t4 | P2 重连并接受最新配置 | X2 | 两者收敛（仍须验证连接池与新请求） |
+
+若 P1 NACK 某无效更新，它报告错误；这不保证整个配置批次未部分接受，也不保证所有其他资源都在 X1。即使 ACK 也只确认资源可接受/意图应用，不能证明 listener 已 ready、端点有响应或业务调用成功。不同类型资源版本独立，路由指向尚未可用的 cluster 可能产生短暂错误，需分阶段先准备目标，再发布路由；回滚同理。
+
+在隔离实验集群（以下命令未在本轮执行）可按顺序查：
+
+~~~sh
+kubectl get pod -n shop -l app=order -o wide
+kubectl get svc inventory -n shop -o yaml
+kubectl get endpointslice -n shop -l kubernetes.io/service-name=inventory -o wide
+istioctl proxy-status
+# 假设实际 Pod 名为 order-1（替换为 kubectl 得到的名字）
+istioctl proxy-config listeners order-1 -n shop
+istioctl proxy-config routes order-1 -n shop
+istioctl proxy-config clusters order-1 -n shop --fqdn inventory.shop.svc.cluster.local
+istioctl proxy-config endpoints order-1 -n shop --cluster 'outbound|80|v1|inventory.shop.svc.cluster.local'
+istioctl proxy-config secret order-1 -n shop
+~~~
+
+proxy-status 的 SYNCED 是最后下发配置已获 ACK；STALE 是发了更新未收到 ACK；缺席代理可能未连 istiod。结合实际 config、endpoint 状态和数据面测试，不把 SYNCED 当请求成功。头部 routing 匹配错误先看 route、无 endpoint 先看 selector/EDS，而非盲目增大重试。避免将含敏感材料的 proxy dump 发到公开渠道。
+
+### 1.4 Ambient：节点代理与 Waypoint 分层，而非删掉代理
+
+Istio Ambient 的 ztunnel 在每节点以 DaemonSet 运行，为节点上不同 Pod 的身份/网络命名空间执行 L4 安全与遥测；CNI 配合捕获，不代表所有流量穿过一个节点外部的中央进程。两个 ambient Pod 间的 TCP 被 HBONE（基于 HTTP CONNECT 的隧道）承载并使用 mTLS，ztunnel 持有与各工作负载身份相关的凭据；即使源/目标在同一节点亦执行路径策略。ztunnel 不解析应用 HTTP 头。
+
+~~~text
+O1 应用 -> 源 ztunnel == mTLS/HBONE == 目标 ztunnel -> I2 应用
+                         或按目标选择:
+             -> inventory Waypoint (Envoy L7) -> 目标 ztunnel -> I2
+~~~
+
+需要七层路由、HTTP 授权或请求指标时，为目标服务/工作负载部署并绑定 waypoint（独立于业务 Pod 的 Envoy）。Istio Ambient 1.32 的具体选择/绑定、入口网关及 sidecar 来源的 waypoint 路径功能有版本和配置边界；不能把只设置标签/创建 waypoint 等同于所有来源必经它。应验证直接 Pod IP、Service、网格外来源和 gateway 流量，并限制目标入站只接受预期路径（例如目标 L4 允许指定 waypoint 身份的规则，验证真实 principal）。在 waypoint 做原始调用者的 L7 授权，目标 ztunnel 的 peer 可能是 waypoint，不宜把所有跳的身份混在一起。Ambient 默认可接受来自非网格的明文，严格保护还需 PeerAuthentication STRICT 或要求认证身份的策略；仅启用 Ambient 并不能保证全路径强制认证。PeerAuthentication DISABLE 在 Ambient 不支持。
+
+选择时区分两种成本：Sidecar 的故障通常落在单 Pod 代理（共同配置错误仍可能全局），节点共享代理的故障可以影响整个节点上的入网 Pod，但升级可与业务生命周期解耦。Waypoint 是额外 hop、CPU、容量和故障域。不能断言 Ambient 总是快或便宜。第六节给具体数量推导。
+
+## 二、mTLS、证书、信任域和续期
+
+### 2.1 证书不是密码：双向认证发生在哪里
+
+普通服务器 TLS 客户端验证服务端证书（可信链、有效期、期望身份），协商会话密钥，使网络旁观者无法直接读明文/篡改不被发现。mTLS 增加服务端对客户端证书和私钥持有的证明。证书（公开的 X.509）含公钥、发行者、有效期和身份 SAN（Subject Alternative Name）；私钥必须保密。CA 签名将公钥与身份绑定。TLS 1.3 典型完整握手概念过程：
+
+~~~text
+O1 proxy -> ClientHello(支持算法、临时密钥份额)
+I2 proxy -> ServerHello（协商参数/临时密钥份额）
+            CertificateRequest + Certificate(chain, SAN)
+            CertificateVerify(用服务端私钥签握手 transcript), Finished
+O1       -> 验签、身份与有效期检查；发送自己的 Certificate
+            CertificateVerify(客户端私钥签名), Finished
+双方     -> 交换加密应用数据（对称会话密钥保护）
+~~~
+
+上图省略 TLS 1.3 加密握手消息的细节，不表示所有 TLS 版本或会话恢复都走相同消息序列。密钥协商与证书签名认证是不同操作；不是将私钥或每个 HTTP 请求送往 CA 加密。证书本身被复制而无私钥不能完成完整认证；CA 被错误信任、私钥泄露或没有验证期望的对端身份则不同。信任链有效不等于任意该 CA 签发的主体都是 intended inventory；客户端应验证对端服务允许的身份集合（Istio 自动关联服务的身份或明确 SAN 配置，检查生效值），否则可能连到错服务。
+
+### 2.2 从 ServiceAccount 到 SPIFFE 身份
+
+SPIFFE（Secure Production Identity Framework）定义可验证工作负载身份；SPIFFE ID 以 URI 表达，Istio 典型格式：
+
+~~~text
+order:     spiffe://cluster.local/ns/shop/sa/order
+inventory: spiffe://cluster.local/ns/shop/sa/inventory
+report:    spiffe://cluster.local/ns/shop/sa/report
+~~~
+
+授权策略的 source.principals 常用去掉 spiffe:// 的字符串（cluster.local/ns/shop/sa/order）；不是 Pod 名/IP/JWT sub。不同 trust domain 或集群是否共享身份、根证书及别名由配置决定，不能简单将跨集群同名账户视作同一信任主体。
+
+Istio Sidecar 典型签发流程：
+
+1. Pod 配置 serviceAccountName: order，挂载受限有效期和 audience 的 ServiceAccount Token（启动凭据）；不是 ServiceAccount 名字字符串即可证明身份。
+2. Pod 内的 agent 生成私钥、CSR（Certificate Signing Request，包含待签公钥及证明），带身份凭据向 istiod CA 服务提交请求。
+3. CA 核验 Token/映射主体，签发代表该工作负载身份的短期 X.509 证书；不能让请求者任意指定更高权限的 SAN。
+4. Envoy 经 SDS 从本地 agent 获取证书、私钥、信任材料，建立 mTLS；agent 在到期前刷新，数据面连接可在通常不重启应用情况下使用新凭据。
+5. 此过程失败时已有凭据仍可能有效；新实例没有旧凭据则不能建立受保护连接。对端认证不是调用 Kubernetes API 进行逐请求 TokenReview。
+
+假设 O1 被替换为 O2=10.1.1.50，仍使用 shop/order，合法签得新证书。inventory 的 workload 规则不须随 IP 更新。若 report 被错误赋予同一个 ServiceAccount order，即使 app=report、IP 不同，其有效身份也可通过 order 的规则；因此每项最小权限主体应单独 ServiceAccount，约束能创建 Pod/指定该账户的权限。反例：两个 order 副本同一身份是合理的角色粒度，但不能说明某个具体 Pod 的唯一性。
+
+### 2.3 续期、时钟、根轮换和长连接推演
+
+教学时间表（不使用厂商固定默认 TTL）：O1、I1 叶证书有效 08:00–20:00，agent 计划 14:00 更新；CA 13:55–21:00 不可用，代理与路由正常。假设双方校验证书的本地时钟同步，不做会话恢复。
+
+| 时刻 | 条件 | 新完整 mTLS 握手 |
+|---|---|---|
+| 12:00 | 双方证书有效 | 成功，连接 C 已建立 |
+| 14:30 | 续期失败，但旧证书未到期 | 新连接仍可成功 |
+| 16:00 | 新扩容 O2 无已签发证书 | 无法取得身份，受保护请求失败 |
+| 20:01 | 任一侧旧证书到期 | 新完整握手失败（已有 C 不一定立即断开） |
+| 21:00 | CA 恢复并签发，agent/Envoy 成功刷新 | 新握手恢复；验证所有实例 |
+
+TLS 证书有效期主要在认证时校验，不天然每个应用请求重新校验证书或立即撤销 C；TLS 会话恢复、连接最大寿命、代理更新是否 drain 会影响实际效果。若需迅速切断被授权主体，还需目标授权撤销、连接生命周期与主动排空/隔离措施。时钟快 5 分钟会令同一证书在本地看似提前过期；检查 NTP 与 notBefore/notAfter。不要通过禁用证书校验修时钟问题。
+
+根证书从 A -> B 轮换，假设客户端和服务端都用 A 签发的叶证书：
+
+| 阶段 | 验证端信任 bundle | 签发状态 | A/B 双方可互通？ |
+|---|---|---|---|
+| 0 | A | A | 是 |
+| 1 | A+B（先分发并确认全部必要端点） | 仍 A | 是 |
+| 2 | A+B | A/B 混合，逐步刷新叶证书 | 是，前提期望身份与链匹配 |
+| 3 | B | 全部已换 B、旧连接按需求排空 | 是 |
+| 错误顺序 | 一部分只 A，另一部分只 B | 混合 | 异根握手失败 |
+
+真实产品/CA 的根轮换流程可能需额外步骤和重启；双信任的概念计划不等于任意版本都支持在线替换。保护 CA 签发权限和私钥；泄露属于安全事件，可能需要加速撤销/隔离，不能默认继续信任被攻陷根。核验用短期证书余额、签发错误率、SDS 证书状态与双向探针；保留对旧客户端的有边界迁移计划而非全网明文降级。
+
+### 2.4 一个可在本地复现的 TLS 验证实验
+
+以下命令只生成临时教学证书和本地文件，不需要实际 Kubernetes。使用 OpenSSL 创建自签根 A、独立根 B、带 URI SAN 的 order 叶证书；验证链与实验身份信息。它只能验证 X.509 链和 SAN，不证明已实现真实 Istio 身份签发、TLS 双向握手或运行期策略。后文验证记录报告实际运行结果。
+
+~~~sh
+# 在新临时目录；退出后删除，不用于生产
+d=$(mktemp -d)
+(
+  cd "$d" || exit 1
+  openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj /CN=RootA \
+    -keyout a.key -out a.pem >/dev/null 2>&1
+  openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj /CN=RootB \
+    -keyout b.key -out b.pem >/dev/null 2>&1
+  openssl req -new -newkey rsa:2048 -nodes -subj /CN=order \
+    -keyout order.key -out order.csr >/dev/null 2>&1
+  printf 'subjectAltName=URI:spiffe://cluster.local/ns/shop/sa/order\nextendedKeyUsage=clientAuth,serverAuth\n' > ext.cnf
+  openssl x509 -req -in order.csr -CA a.pem -CAkey a.key -CAcreateserial \
+    -days 1 -extfile ext.cnf -out order.pem >/dev/null 2>&1
+  openssl verify -CAfile a.pem order.pem
+  openssl verify -CAfile b.pem order.pem || echo 'expected: untrusted issuer'
+  cat a.pem b.pem > bundle.pem
+  openssl verify -CAfile bundle.pem order.pem
+  openssl x509 -in order.pem -noout -ext subjectAltName
+)
+rm -rf "$d"
+~~~
+
+A -> OK、B -> verify error、A+B -> OK；输出 URI SAN 为 order。即使链校验通过也仍需按应用/网格期望的身份匹配，此处 openssl verify 默认不校验 SPIFFE URI 授权。使用另一个账户叶证书并由 A 签发，一样能通过链校验，但不应自动通过 order 的授权。
+
 
 ### 3.2 加密不代表有权访问
 
