@@ -3,23 +3,23 @@
   "path": "05-微服务架构/05-服务治理与可观测性/05-Golden-Signals、SLO-Dashboard与故障复盘.md",
   "base_commit_sha": "769fb6afe4cd94f939cd51dd4bda617b4af1d86a",
   "base_blob_sha": "750232cfe228201124481eab23b8cb03a1939661",
-  "draft_blob_sha": "750232cfe228201124481eab23b8cb03a1939661",
+  "draft_blob_sha": "b03d2173cf7625266a325166af52a86a3761e8e7",
   "run_token": "a1a5af72-754c-43f7-ba4f-144ccb3307f1",
   "lease_epoch": 56,
-  "checkpoint_seq": 1,
-  "previous_checkpoint_commit_sha": null,
+  "checkpoint_seq": 2,
+  "previous_checkpoint_commit_sha": "9572e771157f929f5b0a1b4764d514f9f11acbcc",
   "knowledge_units": [
     {
       "id": "U1",
       "title": "用户旅程、四黄金信号与可推演观测",
-      "status": "PENDING",
-      "checks": "尚未复审通过"
+      "status": "COMPLETED",
+      "checks": "用户边界、请求与操作区别、四信号反例、直方图与排队计算；Python 3.12.16实测，官方文档核验。"
     },
     {
       "id": "U2",
       "title": "SLI 契约、异步 cohort、窗口及错误预算计算",
-      "status": "PENDING",
-      "checks": "尚未复审通过"
+      "status": "COMPLETED",
+      "checks": "联合SLI、deadline cohort及迟到、重置、滚动窗和预算；Python三组cohort输出一致；算例逐项静态核对。"
     },
     {
       "id": "U3",
@@ -47,13 +47,11 @@
     }
   ],
   "pending_issues": [
-    "U1",
-    "U2",
     "U3",
     "U4",
     "U5",
     "U6"
   ],
-  "next_action": "先完成 U1、U2 核心观测与预算",
+  "next_action": "继续 U3多窗口告警及U4面板与响应链",
   "final_review": "PENDING"
 }
