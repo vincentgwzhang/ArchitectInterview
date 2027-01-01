@@ -1,82 +1,253 @@
 # 04. 服务目录、API 治理与依赖关系管理
 
-> 本章目标：能从一个服务找到负责人、运行位置、契约与恢复方式，能判断一次接口变更会影响谁，也能证明一个旧服务可以安全退役。案例均为虚构教学示例；核验日期为 2026-12-12。OpenAPI 讨论明确采用 3.1.1，目录示例为产品无关的组织自定义模型，不宣称是 Backstage 可直接导入的配置。
+> 学完本章，应能设计并查询服务目录的实体关系、推演同步事件乱序和失败、判断 API 变更能否发布、计算依赖影响范围并核验退役条件。所有业务数字、团队及版本均为虚构教学数据。OpenAPI 固定 3.1.1，AsyncAPI 固定 3.0.0；其他自定义规则不宣称为产品标准。
 
-## 一、服务目录：把“知道有这个服务”变成“能够负责地运营”
+## 一、服务目录：身份、关系与同步收敛（U1）
 
-### 1.1 目录不是运行时服务发现
+### 1.1 先区分三种对象，才能避免目录一上线就成为单点
 
-Service Catalog（服务目录）保存软件实体及责任、契约、运营元数据，供人和自动化系统发现与决策。Service Discovery（服务发现）回答当前有哪些可连接实例和地址。目录记录 order-service 的负责人及接口，发现系统则告诉客户端此刻应连接哪个实例；把目录不可用直接变成每次请求的阻塞依赖，通常没有必要。
+Service Catalog（服务目录）是关于软件实体及其关系的可查询元数据，例如谁负责某项能力、提供什么 API、依赖什么资源。它不同于 Service Discovery（服务发现），后者在请求或连接建立时寻找可用实例；也不同于只描述机器、账户等资源的资产清单（CMDB）。
 
-目录还不同于单纯的资产清单。资产清单知道某台机器存在，服务目录需要解释它承载什么业务、谁决策和处置、依赖哪些系统。一个服务可有多个仓库与部署实例，一个仓库也可产生多个服务，因此不能把 Repository URL 当作唯一服务身份。
+设订单系统中有如下对象：
 
-建议为服务设稳定的内部 ID，名称、仓库迁移和团队变更作为属性更新；环境、区域和版本是部署维度。例如 order-service 在测试与生产的实例不应被误当成两个完全无关的业务服务，否则影响分析和成本汇总会碎裂。另一方面，测试环境的健康不能代表生产环境健康，目录展示必须保留环境边界。
-
-### 1.2 最小元数据及其用途
-
-每个字段应有使用者和更新责任。只追求字段齐全，最终会得到无人使用、无人维护的表格。
-
-| 字段 | 必须回答的问题 | 常见错误与处理 |
+| 对象（稳定键） | 当前属性/关系 | 更新触发 |
 |---|---|---|
-| Owner、On-call | 谁维护契约、接受风险，事故通知谁 | 只写离职个人；应映射到有效团队及升级路径 |
-| Repository、Runtime | 源码在哪，运行什么语言/框架及版本 | 只写 Java；应能追踪实际部署制品，避免源码版本冒充运行版本 |
-| API / Event | 提供和消费哪些 HTTP/消息契约 | 只贴文档首页；应绑定可识别的契约和版本 |
-| SLO、Dashboard、Runbook | 用户目标、观察入口和处置步骤在哪 | 链接存在但过期；需验证访问、查询和演练有效性 |
-| Dependencies | 依赖谁，如何依赖，故障时会怎样 | 只有服务名，没有同步/异步、超时和可选性 |
-| Data Classification | 处理何种敏感级别数据 | 只说数据库加密，忽略日志、事件与副本 |
-| Lifecycle | 提议、运行、弃用还是退役 | 以最后一次提交日期推断生命周期 |
-| Capacity、DR | 容量边界和灾难恢复承诺 | 有备份就声称可恢复，未验证恢复时间 |
+| 服务 S17 inventory-reservation | Owner=fulfillment，提供 A1/A2，依赖 D1 | 团队交接、契约变更 |
+| API A1 | POST /v1/reservations，契约 revision 1.9 | 发布新的契约修订 |
+| API A2 | POST /v2/reservations，契约 revision 2.0 | 发布新版本 |
+| 部署 (S17,prod,eu-west) | releaseSeq=41，image digest=d41，3 个实例 | 部署/运行事件 |
+| 部署 (S17,test,eu-west) | releaseSeq=43，digest=d43，1 个实例 | 测试发布 |
+| 资源 D1 inventory-db | 库存数据存储，所有者 fulfillment | 资源/数据责任变更 |
 
-SLO（Service Level Objective）是可测量的服务水平目标，例如合格请求的成功率和延迟；Runbook 是含判断、操作及停止条件的处置手册；DR（Disaster Recovery）是灾难恢复。RTO 是期望恢复服务的最长目标时间，RPO 是可接受的数据丢失时间范围。它们必须与依赖能力一致：服务承诺 RPO 五分钟，但关键数据库每天备份一次且无其他恢复来源，就存在明显缺口。
+一个服务可由多个仓库构建，一个 monorepo 可构建多个服务；仓库 URL 或 Pod 名都不能当稳定服务 ID。S17 即使从 inventory 改名 reservation、换仓库，仍是同一个服务。旧引用经别名解析或受控迁移，不能凭同名把两个不同系统合并。若业务拆分是真正新服务，则分配新 ID，保留 replaces/迁移关系。
 
-数据分级应描述数据类型、用途、访问和保留要求，而非把真实客户数据写进目录。目录本身也可能泄露网络拓扑、管理端口和内部系统名称，需要按角色授权；凭据只存受控引用，不存 Secret 内容或可直接使用的 Token。
+请求路径与运营查询路径分离：
 
-### 1.3 自动同步为何仍需要“字段权威来源”
+```text
+order runtime -> service discovery / DNS -> inventory instance
+工程师/CI -> catalog API -> S17 -> owner、A1/A2、部署、D1、runbook
+```
 
-目录可以从 CI/CD 获取制品与部署记录，从 Kubernetes 获取运行实例，从 OpenAPI 获取接口定义，从遥测获取观察到的依赖。但自动汇集不是自动真相：一次失败部署不能覆盖最后成功运行版本，删除一个 Pod 不能把整个服务标为退役。
+目录临时不可用不应让已有的正常请求全部失败。反例：若每次请求都在线查目录 Owner 才能路由，则目录 503 会扩大为订单全站故障；应将已批准的路由或策略发布至数据面，目录属于控制/管理面，不替代就绪探针、DNS/负载均衡。反之，新增服务的发布门禁可以依赖已核验目录状态，因为这不是每次交易的关键路径。
 
-为每个字段指定 Source of Truth（权威来源）、更新时间和验证状态。例如团队归属来自团队目录并经接收方确认；部署版本来自成功发布事件与运行观测；契约来自被发布制品引用的规范文件。多来源冲突时显示差异，不要“最后写入者覆盖一切”。用实体 ID 加环境、区域定位部署记录，并保留事件时间及版本，防止晚到的旧事件覆盖新状态。
+### 1.2 实体模型、引用及元数据的权威来源
 
-同步任务应可重试、幂等并有失败队列：同一个发布事件重复到达只更新同一记录。定期全量核对补偿漏事件，检查仓库消失、部署未登记、负责人失效和链接不可达。同步失败时保留最近已知状态并标记过期；空结果不应自动触发资产删除。
+可以将目录理解为有向属性图，也可以用关系数据库存储：service(id PK, name, owner_id FK, lifecycle)、api(id, revision, digest, provider_id)、deployment(service_id, env, region, release_seq, image_digest)、edge(source, target, type, env, evidence)。PK 是主键，FK 是外键；API 修订与部署要保留历史而非覆盖所有旧值。若 deployment 有三个实例，实例另建表，以部署键和 Pod UID/实例 ID 为外键。删除实例不等于删除服务。
 
-## 二、API 治理：共同约束如何服务团队自治
+例如 Backstage 的软件目录实体描述采用 kind、metadata、spec 等结构；Component 表示软件组件，API、Resource、Group、System 等是可独立引用的实体。下面是最小 Component 描述（Backstage descriptor apiVersion=backstage.io/v1alpha1；仅静态示意，未部署 Backstage）：
 
-### 2.1 先固定行为契约，而不只是命名风格
+```yaml
+apiVersion: backstage.io/v1alpha1
+kind: Component
+metadata:
+  name: inventory-reservation
+  namespace: commerce
+spec:
+  type: service
+  lifecycle: production
+  owner: group:default/fulfillment
+  providesApis:
+    - api:commerce/inventory-http-v2
+  dependsOn:
+    - resource:commerce/inventory-db
+```
 
-API Governance（接口治理）让多个团队在共同约束下安全演进。命名、错误和分页标准的价值是降低消费者的学习和误用成本，不是追求表面一致。
+这里引用使用 kind:namespace/name，必须确保目标实体可解析。实际实体关系可由目录处理器生成正向与反向关系，例如 ownedBy/ownerOf、providesApi/apiProvidedBy、dependsOn/dependencyOf；查询反向索引可找出消费者。name 改变可能改变该产品的实体引用；若业务要求跨改名稳定身份，还需自定义稳定 ID 与迁移规则，不能假定 Backstage 的名称或 UID 就是企业永久 ID。生产、弃用等生命周期取值由组织约定。
 
-命名规则应明确资源、单位、时间格式和状态含义。例如 amount 必须说明币种及最小货币单位，时间必须说明时区；仅规定字段用 camelCase 不能防止“金额从分改成元”这类严重语义破坏。跨团队例外应记录原因与到期复核，不能因为一个遗留接口不符合模板就强迫所有消费者立即迁移。
+Backstage 的后台过程可分为导入原始实体、处理（验证并产出关系/错误等）、拼装最终实体后供查询。由此可理解：写入 Git 不等于关系马上可查询；解析失败或处理尚未完成时，API 视图可能滞后。该实现中 provider 明确报告删除会触发清理，因此 provider 不可把读取失败伪装成一次权威的空全量。业务退役证据和历史记录仍应另有持久化，不能仅依靠产品目录是否显示某条记录。
 
-错误契约至少区分参数错误、认证失败、授权拒绝、冲突、限流、依赖故障和结果未知；提供稳定机器码、可安全展示的消息、关联 ID 及必要重试提示。不要让客户端解析自然语言异常文本，也不要把所有失败包进 HTTP 200。扣款超时属于“结果可能已提交”，错误码不能诱导无幂等保护的自动重试。
+本章建议的组织自定义 JSON 声明（非 Backstage 配置，可由 CI 校验）：
 
-分页应说明排序、页大小上限和一致性。Offset 分页简单，但数据不断插入时可能重复或漏项且大偏移代价高；Cursor 分页以稳定排序键及游标继续读取，适合变化中的大列表。游标需绑定过滤条件和排序并做完整性保护，不能把任意可修改 SQL 条件暴露给用户；它仍不自动提供跨页快照，需要说明并发变化时的语义。
+```json
+{
+  "serviceId": "S17",
+  "name": "inventory-reservation",
+  "ownerTeam": "fulfillment",
+  "lifecycle": "Active",
+  "criticality": "Tier-1",
+  "repository": "https://example.invalid/repos/inventory",
+  "contracts": {"provides": ["A1", "A2"], "consumes": ["order-accepted-v1"]},
+  "dependencies": [{"target": "D1", "kind": "sync", "required": true,
+                    "failureMode": "reject-new-reservations"}],
+  "operations": {"sloRef": "reservation-slo", "runbookRef": "reservation-recovery",
+                 "onCallRef": "fulfillment-primary"},
+  "dataClassification": "internal-business"
+}
+```
 
-### 2.2 OpenAPI / AsyncAPI Registry 的职责
+引用值是另一个对象的标识而非秘密；example.invalid 是占位域名。检查不仅是 JSON Schema 字段必填，还要查 Group/资源/API 是否存在、归属已被接收、是否有权限解析链接、依赖边能否定位。字段越来越多，关键不是录入率，而是能否驱动查询与操作。
 
-OpenAPI 描述 HTTP 接口的操作、参数、请求响应和安全需求；AsyncAPI 描述事件驱动接口的通道、消息及交互契约。Registry（契约注册中心）保存可检索、有版本的定义及归属，帮助消费者发现、生成代码和比较变更。它不负责保证实现一定遵守规范，也不代替消息 Broker 或运行网关。
-
-Contract-first 先讨论并提交契约再实现，适合多团队并行协作，但要用测试防止实现漂移；Code-first 从代码生成规范，开发方便，却可能把框架偶然行为当成正式契约。两者都应把发布制品与契约摘要绑定，让“生产 v2 到底使用哪份定义”可以回答，而非只展示主分支最新文件。
-
-事件契约除了字段结构，还要说明事件语义、生产者、消费者、分区键、顺序范围、重复和重放、保留期及敏感数据。例如 OrderAccepted 表示已持久化受理，不能悄悄改成仅通过参数校验；字段完全相同也会破坏消费者业务判断。消息通常需要按实际 Broker 和处理设计考虑至少一次投递、幂等处理及死信恢复，不能仅凭采用某规范声称 exactly-once。
-
-注册中心应保留不可变版本和依赖关系，限制谁能发布与修改归属。消息 Schema Registry 的结构兼容校验是其中一种工具，不等于整套 API 治理；具体兼容模式受 Avro、Protobuf、JSON Schema 等格式及读取规则影响，应锁定工具版本和测试方向。
-
-### 2.3 兼容性要问“谁升级、谁不升级”
-
-Backward Compatibility（向后兼容）等术语在不同工具中可能有不同方向定义。评审时直接写：新服务能否接收旧客户端请求，旧客户端能否理解新服务响应；事件还要问新消费者能否读历史消息、旧消费者能否读新消息。
-
-| 变更 | 为什么可能破坏 | 更稳妥的演进 |
+| 元数据 | 权威来源与更新条件 | 用途/验收 |
 |---|---|---|
-| 新增必填请求字段 | 旧客户端不会发送 | 先可选且有明确默认，再迁移消费者 |
-| 删除/改名响应字段 | 旧客户端仍读取 | 保留旧字段并行输出，观察消费者迁移 |
-| 扩大响应枚举 | 旧 SDK 的穷举解析可能失败 | 要求未知值容错或发布新版本并测试旧 SDK |
-| 放宽请求输入范围 | 服务可接收更多输入，但可能影响业务约束 | 校验下游与持久化能力，不能只看 Schema |
-| 收紧权限、提高限流、缩短超时 | 结构不变，合法流量却可能失败 | 按消费者评估并给迁移窗口 |
-| 改变事件触发时点或顺序 | 消费者业务推理失效 | 新事件类型/版本及明确双轨迁移 |
+| Owner、On-call | 已确认团队归属；排班系统实时解析 | 事故找团队和当前值班，不写死个人姓名 |
+| Repository、语言/框架、制品 | 源码配置与实际构建清单/运行制品 | 从漏洞或版本定位部署；不把 Git HEAD 当生产 |
+| API / Event | 已发布契约摘要、提供/消费引用 | 找消费者与契约维护人 |
+| SLO、Dashboard、Runbook | 服务团队与监控/演练记录 | SLO=可测服务目标；Runbook=诊断、处置、停止条件；验证链接和查询 |
+| Dependencies | 团队声明、代码/运行观测分别带来源 | 影响分析，不覆盖相互矛盾证据 |
+| Data Classification | 数据责任人、用途、访问和保留规则 | 覆盖 DB、日志、事件、导出与副本 |
+| Lifecycle、容量、DR | 有证据的状态转换、压测/恢复记录 | 不能按最后 Git 提交时间推断退役或恢复能力 |
 
-“加字段总是兼容”是错误的：严格反序列化器、签名计算、负载大小和缓存键都可能受到影响。自动差异检查擅长发现结构破坏，不容易发现单位、含义、排序、幂等和性能承诺变化，因此需要消费者契约测试与针对性人工评审。
+目录也可能泄露网络拓扑、内部接口和管理入口；查询、修改、导入应分别授权，按环境/角色过滤；不要写真实客户数据、Secret、Token。可存受控引用但目录读权限不应隐含读取凭据的权限。
 
-Consumer-driven Contract Test（消费者驱动契约测试）让消费者表达依赖的行为，并在提供方构建中验证。它能提早发现已知消费者需求，但不覆盖未登记调用者、真实网络或完整业务流程。还要保留集成与发布后验证；不能把一次 Mock 测试通过当成跨系统成功。
+### 1.3 Reconciliation（对账收敛）：事件重复、晚到、失败，该更新哪一行？
+
+采用部署系统生成的每个部署键独立单调序号 releaseSeq（不是版本字符串、Git SHA 大小或不可靠的事件时间）。事件表示完成结果，失败发布可记录发生过但不能冒充已成功运行的制品。初始 prod eu-west 的已确认部署为 (40,d40)，以下按到达顺序处理：
+
+| 到达 | 事件 | 已确认状态 | 理由 |
+|---|---|---|---|
+| 1 | (42,d42,FAILED) | 40/d40 | 失败记录保留，成功状态不变；另查是否局部运行 d42 |
+| 2 | (41,d41,SUCCEEDED) | 41/d41 | 比已确认成功序号更新 |
+| 3 | (41,d41,SUCCEEDED) 重发 | 41/d41 | 幂等，不新增重复部署 |
+| 4 | (39,d39,SUCCEEDED) 晚到 | 41/d41 | 过时事件，不能回退 |
+| 5 | (43,d40,SUCCEEDED) 回滚 | 43/d40 | 回滚是新的发布操作，不是序号回退 |
+| 6 | (43,d99,SUCCEEDED) | 43/d40 + 冲突 | 同序号不同 digest，不能自动以最后写入为准 |
+
+测试环境即使有 releaseSeq=100，也不能更新生产，因为键包含 env/region。失败发布可能部分改变运行事实；因此 deployed（成功发布记录）和 observed（运行副本实测）分列，例如 desired=d41，observed={d40:1,d41:2} 说明滚动更新未收敛或失败，而不是目录中只有一个无条件的 version。
+
+下面的 Python 3 教学模型演示单部署键的合并规则（真实持久化需事务/原子更新，验证见文末）：
+
+```python
+def merge(state, event):
+    k, seq, digest, result = event
+    old_seq, old_digest = state.get(k, (-1, None))
+    if result != "SUCCEEDED" or seq < old_seq:
+        return "ignored"
+    if seq == old_seq:
+        return "duplicate" if digest == old_digest else "conflict"
+    state[k] = (seq, digest)
+    return "applied"
+
+key = ("S17", "prod", "eu-west")
+state = {key: (40, "d40")}
+for seq, digest, result in [
+    (42, "d42", "FAILED"), (41, "d41", "SUCCEEDED"),
+    (41, "d41", "SUCCEEDED"), (39, "d39", "SUCCEEDED"),
+    (43, "d40", "SUCCEEDED"), (43, "d99", "SUCCEEDED")
+]:
+    print(merge(state, (key, seq, digest, result)), state[key])
+```
+
+并发消费者不能先 SELECT 后无条件 UPDATE：两个线程都读到 40，先写 43 后写 41 就丢失了新状态。生产可以用事务锁或 compare-and-set（CAS，比较并交换），条件为已确认 release_seq < incoming_seq；同序号冲突另记录。如使用 SQL UPSERT，唯一键必须包含部署身份；相同序号的不同 digest 要产生告警而不是被悄悄吞掉。若事件系统没有可比较的源版本，则需要从权威 API 拉取对象当前版本或在源端串行化，不能用消费者接收时间代替。
+
+消息写入后消费者在确认前崩溃，重放同一版本应无害；确认后却未持久化会丢更新。采用持久化提交成功再确认，事件处理错误进有界重试/失败队列；定期全量 reconciliation 发现漏事件。获取全量数据返回 503 或权限错误时保留 last-known-good 和 stale 标志（例如 freshness 超过 15 分钟），不能当 0 个部署。只有成功且范围完整的权威快照才能作为缺失证据，再结合明确删除事件/墓碑与生命周期流程判断；多个来源冲突显示各自证据。
+
+追问：如果 41 在 43 之后到来但事件时间更晚？序号定义为源提交顺序，仍拒绝。若源重建导致序号从 0 开始？需要受控 generation/epoch 切换，不允许仅凭小序号“重新开始”。如果运行观察发现 external-pricing 的新依赖，目录可登记 observed/pending 边并通知 Owner，不应自动开通网络授权——一次意外连接并不是安全审批。
+
+## 二、API 治理：契约是可验证的行为，不是文档格式（U2）
+
+### 2.1 Contract Registry 与运行时的对象关系
+
+API Governance（接口治理）统一跨团队协作的可验证约束。API Registry（契约注册中心）保存 API ID、版本/修订、内容摘要、提供方、消费者以及发布状态；它不是流量网关、Broker 或服务发现。契约是对调用行为的承诺，代码、运行配置和数据状态才决定实际行为。
+
+例如 A1 是稳定逻辑 API 标识，其 v1 路径 POST /v1/reservations，revision 1.9 绑定 digest h19；A2 是后继路径 POST /v2/reservations，revision 2.0 绑定 h20。服务镜像 d41 可同时实现 A1/h19 与 A2/h20；测试环境的 d43 则可引用 h21 draft。不要使用 latest URL 冒充运行契约。正式发布版本作为不可变快照保存，修复错误定义应生成新修订并保留旧版本的消费者和验证关系。
+
+OpenAPI 3.1.1 描述 HTTP paths、operations、parameters、requestBody、responses、安全要求等。下面是简化的独立规范片段（此例不声明安全配置，只说明结构；实际外部 API 的认证/授权需另配置）：
+
+```yaml
+openapi: 3.1.1
+info:
+  title: Inventory Reservation
+  version: 1.9.0
+paths:
+  /v1/reservations:
+    post:
+      operationId: createReservation
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [sku, qty]
+              properties:
+                sku: {type: string}
+                qty: {type: integer, minimum: 1}
+      responses:
+        '201':
+          description: Reservation accepted
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id, status]
+                properties:
+                  id: {type: string}
+                  status: {type: string, enum: [ACCEPTED, REJECTED]}
+        '409':
+          description: Insufficient inventory or conflicting request
+```
+
+required: true 表示 body 必须存在；Schema 的 required 列表是 body 内的必需字段，两者不同。openapi 是描述格式版本，不是业务 API 版本；info.version 描述 API 文档版本，与 URI 路径版本的对应由团队约定。典型 consumer 根据规范生成 client 或写请求，provider 根据规范实现并测试；即使文档说 201，服务也仍可能返回错误字段或未授权数据。
+
+AsyncAPI 3.0.0 描述应用所执行的消息操作（send/receive）、channel、message 与协议 binding。例如 order 服务 send OrderAccepted 到 orders.accepted，库存服务 receive 同一地址。消息契约还要记 eventId、orderId、partition key=orderId、业务语义“订单已持久化受理”、重复/重放与保留期。字段未变却把触发时点提前到参数校验后，库存可能预留最终未受理的订单。规范不会替 Broker 或应用提供 exactly-once：仍要分析确认、幂等与恢复。Schema Registry 的消息结构兼容检查只是契约治理的一层，具体 Avro/Protobuf 等见[事件版本与兼容性管理](../02-服务通信/05-Schema-Registry、事件版本与兼容性管理.md)。
+
+Contract-first 先发布讨论中的定义再实现，消费者可并行生成客户端；Code-first 从代码生成，减少手工漂移，但不能把框架偶然暴露的字段当正式承诺。两者都需要确定已发布的基线、版本化的契约/测试及绑定制品的证据。
+
+### 2.2 四个方向推演兼容性
+
+不要孤立说“向后兼容”。在滚动发布中至少检查旧客户端请求→新服务、新服务响应→旧客户端、新客户端→旧服务（灰度/回滚），以及消息历史→新消费者、新消息→旧消费者。需要明确旧解码器是否拒绝未知属性、未知枚举，是否允许缺省。
+
+设 order@o7 发送 {"sku":"S1","qty":2}，要求响应 id 与 status 属于 ACCEPTED、REJECTED。inventory 目前可用库存 5，正常返回 {"id":"R1","status":"ACCEPTED"}。以下变更分别独立应用：
+
+| provider 变更 | 旧客户端/新服务结果 | 反向/其他条件 |
+|---|---|---|
+| 新增必填 warehouse | 旧请求缺字段，验证失败 | 先可选并有确定默认；新客户端新增字段时旧 provider 可能拒绝 |
+| 新增可选 priority | 旧请求无字段，可按默认继续 | 旧 provider 不接受未知字段或忽略但业务需要优先级时不兼容 |
+| 响应新增 expiresAt | 宽松旧解码器可忽略 | 严格 DTO 或签名覆盖完整字段会失败 |
+| status 新增 PENDING | 旧穷举解析无法识别，或错误进入失败处理 | 新 client 需要能识别旧值；未知值保守处理不等于业务可继续 |
+| 删除/改名 id | 旧解析器缺少必需 id，不能查询预留 | 双字段并行、验证旧行为后再删 |
+| qty 上限从 100 降到 10 | 原先合法 qty=20 被拒 | 先看真实合同和消费者；放宽也需评估库存持久化及下游 |
+| 单位分改元、权限收紧、限额/超时收紧 | JSON 结构可能完全相同，但行为破坏 | 迁移专门版本/新字段；验证实际消费者调用频率和权限 |
+
+简单实验用旧消费者的严格与宽松解码策略证明同一新增字段可能产生不同结果：
+
+```python
+def old_decode(response, strict=False):
+    if not {"id", "status"} <= set(response):
+        return "missing"
+    if strict and set(response) != {"id", "status"}:
+        return "unknown field"
+    if response["status"] not in {"ACCEPTED", "REJECTED"}:
+        return "unknown enum"
+    return "ok"
+
+base = {"id": "R1", "status": "ACCEPTED"}
+extra = {**base, "expiresAt": "2027-01-02T00:00:00Z"}
+pending = {**base, "status": "PENDING"}
+print(old_decode(extra), old_decode(extra, True))
+print(old_decode(pending), old_decode({"status": "ACCEPTED"}))
+```
+
+预期：ok / unknown field；unknown enum / missing。此为缩小范围的解码模型，不代表所有 SDK。旧客户端完全没读某个字段也不证明可以删除，另一个消费者可能在读取；没有消费者登记时要用运行证据和支持承诺补足。
+
+扩展—迁移—收缩（Expand/Migrate/Contract）：先让新 provider 同时支持旧、新行为，测试两者；随后迁移消费者并登记版本；最后在生命周期约束下撤掉 A1，不在一次部署同时切换全部服务。若新消费者已经使用新字段，回滚到只支持旧值的 provider 也可能破坏，因此保留旧程序制品并不等于可回滚。
+
+### 2.3 命名、错误和分页：统一背后的可推演语义
+
+稳定资源名之外，金额应带币种及最小货币单位（EUR 1234 cents=EUR 12.34），时间用明确格式及时区。只检查 camelCase 无法识别把 1234 从 cents 改成 EUR 的 100 倍金额误差。
+
+错误需要可机读 code、HTTP 状态、可安全展示 message、traceId，必要时 Retry-After；不要把所有失败塞进 200 或让消费者解析自然语言。
+
+| 输入/故障 | 示例结果 | 调用方行为 |
+|---|---|---|
+| qty=0 | 400 INVALID_QUANTITY | 修正参数，不重试同请求 |
+| 缺认证 / 已认证但越权 | 401 / 403（也可有约定隐藏资源存在性） | 重新认证或停止越权请求 |
+| 库存不够 / 幂等键不同 payload | 409 OUT_OF_STOCK / KEY_CONFLICT | 处理业务冲突 |
+| 超出配额 | 429 RATE_LIMITED，可附 Retry-After | 有预算地限速退避 |
+| 依赖不可用 | 503 DEPENDENCY_UNAVAILABLE | 区分查询和写操作是否可重试 |
+| 写入已完成但响应丢失 | 网关可能返回 504 或客户端超时 | 结果未知；用同一请求幂等键查询/重试，不新建另一事务 |
+
+例如 K1 首次预留 2 件，数据库已经从 5 减至 3，但响应丢失。若消费者误把超时当“未执行”，用 K2 再请求 2 件，库存可能减到 1；使用原 K1，provider 幂等记录命中已保存结果 R1，不再扣。API 合同应定义键作用域（租户+操作）、payload 冲突以及键保留期，实际实现详见[幂等键、去重表与一致性校验](../03-分布式数据一致性/05-幂等键、去重表与一致性校验.md)。
+
+分页也属于行为合同。假设按 id 降序读取 [50,40,30,20]，limit=2：
+
+| 步骤 | offset | cursor（保存最后 id=40） |
+|---|---|---|
+| 首次 | OFFSET 0 -> [50,40] | 无 cursor -> [50,40] |
+| 并发插入 60 | [60,50,40,30,20] | 相同 |
+| 第二页 | OFFSET 2 -> [40,30]（40 重复） | WHERE id < 40 ORDER BY id DESC LIMIT 2 -> [30,20] |
+
+反例：第一页后新增 id=35，则 cursor 第二页会读到 35；并不保证跨页快照。若 id 不唯一，用稳定复合键 (created_at,id) 而非时间单值。游标应绑定已经批准的 filter、sort、租户和页大小约束，编码/签名防篡改；签名不是加密，不把秘密写进去。明确是否支持一致性快照，否则消费者不能认为遍历必为某固定时刻数据全集。
 
 ## 三、Guardrail：让正确做法成为默认路径
 

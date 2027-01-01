@@ -3,23 +3,23 @@
   "path": "05-微服务架构/05-服务治理与可观测性/04-服务目录、API治理与依赖关系管理.md",
   "base_commit_sha": "79c2f8523d0eda8d19c90151c69d86e1a8163874",
   "base_blob_sha": "98ba5c35dacb3b8a8c14c1dd5ee406a065fe8690",
-  "draft_blob_sha": "98ba5c35dacb3b8a8c14c1dd5ee406a065fe8690",
+  "draft_blob_sha": "46b5a7f5542c38db1a8ebdb3cfe59f02029ccebe",
   "run_token": "21cf4459-bcfc-45e2-b5a7-2b35496b02ae",
   "lease_epoch": 55,
-  "checkpoint_seq": 1,
-  "previous_checkpoint_commit_sha": null,
+  "checkpoint_seq": 2,
+  "previous_checkpoint_commit_sha": "5541333656349a7243a99b59fa6b724c68dee431",
   "knowledge_units": [
     {
       "id": "U1",
       "title": "实体与部署身份、字段权威来源、同步与对账",
-      "status": "PENDING",
-      "checks": "尚未复审通过"
+      "status": "COMPLETED",
+      "checks": "实体身份、字段、版本同步与冲突场景；Python 3.12.16 合并实验实测六步一致；Backstage官方资料核验。"
     },
     {
       "id": "U2",
       "title": "API契约注册、方向兼容、分页错误语义",
-      "status": "PENDING",
-      "checks": "尚未复审通过"
+      "status": "COMPLETED",
+      "checks": "OpenAPI 3.1.1/AsyncAPI 3.0.0核验；方向兼容、旧解码器、错误幂等与分页推演；Python解码实验实测一致。"
     },
     {
       "id": "U3",
@@ -47,13 +47,11 @@
     }
   ],
   "pending_issues": [
-    "U1",
-    "U2",
     "U3",
     "U4",
     "U5",
     "U6"
   ],
-  "next_action": "先完成目录实体模型与同步、接口契约",
+  "next_action": "继续 U3 门禁与制品证据、U4 依赖图与故障推演",
   "final_review": "PENDING"
 }
