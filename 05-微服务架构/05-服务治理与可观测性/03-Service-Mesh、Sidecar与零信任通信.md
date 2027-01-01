@@ -23,6 +23,24 @@ Service Mesh 是应用之外的通信中间层（Infrastructure Layer），而�
 
 Service 是逻辑稳定名称/IP，EndpointSlice（由 Kubernetes 维护的端点列表）记录匹配的实例地址、端口、就绪状态等；Deployment 控制实例模板与副本。ServiceAccount 是工作负载在 Kubernetes 中的身份主体，而不是某个 Pod 的 IP。
 
+下面是上述 Service 的最小配置；ServiceAccount 和 workload Pod 模板须已存在于 shop，分别设置 spec.serviceAccountName 和上述 app/version 标签。这里显式命名 port 为 http，帮助协议识别。它不是完整应用部署清单。
+
+~~~yaml
+apiVersion: v1
+kind: Service
+metadata:
+  name: inventory
+  namespace: shop
+spec:
+  selector:
+    app: inventory
+  ports:
+  - name: http
+    port: 80
+    targetPort: 8080
+    protocol: TCP
+~~~
+
 ### 1.2 Sidecar 的实际路径：三个独立连接，不是一条端到端 TLS
 
 假设 O1 发 HTTP GET /stock/A，复用前没有现存连接，两端均已注入代理、Service 端口协议为 HTTP、所有端点就绪。典型 Sidecar REDIRECT 模式：
@@ -426,6 +444,17 @@ forwardOriginalToken 让下游应用可直接对原始 Token 做独立验证；�
 - 选 inventory 的一组实例/隔离环境先严格认证和明确 ALLOW。测试正确/错误证书、请求有/无 Token、正确/错误 method、网络源 egress 与直接 Pod IP，观察拒绝计数和用户 SLI。
 - 所有必要客户端迁完且轮换/冷启动可行，再扩 STRICT，移除迁移例外；保留经过审查的上一个安全策略版本。回滚最新错误策略而非全网允许；发现不受保护路径即作为安全问题隔离。
 
+在具有 curl 的隔离实验 Pod（假设名 order-1、report-1、legacy-1，app 容器中的 curl 可用）可以从真实来源发请求，而不是从 operator laptop 转发来伪造测试身份。以下 POST 测试使用隔离库存/模拟数据，并假设第 3.2 节原始规则已下发；若启用了第 3.4 节替换规则，合法 POST 需要测试 Token。
+
+~~~sh
+kubectl exec -n shop order-1 -c app -- curl -sS -m 3 -i http://inventory/stock/A
+kubectl exec -n shop order-1 -c app -- curl -sS -m 3 -i http://inventory/admin/recount
+kubectl exec -n shop report-1 -c app -- curl -sS -m 3 -i -X POST http://inventory/reservations
+kubectl exec -n shop legacy-1 -c app -- curl -sS -m 3 -i http://inventory/stock/A
+~~~
+
+前者应到应用，接着两项在有效 mTLS 与网络连通的前提下被网格 403，legacy（未网格化）应被网络或 STRICT 拒绝，不能到应用；用目标日志判定阻断层。在单独验证 STRICT 时可让受控测试客户端具备网络连通条件，以避免先被 NetworkPolicy 拦住而错误认为证书强制验证成功。对所有测试记录源身份、目标、请求/响应、实际 route/日志，检查直接 Pod IP 的实际捕获与规则，而非假定同域路径相同。以上命令未执行。
+
 此处三层规则彼此独立；从外向内的必要条件可抽象成 network_allowed AND transport_authenticated AND workload_allowed AND business_allowed。下列 Python 小模型检验授权并集、DENY、默认语义，不模拟 Envoy 或 CNI：
 
 ~~~python
@@ -589,7 +618,7 @@ timeout 限制调用者等待；不保证服务端停止。Istio VirtualService 
 
 改变条件：route timeout=300ms，A 在 t300 失败，t360 才重试，第二次最多剩 t400-t360=40ms（实际可提前放弃），不能再无条件等待 260ms。若应用、mesh、gateway 分别允许最多 3 次**总尝试**，最坏嵌套 3*3*3=27 次后端调用（假设每个上层失败触发全套下层且 deadline 没有限制）。将 Istio attempts 配成 3 则该层是 4 次，不是 3 次。
 
-失败放大推导：假设 1000 原始请求/s，上游有 200/s 首次连接失败；每次重试都成功或至多额外一次，则最多 1200 后端尝试/s（若连不上，某些尝试可能根本未到应用）。若健康容量只有 1100/s，重试本身就造成超载。以 10% 重试预算为教学目标，额外尝试只允许 100/s，不足的 100/s 返回可识别的失败。预算是系统级控制目标，不能把 Istio attempts=1 当作实现此比例；可以用客户端 token bucket 或产品支持的 circuit breaker retry budget，并核验其分母和每代理作用域。
+失败放大推导：假设 1000 原始请求/s，上游有 200/s 首次连接失败；每次重试都成功或至多额外一次，则最多 1200 后端尝试/s（若连不上，某些尝试可能根本未到应用）。若健康容量只有 1100/s，重试本身就造成超载。以 10% 重试预算为教学目标，额外尝试只允许 100/s，不足的 100/s 返回可识别的失败。预算是系统级控制目标，不能把 Istio attempts=1 当作实现此比例；可以用客户端 token bucket 或产品支持的 circuit breaker retry budget，并核验其分母和每代理作用域。Istio 1.32 的 DestinationRule 支持 trafficPolicy.retryBudget（按当前并发而非每秒吞吐）：例如 percent: 20、minRetryConcurrency: 3，活跃加待处理请求 25 个时允许 5 个并发重试；只剩 2 个请求时仍允许最少 3 个。它不能严格实现上面每秒 100 次的全系统限制，而且预算耗尽的请求应按应用契约失败。不要混用 retryBudget 与另一个固定并发 retry 阈值并假设两者简单相加。
 
 POST 的反例：order 带 reservation-id=R51，inventory 在 220ms 成功提交，响应在网络丢失，源在 260ms 超时。如果另一层重试，库存可能再扣一次。禁用 mesh 写重试也无法禁止用户、应用、入口再提交；在业务表使用 idempotency key/唯一约束和事务性写入，重复请求返回已有结果或查询结果，不让连接行为承担 exactly-once 语义。详情见 [幂等键与去重表](../03-分布式数据一致性/05-幂等键、去重表与一致性校验.md) 与 [超时和重试](../04-弹性与稳定性/01-Timeout、Retry、Circuit-Breaker与Bulkhead.md)。
 
@@ -638,130 +667,239 @@ time         proxy    path      code flags detail               upstream
 
 UH（no healthy upstream）、UF（upstream connection failure）、UO（overflow）、UT（upstream request timeout）等是 Envoy response flags 的例子，具体 status 与 detail 文本按版本/协议而变。UF 可能来自 TCP 连接拒绝、TLS 信任链/明文不匹配等；从源日志看到 503 不代表应用返回 503。可结合 RESPONSE_CODE_DETAILS、UPSTREAM_TRANSPORT_FAILURE_REASON、UPSTREAM_HOST、请求 ID、源/目标记录定位。若目标代理没有本次请求、源有 UF，先查传输而非业务代码；若目标应用明确返回 503 并记录 trace ID，则回到服务内部。若两个代理显示 200 而用户业务失败，转查业务指标而不是改 Envoy 配置。前一章 [Metrics、Tracing 与告警](02-Metrics、Tracing、OpenTelemetry与告警设计.md) 详细解释数据模型、采样与 SLO；本章只讲 mesh 观测边界。
 
+## 五、Sidecar 生命周期与故障边界
 
-## 五、Sidecar 生命周期与失败语义
+### 5.1 Pod Running、代理 ready、应用 ready 是不同状态
 
-### 5.1 启动、就绪与探针
+Kubernetes Pod 里的多个容器共享网络与 Pod 生命周期。Pod Running 表示已绑定节点且容器创建完成、有容器运行/启动/重启等状态，不表示全部能提供服务。三个探针的角色：
 
-启动顺序的目标不是“两个容器都在 Running”，而是应用第一次出站调用及首次入站请求都经过已可用的代理。Readiness（就绪）控制是否接收服务流量，Startup Probe 给慢启动时间，Liveness（存活）用于识别需要重启的状态。代理配置未同步或证书未就绪时，即使进程存在也不能代表可转发。
-
-Kubernetes 原生 Sidecar 使用可重启的 init container 机制，与普通并列 containers 的辅助容器不同；该特性在 Kubernetes 1.33 标为稳定。在这种机制下，启动探针成功（若定义）后才继续后续初始化；就绪探针参与 Pod 就绪判断。终止时主应用先停止，再按声明逆序停止这些 Sidecar；原生 Sidecar 不阻止 Job 在主任务结束后完成。宽限期耗尽仍可能强杀，因此不能取代业务恢复。原生生命周期能力也不自动证明所用 Mesh 发行版已经按该机制部署，应检查生成的 Pod 定义。探针经过重定向时可能需要适配或重写，不能把“绕过认证的健康检查端口”暴露成业务旁路。
-
-应用启动阶段的数据库迁移、注册和配置拉取也需要网络。若它们在代理就绪前执行，可能启动失败；若代理又等待应用条件，会形成循环依赖。验收时应从冷启动测试完整依赖，不只测已有连接的稳态请求。
-
-### 5.2 停机、Job 与长连接
-
-安全停机应先停止接收新工作，等待服务发现变化和连接排空，让应用处理完已有请求及必要的出站操作，最后结束代理。终止宽限期需覆盖这些步骤，固定睡眠只能缓解部分竞态，不能证明所有客户端都已停止发送。
-
-长连接、gRPC 流和消息消费者可能超过普通 HTTP 请求时间。需要停止拉新消息、完成或取消当前处理并提交必要确认，不能为了快速结束代理而制造消息重投和重复副作用。强杀时仍可能失败，业务需要幂等与恢复机制。
-
-普通常驻辅助容器可能使 Job 在主任务完成后仍不结束；原生 Sidecar 有不同的 Job 完成及关闭语义。应测试 Job 成功、主容器失败、代理失败和超时取消四条路径，不能把 Web 服务的部署模板直接复用到批处理。
-
-### 5.3 故障域与降级边界
-
-控制平面故障时，已有代理能否继续服务取决于缓存配置、证书有效期和组件行为；新 Pod 可能不能正常进入网格。恢复前不能只看老实例健康，还要测试扩容、重启和续期。数据平面故障则可能直接断流，节点共享代理还可能同时影响多个工作负载。
-
-安全策略一般不应在故障时自动放行未知流量，但拒绝优先会牺牲可用性，需预先设计受控例外或业务降级。例如可暂停非关键报表请求，不能为恢复报表而关闭支付域认证。配置回滚、证书回滚和绕过网格是不同操作，风险应分别评估。
-
-## 六、工程采用与排障方法
-
-### 6.1 先证明收益能覆盖成本
-
-采用条件是多服务/多语言治理确有痛点，有明确身份和流量需求，并有团队承担 CA、控制平面、代理升级、策略审查和全天候故障响应。若只有少量同语言服务且 SDK 已满足需求，优先完善库、入口治理和网络隔离可能更合适。
-
-总成本包括每实例 CPU/内存、额外转发与加密、遥测出口、配置分发、升级和人员认知负担。没有固定的“每跳增加多少毫秒”可通用套用。比较同负载下的吞吐、P50/P99、错误率、资源消耗，以及握手频率、连接复用、报文大小和开启的过滤器；保留无网格基线。避免只测空请求平均延迟，忽略突发与尾延迟。
-
-试点选一条非关键但真实的调用路径，先观测再限制，随后验证身份拒绝、路由回滚、代理故障、控制面断连和轮换。使用 SLO（服务水平目标）评价用户结果，如端到端成功率和延迟，而不是只用“策略数量”证明收益。满足退出条件后才扩展，保留可审核的配置与恢复步骤。
-
-### 6.2 排障顺序与具体判断
-
-虚构事故：发布后 order 调 inventory 全部失败，应用日志只有连接错误。先确认影响是单版本、单区域还是所有调用，再检查 DNS、端点和端口；然后核对源/目标代理就绪、实际配置与证书，最后核对身份授权和应用响应。
-
-| 证据 | 下一步判断 | 避免的误操作 |
+| 探针 | 何时检查 | 失败的关键后果 |
 |---|---|---|
-| 无可用目标端点 | 检查就绪、标签和版本子集 | 直接调大重试只放大失败 |
-| TLS 握手失败 | 核对信任根、身份、到期时间、时钟及客户端模式 | 为恢复连接全局关闭校验 |
-| 身份匹配但拒绝操作 | 检查策略作用范围、方法和路径解析 | 用允许全部替代具体规则 |
-| 代理 CPU 节流且尾延迟升高 | 对比负载、过滤器、资源限额和连接数 | 只扩应用不扩代理预算 |
-| 仅新 Pod 失败 | 检查注入、配置同步和证书签发 | 用老 Pod 成功证明控制面正常 |
+| startupProbe | 启动后直到成功；同容器其他探针在此之前被门控 | 达失败阈值时重启容器（按重启策略） |
+| readinessProbe | 周期检查是否可接收流量 | 容器不 Ready、Pod 不 Ready（其他容器/就绪门也参与）；Service 通常不选不就绪 endpoint；不因它自身失败重启 |
+| livenessProbe | 检查运行进程是否陷入不可恢复状态 | 连续失败达到阈值触发重启；不宜把依赖短暂停机作为进程必重启信号 |
 
-每个假设都需要反证：绕过代理的实验只能在隔离环境受控进行，不宜作为生产安全修复。恢复后确认业务 SLI、重试量和被拒绝流量，而非只看到单次请求成功。
+普通 Sidecar 是 PodSpec.containers 中与应用并列的长期运行容器。没有天然严格启动顺序。Init Container 一般必须成功退出才启动后续 init/main，原生 Sidecar 则是 initContainers 中指定容器级 restartPolicy: Always 的可重启 init container。Kubernetes 1.33 起该特性 Stable；1.28 首次出现，早期 gating 与稳定版本不同。原生 Sidecar 的 started 状态在进程已运行（无 startupProbe）或 startupProbe 成功时成立；之后 kubelet 才开始下一个 init/main，Sidecar 可独立重启并长时间运行。readinessProbe（若有）会参与 Pod Ready 判断，但不是 init 顺序的同一个门。
 
-### 6.3 配置、升级与责任划分
+示意 YAML（仅讲原生生命周期，非实际 Istio 注入模板；假设容器镜像实现所列接口）：
 
-策略是代码：提交审查、静态分析、目标选择验证、小范围发布和回滚缺一不可。声明成功写入 API 不等于所有代理已接受；需要观察分发状态和实际配置。多对象更新也不应默认具有跨代理原子性，迁移期间需容忍新旧策略共存。
+~~~yaml
+apiVersion: v1
+kind: Pod
+metadata:
+  name: lifecycle-demo
+  namespace: shop
+spec:
+  restartPolicy: Never
+  terminationGracePeriodSeconds: 30
+  initContainers:
+  - name: mesh-proxy
+    image: example.invalid/lab/proxy:1
+    restartPolicy: Always
+    startupProbe:
+      httpGet:
+        path: /ready
+        port: 15021
+      periodSeconds: 2
+      failureThreshold: 30
+    readinessProbe:
+      httpGet:
+        path: /ready
+        port: 15021
+      periodSeconds: 2
+  containers:
+  - name: app
+    image: example.invalid/lab/order:1
+    ports:
+    - containerPort: 8080
+    readinessProbe:
+      httpGet:
+        path: /ready
+        port: 8080
+      periodSeconds: 2
+    livenessProbe:
+      httpGet:
+        path: /live
+        port: 8080
+      periodSeconds: 10
+~~~
 
-平台团队拥有网格运行与默认边界，服务团队拥有业务幂等、用户授权和接口 SLO，安全团队审查信任根与例外。升级控制平面和代理应参考兼容矩阵，采用小批次验证，避免把所有应用与代理同时升级而失去归因能力。回滚旧代理前还要确认新配置格式和证书链可兼容。
+Pod startupProbe 最多等约 60 秒（探针调度、timeout 使精确时间有差异）；若 /ready 从进程启动后到收到 xDS、证书以及 listener 就绪才返回 200，应用不会仅因代理 process running 而提前运行。假设在 t0 启动代理、t6 得到证书、t8 xDS listener ready，t8/10 探针成功，才开始 app。普通 sidecar 没启动门时可能 app 在 t1 请求数据库失败。反例：若 /ready 只检查进程存活，原生模式也不能保证首次出站可用；若代理 readiness 又依赖尚未启动的应用，会发生启动循环。Istio 的 holdApplicationUntilProxyStarts 配置是产品自己的启动协调选项（检查版本、实际生成 Pod 和具体行为），不等于 kubelet 原生 sidecar 承诺。在原生模式下也应核查 Pod 内部署方式、探针实际响应、init DB migration 的相对顺序。
 
-## 七、面试完整回答与深入追问
+严格 mTLS 下，kubelet 的 HTTP/TCP 探针不是普通 mesh 应用。HTTP 探针可能缺客户端证书；TCP 探针可能因流量被重定向到代理而得到错误的成功信号。Istio 支持 HTTP/TCP/gRPC 应用探针重写：典型将 kubelet 探针指向 agent 的状态端口、agent 按映射探测应用自身路径。检查 PodSpec 探针端口、路径与 ISTIO_KUBE_APP_PROBERS 等生成配置；不要为探针将业务端口对任意明文来源开放。若 readiness 仅检查代理却不查应用，Pod 会在应用尚不能处理请求时被加入 endpoints。
 
-### 7.1 “Mesh 是否能实现零信任？”
+### 5.2 停机时间预算：readiness 去掉 endpoint 不等于立刻没有流量
 
-参考回答：“Mesh 可以提供工作负载身份、mTLS 和代理授权，使服务访问不依赖内网 IP 信任。但我仍要验证未捕获路径、身份签发和策略默认行为，并用网络隔离减少绕过。用户是否能访问某笔订单仍由应用依据用户和资源归属判断。零信任是体系和运营方式，不是安装成功的产品状态。”
+设 inventory-v1 Pod I1 的 terminationGracePeriodSeconds=30s，滚动部署删除 I1。控制器/EndpointSlice 标记端点 terminating 与 ready=false（对标准非 terminating 流量通常不再选它；负载均衡行为仍看具体实现），并行地 kubelet 开始 Pod 终止；并非严格先完成所有客户端配置分发再给 SIGTERM。GRPC stream、已有 HTTP/2 keep-alive、滞后的源 EDS 可能仍送活动请求。
 
-追问“证书有效是否就允许调用？”回答：“证书只证明主体及信任链，授权还要检查该主体是否可执行对应操作。认证成功与权限允许必须分别验证；共享身份过粗也会破坏最小权限。”
+假设应用收到停机信号后立即 readiness false 且拒绝新业务（按协议返回可重试的明确失败），仍处理已开始的工作；从演练估计：
 
-### 7.2 “为什么用了 Mesh 还发生重复扣款？”
+| 时间 | 教学状态 |
+|---|---|
+| t0 | Pod delete，宽限期开始；开始 preStop/停止接收新流量；同时 EndpointSlice 变化 |
+| t0–t4 | 最慢源代理新 endpoint 配置生效；旧连接可能仍在 |
+| t4–t20 | 应用完成最后已有请求，提交 DB，需一次出站确认，t20 退出 |
+| t20–t25 | Sidecar 排空剩余连接/发送最终遥测，退出 |
+| t30 | 宽限期上限，仍在运行的容器可能被强制终止 |
 
-参考回答：“代理超时不代表服务没有提交事务；应用和代理重试叠加，可能让同一请求重复到达。网格不知道扣款的业务唯一性。我会统一重试责任和总预算，写操作使用持久化幂等键、唯一约束或状态转换保证重复请求返回一致结果，必要时提供按业务键查询结果的接口。”
+stop、drain、业务提交和确认共享同一个 grace period；不是每容器独享 30s。preStop 消耗该预算。如果 preStop 固定等待 15s，应用在收到 SIGTERM 后还需 20s，已经超过 30s，即使代理还有独立 terminationDrainDuration 配置也不能增加 kubelet 的总体上限。具体选择应从测得的 P99 活跃时间和配置传播余量推导，不凭固定 sleep 宣称零中断；设明确最长请求/stream，超时后业务可恢复。Kubernetes 原生 Sidecar 在主容器已停止后按声明逆序终止，有利于主应用最后的网络操作，但宽限期用光时可能同时被强制停止，不提供绝对排空保证。
 
-追问“禁用重试能解决吗？”回答：“能减少重复尝试，但客户端仍可能因响应丢失再次请求，所以业务幂等仍必需。禁用重试还可能降低瞬时故障恢复能力，应按操作语义选择。”
+普通并列 Sidecar 终止顺序不保证：若代理 t5 先退出，应用 t15 需要发布确认事件则可能连接失败。应用仍需幂等恢复、Outbox 等业务机制，不能依赖优雅关闭一定成功。Istio agent/Envoy drain 配置如 terminationDrainDuration 影响代理停机等待；检查与实际 Pod 注入模板、应用停机策略及 Kubernetes grace 的关系，不能仅修改 drain 就认为所有流量已排空。HTTP/2 drain 可能发送 GOAWAY，既有 stream 有机会完成，新 stream 限制；不能当成对每个远端客户端的接收确认。
 
-### 7.3 “Sidecar 与 Ambient 怎么选？”
+Job 场景：假设每日补货 Job 的主容器完成于 t=10，返回 exit 0，普通代理仍常驻，Pod 可能一直不进入 Succeeded；保留 Job 等待、不应强制 kill 应用最终网络请求。原生 Sidecar 不阻止 Job 主任务完成；由 kubelet 协调结束。测试主任务退出 0、退出非零、代理崩溃重启及 Job deadline 四种路径，核查实际生成的是普通还是原生机制。
 
-参考回答：“先列出身份加密、七层路由、扩展和跨集群需求，再核对版本支持。Sidecar 带来逐 Pod 成本与生命周期耦合；节点基础代理加按需七层代理可以改变资源和升级方式，但要承担共享故障域和路径差异。我会用真实流量及故障演练测量 SLO 和总成本，不凭产品宣传给性能结论。”
+消息消费者先停止拉消息、完成事务、提交 offset/ACK 后停止代理。若强杀发生在 DB commit 与 ACK 之间，则重投且可能重复业务执行，仍需去重。读者不应将网络 drain 误认为事务原子提交。健康检查与滚动发布机制详见 [健康检查与优雅关闭](../04-弹性与稳定性/03-健康检查、优雅启动、优雅关闭与滚动发布.md)。
 
-追问“控制面挂了会不会立即全站断？”回答：“不一定，缓存配置可能让已有数据面继续运行，但发现更新、扩容和证书续期会受影响；持续时间越长风险越大。我会分别测试已有连接、新连接、新 Pod 与证书到期路径。”
+### 5.3 控制面故障、数据面故障和策略失联的区别
 
-### 7.4 “如何安全上线服务授权？”
+假设 t0 所有代理有可用 xDS/SDS，证书到 20:00，流量均为已识别的内部 HTTP。
 
-参考回答：“先盘点调用关系与身份，区分网络、工作负载和用户授权。用观测模式或隔离环境确认策略目标，验证合法调用与非法调用，再分批启用严格认证和最小允许规则，保留有期限的例外。发布后看拒绝量、用户 SLO 和配置分发，回滚到已知安全策略。”
+| 注入的隔离故障（假设） | 已有请求 | 新连接/新实例 | 观察点 |
+|---|---|---|---|
+| istiod 断连 2min，端点/证书未变 | 旧代理可能继续使用已接受配置 | 已存在代理间 new conn 通常可行；新 Pod 可能等待 bootstrap | proxy-status缺失/STALE、xDS重连、签发 |
+| istiod 断连且 I2 被替换 | 已建立到 I1 的连接可能成功 | 旧 EDS 可能选到失效 I2，新增 I4 不可用 | 旧/新 proxy endpoint diff |
+| CA 长期失效至证书过期 | 旧连接可能仍活跃 | 新完整 mTLS 可能失败 | 第二节时间表 |
+| 源 Sidecar process 停止但捕获仍在 | 当前路径可能断流 | 捕获端口无监听，非自动 fallback | Pod restart/readiness、源连接错误 |
+| Ambient 节点 ztunnel 故障 | 该节点多个 workload 路径可能受影响（由节点/配置决定） | 同节点代理接管与恢复期间可能失败 | 节点维度错误、DaemonSet状态；waypoint单独计量 |
+| 错误策略同步到每个代理 | 符合新错误规则的请求失败 | 签发/xDS 可能全部正常 | 403 按版本分布、代理 config dump、变更时间 |
 
-追问“紧急情况能否允许全部？”回答：“需要明确影响和授权的应急流程，不能把全局开放当作常规回滚。优先撤销本次错误变更、缩小策略范围或暂停非关键功能，恢复后复核例外与审计。”
+控制面不在逐请求 fast path，但会间接影响可用性和安全：旧允许规则滞留时，紧急撤销无法及时生效。禁止把“已缓存”描述为无限期保护；例如用户希望 1 分钟内撤销 order 访问，控制面失联 10 分钟不能证明目标已经收到新 DENY。需要隔离手段、覆盖所有路径的策略生效检查、连接处置和可观测目标。不要在数据面故障时自动放行未知流量；可暂停非关键报表，而不为恢复报表关闭支付域认证。
 
-## 八、扫雷自测与答案
+## 六、工程采用、资源预算和可操作排障
 
-1. **应用与 Mesh 各允许最多三次尝试，单次调用最多几次后端请求？**  
-   在每次应用尝试都触发代理三次且时间预算允许的最坏情况下是九次。若入口还有三次可达二十七次。必须说明“次数”包含首次请求，避免把三次重试误算为三次尝试。
+### 6.1 先从需要的通信能力推导部署方式
 
-2. **mTLS 正常，用户却读到别人的订单，网格哪里失效？**  
-   不一定是网格失效。工作负载身份认证不等于最终用户对象级授权。应用必须验证用户、租户和订单归属；检查网关身份传递和应用权限逻辑。
+| 已有条件/需求 | 选择及理由 | 不能提供的保证 |
+|---|---|---|
+| 5 个同语言服务，成熟 SDK 和应用 TLS，只有一条入口、证书流程稳定 | 优先 SDK + 平台 CA + CNI；少一层进程与转发；API Gateway 管入口 | 语言 SDK 不会自动治理另一语言未接入服务，需版本协调 |
+| 60 个多语言服务，需要统一工作负载身份、HTTP 路由、服务级授权并已具备 K8s 运维 | Sidecar mesh 可独立实施 L7，隔离每实例数据面；逐个版本/路径试点 | 不能将业务幂等、最终用户授权、应用内指标交给网格 |
+| 大量服务只需 L4 身份/加密，少数需 L7、能运营节点代理 | Ambient ztunnel + 目标服务 waypoint，解耦升级；先核对版本功能 | L4 模式不具备 path policy，waypoint 未必涵盖所有入口 |
+| 高吞吐流媒体、主机网络、UDP/专用协议，必须端到端加密且不能代理终止 | 先测试协议支持/性能，有可能直接应用 TLS 或网络层隔离更合适 | 不承诺通用 L7 或固定开销 |
+| 混合虚机/跨集群 | 先确认身份信任域、服务发现、多网络 gateway 以及可见性 | 不应因为名字相同认为跨集群服务自动可达或可信 |
 
-3. **启动时代理容器 Running 就可以做数据库迁移吗？**  
-   不能。还需配置、证书及转发可用，且迁移容器的路径确实被支持。应验证就绪条件及启动依赖，避免应用与代理相互等待。
+### 6.2 容量计算必须明确假设，不能背厂商性能数字
 
-4. **回滚金丝雀权重是否能撤回写入？**  
-   不能。路由控制后续流量，不回滚业务事务或消息。版本共存、数据迁移兼容和补偿流程必须独立设计。
+假设 60 个 service、平均各 5 个 Pod，15 个节点。教学资源预算（不是实测，也不是产品默认）：Sidecar request 每 Pod 100m CPU、128Mi；ztunnel 每节点 500m CPU、512Mi；10 个需 L7 的 waypoint Deployment 各 2 副本，每副本 500m CPU、512Mi。
 
-5. **节点模式不放 Sidecar，是否没有代理故障？**  
-   不是。故障被移到节点代理和可选七层代理，可能影响多个工作负载。要按共享组件容量与故障半径做隔离和演练。
+| 方式 | 代理 CPU request | 代理 RAM request |
+|---|---:|---:|
+| Sidecar 300 个 | 300*0.1 = 30 vCPU | 300*128 = 38400 Mi ≈ 37.5 Gi |
+| ztunnel 15 个 | 15*0.5 = 7.5 vCPU | 15*512 = 7680 Mi = 7.5 Gi |
+| waypoint 20 个 | 20*0.5 = 10 vCPU | 20*512 = 10240 Mi = 10 Gi |
+| Ambient 合计 | 17.5 vCPU | 17.5 Gi |
 
-6. **控制面失联时老实例正常，能否放心扩容？**  
-   不能。新实例可能需要身份签发、配置和发现信息。已有缓存的成功不证明新工作负载可用，应监测并演练扩容与续期。
+以上未算 istiod、gateway、CNI、日志/SaaS 存储，且 request 是调度预留，不是 CPU 使用量或计费。若 L7 服务从 10 增至 25 且各需 2 个相同 waypoint，则 50*0.5+7.5=32.5 vCPU，可能超过 Sidecar 假设，不能简单断言 Ambient 更便宜。若某节点运行 20 个网格 Pod，共享 ztunnel 失效可能影响该节点 20 个服务实例；单 sidecar 失败一般影响一个 Pod。还要分散 waypoint 副本、控制面、CA 及节点级域。
 
-7. **代理能看到所有业务错误吗？**  
-   不能。HTTP 200 中的业务失败、异步处理失败或应用内部问题需要业务指标和插桩。代理遥测覆盖通信边界，不能替代业务可观测性。
+尾延迟不宜简单加各 hop 的 P99。比较同一端到端请求样本、相同 payload、流量与连接复用：基线 1k/s、2k/s、4k/s，分别 warm keep-alive 与新建连接（握手 CPU）、HTTP/2 长 stream、混合报文大小、有/无 L7 filter 和 telemetry。采集 source/client P50/P95/P99、错误率、排队、CPU throttling、RSS、连接/stream 数及入口业务 SLI。采用 Little's Law 的稳定近似：1000/s、平均等待 100ms -> 平均并发约 100；若代理资源不足将平均时间推至 400ms -> 约 400 并发，连接/请求限制需考虑排队正反馈；该近似不直接给 P99。瓶颈可能在代理而非应用 CPU；单扩 app 不增加共享 waypoint 能力。
 
-8. **Job 主容器退出后代理仍运行，应直接套用 Web 服务停机脚本吗？**  
-   不应。先识别普通辅助容器还是原生 Sidecar，再验证该版本的完成和终止语义，并覆盖失败取消及长连接排空。粗暴停止代理可能截断最终出站确认。
+教学验收目标而非实测：基线下成功率 >=99.9%、P99 <=250ms，启用 mesh 后仍满足，且代理 CPU 在峰值演练有 30% 余量；新证书、取消入口、控制面断连、节点代理失败、策略负例全部过关。若资源/latency 不合格，分别减少 filter、调整连接复用与采样，再验证，不靠禁用安全机制换取性能。
 
-## 九、速记
+### 6.3 分阶段采用、升级与故障排查案例
 
-- 数据面处理请求，控制面管理策略；失联、失效与证书到期不是同一故障。
-- mTLS 认证身份并保护传输；服务授权和最终用户授权仍要分别执行。
-- Sidecar 隔离与逐 Pod 成本并存；节点共享降低某些耦合，也扩大某些故障域。
-- 七层能力需要看见协议；透明捕获和全量覆盖必须用实际路径验证。
-- 重试次数相乘，超时不等于回滚；幂等由业务状态保证。
-- 版本分流不能撤销副作用；镜像写流量也可能执行真实操作。
-- 生命周期检查冷启动、就绪、排空、Job、长连接和轮换。
-- 采用网格要有明确收益、运营团队、性能基线、安全负例与退出路径。
+案例：12:00 上线 read-canary 5% 后，1000/s GET /stock/A 的用户错误从基线 0.1% 上升到约 5%，POST v1 正常。代理视角（虚构）显示出站 v2 cluster UH；有 2 个 order 副本，大约 10% 流量由第二副本处理，只有第一个副本看到新权重。
 
-## 十、一手来源与验证范围
+排查从最小范围推进：
 
-以下资料用于核验，不替代正文。核验日期为 2026-12-12；部署前应对照锁定产品版本，不能把动态 latest 页面当永久兼容承诺。
+1. **定义分母和影响**：仅 GET /stock、version=v2，业务层非重试计数 50/1000 错误若所有来源均生效；若 90% 来源已生效且 v2 全败，期望约 45/1000，叠加基线误差而非精确值。按来源/版本的 route 分布对照，不能所有错误都归 TLS。
+2. **网络与端点**：kubectl get Service/EndpointSlice、Pod readiness、labels。若 I3 实际标 version=v02（或没 Ready），相关 EDS 无健康 host；v1/I1/I2 可用。verify DestinationRule subset label 和实际 endpoints；DNS 成功不能证明 v2 存在。若无端点不再增重试。
+3. **配置期望与实际**：用第 1 节 proxy-status、proxy-config routes/clusters/endpoints，逐 source/target 查 xDS 版本。若两源一个还在旧权重，等待或修复配置传播；不把一个 SYNCED 当全部代理接受。执行 istioctl analyze -n shop 检查配置引用（隔离环境命令未执行），静态有效不等于授权/数据面成功。
+4. **连接与认证**：若端点存在但 UF，先查目标监听/网络策略和 transport socket TLS mode，确认 STRICT/ISTIO_MUTUAL、信任链、身份 SAN、过期及时间。Secret 检查注意不要泄露私钥。若目标代理日志显示 403 而应用无日志，检查 selector 和源 principal、JWT issuer/aud/method/path；若应用也有 403，则核查资源归属。
+5. **恢复动作**：暂停加权、将普通读路由 v2 权重归零（保持安全规则不变），确认各源接收更新，观察新增流量和已建立 stream。修复标签并隔离测试 v2，接着小比例开放。恢复标准是用户 SLI 回到基线、无异常 retry/UH/UF、负例仍拒绝，并确认没有写入副作用；不是“curl 一次成功”。
+6. **运营分工**：平台团队负责控制面可用性、版本兼容、证书和默认路径拦截；服务团队负责业务幂等、用户授权及接口 SLO；安全团队负责 CA、身份签发权限与审查例外。一次代码审查应核对具体 selector/端口、原/新状态矩阵、回滚的受影响对象、实际超时预算和可见性，不只审批 YAML 格式。
 
-- [Istio Security](https://istio.io/latest/docs/concepts/security/)：当日文档显示 v1.32，用于工作负载身份、证书管理、认证与授权机制。
-- [Istio 数据平面模式](https://istio.io/latest/docs/overview/dataplane-modes/)：用于 Sidecar、Ambient 及四层/七层能力区分。本文没有采用页面性能数值作为本系统开销结论。
-- [Kubernetes Sidecar Containers](https://kubernetes.io/docs/concepts/workloads/pods/sidecar-containers/)：原生 Sidecar 的声明、启动、终止和 Job 行为；稳定性边界为 Kubernetes 1.33，具体 Mesh 集成另行确认。
+部署升级可采用并存的 control-plane revision：先准备新 revision 与 CRD 兼容，选择隔离 namespace/Pod 重新注入，验证其与老代理/网格模式互通、证书续期和路由配置，再分批扩展并回收旧版本；改变注入 revision 不会立刻换正在运行的 sidecar。查看官方版本偏差/兼容矩阵；不要同时变更应用、proxy、控制面、身份与根证书导致无法归因。回滚 proxy 前验证旧 proxy 对新配置字段、信任链与数据面的兼容；回滚路由、回滚配置、拔掉代理分别影响不同层。不要以生产绕过代理实验作为故障修复；只在隔离实验判定策略覆盖。
 
-本文实施步骤与故障场景为工程推理；未实际部署集群、运行故障注入或性能测试。
+## 七、面试练习：完整回答与连续追问（非公司官方题）
+
+### 7.1 给你一条 GET /stock/A，讲清数据面与控制面
+
+**答：** DNS 返回 inventory Service ClusterIP:80，源 Pod TCP 被捕获到本地 listener，HTTP route 按 URI 选 subset，再用 EDS endpoint 建连；源代理与目标代理 mTLS，目标代理验证 peer 并授权，内部连接交应用的 8080。istiod 从 Service/EndpointSlice 与 CRD 编译配置，不同步转发此 HTTP 请求。若 app 自带内层 HTTPS，代理只见连接信息，无法按加密 HTTP path 处理。
+
+**追问：** P1 ACK，P2 未收到更新，I2 已下线，会怎样？P2 仍可能选旧 endpoint，出现 connect failure；P1 依然要验证 active listener/endpoint 与数据面。ACK 不证明全部类型和代理原子同步。
+**再追问：** DNS 正常是否排除错误？只证明逻辑名称可解析；Service selector、subset 和 EDS 可能不一致，也可能认证/授权失败。
+
+### 7.2 为什么两个 Pod 都有有效证书还会拒绝访问？
+
+**答：** 认证需验证可信 CA、有效期、对端期望身份和私钥持有。report 有有效证书只能证明其是 report；inventory 的 ALLOW 对 report 只开 GET /stock/*；POST 被 DENY。若误用 order ServiceAccount，两个 workload 获相同身份，单靠 service principal 无法区分。
+
+**追问：** 证书过期为何老 gRPC stream 还在？完整握手已在有效期内完成，证书不会每条消息重新验证；控制 session lifetime/drain 和策略/网络隔离。
+**再追问：** 更换 CA 时可否立刻删除 A？不行，旧 A 叶仍存在；先分发 A+B、换叶、验证、清旧信任。若签发根泄露，应立即按事件设计隔离和撤销，不盲从正常轮换。
+
+### 7.3 求值题：已有 ALLOW order POST、又新增 ALLOW order+JWT，没 JWT 的请求是否会拒绝？
+
+**答：** 不会必然拒绝。任一 ALLOW 匹配即可，旧规则仍允许。应修改/撤销旧宽规则并验证实际下发。只创建 RequestAuthentication 不足：缺凭据无 request principal，需授权规则要求该 principal。错误 Token 被认证拒绝；有效 Token 仍不证明具体订单归属。
+
+**追问：** 空 ALLOW 与 rules:[{}]？前者无匹配，存在适用 ALLOW 因此默认拒绝（若还存在其他允许策略则可能放行）；后者任意请求匹配。
+**再追问：** TCP 没 method 时 DENY POST 会怎样？Istio DENY 对缺失 HTTP 属性视为匹配，若端口匹配可拒绝该 TCP；要限定端口和协议、测试真实流量。
+
+### 7.4 金丝雀的 5% 配置为何出现 503？能立即回滚吗？
+
+**答：** Route 根据比例选择 v2 cluster，cluster 由 DestinationRule subset 标签过滤实际端点。若 v2 无健康端点，该部分请求可能 UH/503；不是自动按所有 v1/v2 Pod 平均。先归零普通读 v2 权重，查源 proxy 实际路由更新、监控再修标签。已有 stream/已提交数据不能撤销。
+
+**追问：** 100 次必有 5 次去 v2？独立抽样近似下期望 5；全未命中也有约 0.592% 概率；长连接/粘性会改变观察。
+**再追问：** 镜像 100% 写请求能测试吗？主路径忽略镜像响应不代表不执行副作用；只允许隔离 shadow/只读或模拟外部动作。
+
+### 7.5 Timeout + retries 的数字如何算？网格如何防重复扣款？
+
+**答：** Istio attempts 是重试数，不是总尝试数。应用、代理、gateway 各 3 次总尝试可能放大 27。route timeout=300ms，首次 200ms 返回可重试错误、实际退避 60ms，下一次最多剩 40ms。后端 commit 后响应丢失，源无法凭 timeout 知道是否成功，禁重试只能减少机会，持久幂等键与业务事务保证重复执行不再扣款。
+
+**追问：** 将 attempts=1 是否保障额外流量 <=10%？否，100% 请求都可能遇到可重试失败。并发 retry budget 与每秒全局预算是两种不同控制，须标明分母与范围。
+**再追问：** 每源最多 100 并发，10 源是否整个 inventory 最多 100？否，cluster/代理作用域不同，理论可以接近 1000，需要服务端容量保护。
+
+### 7.6 冷启动为什么 Running 仍失败？Job 为什么不结束？
+
+**答：** 普通同级容器无启动顺序 guarantee，代理可能未获得配置与证书，而应用已连接 DB。Kubernetes 原生 Sidecar 是 restartPolicy Always 的 initContainer；started 条件取决于 startupProbe，readiness 影响 Pod Ready。若 startupProbe 只检查进程，仍可能业务失败。普通常驻代理阻止 Job 完成，原生 sidecar 不阻塞主任务完成。
+
+**追问：** 30s grace，preStop 15s，主 app 需 20s，proxy 要 5s？40s 需求超过预算，可能强杀；不能给各容器分别算 30s。
+**再追问：** consumer commit 后 ACK 前被杀？消息会可能重投，业务要去重，不能凭优雅关闭保证 exactly-once。
+
+### 7.7 Sidecar、Ambient 或 SDK 如何选？故障时会失去什么？
+
+**答：** 先分 L4/L7、协议、身份、跨集群路径与需求；多语言统一 L7 需要 sidecar 或 waypoint，只有少量同语言成熟 SDK 可能不值。用 300 Pod/15 节点/20 waypoint 的假设预算得 30 vCPU vs 17.5 vCPU，不代表真实消耗；扩 L7 waypoint 到 50 副本可能超出 30。节点共享代理失败可影响一节点多个 workload，需要按共享故障域测量。
+
+**追问：** 控制面挂了等于应用全断吗？不一定，已有配置和有效证书可服务，新的 endpoint、CA、撤销、扩容逐渐失效。
+**再追问：** 如何知道新策略真正生效？实际配置+正/负例，多来源/新老连接、Pod IP/Service/入口与出口路径；拒绝时用目标 proxy 日志/业务 trace 定位，不自动 fail-open。
+
+## 八、扫雷自测（含答案与理由）
+
+1. **Service port=80，targetPort=8080；PeerAuthentication portLevelMtls 写 80？** 不应。它按 workload 8080；VirtualService route destination.port.number 则是 service 80。
+2. **注入 namespace label 后，现有 Pod 立即有 proxy？** 否，普通 sidecar 注入是 Pod 创建时的 admission 修改，需重建并验证。
+3. **新 xDS RDS 已 ACK，能否断定 EDS 已更新？** 不能。资源类型独立，ACK 是局部资源可接受，不保证实际应用或请求成功。
+4. **mTLS 能隐藏 Pod 内 app 与 sidecar 之间的明文吗？** 典型 mesh mTLS 终止于代理，Pod 内可能明文；应用端到端 TLS 则牺牲某些 L7 可见性。
+5. **有效 report 证书能冒充 order 吗？** 若不同身份且验证/签发正确，不能。若两者共用 SA，则 principal 本来相同，规则不能区分。
+6. **PERMISSIVE 已有 90% mTLS 流量，可以写报告 100% 强制加密？** 不行；它允许明文，仍有旧客户端和可能绕过的路径。
+7. **RequestAuthentication 校验 JWT，缺 Token 返回 401？** 不必然。缺凭据可通过认证层，无 principal；依 ALLOW 要求 principal 拒绝，典型 403；无效 Token 常为 401。
+8. **ALLOW all 与 DENY report POST，谁赢？** 匹配 DENY 优先，不受 ALLOW 顺序影响。
+9. **在已开放 ingress 的 Pod 再加 default-deny NetworkPolicy，有没有覆盖开放？** 无，允许取并集；还需撤销宽规则。源 egress 若 deny，也无法连通。
+10. **TCP 端口上 DENY method=POST 会只拒绝 HTTP POST 吗？** 非 HTTP 流量无 method，Istio DENY 缺失属性视为匹配，可能拒绝整个 TCP 端口。
+11. **三 Pod I1/I2/I3、v1 95%、v2 5%，1000/s 每个约 333？** 否，两次选择。v1 两个各约 475，v2 单个约 50，前提均匀健康。
+12. **attempts=2、perTryTimeout=300ms、route timeout=500ms，只允许 2 次？** attempts=2 最多 3 次总尝试；如果第一次耗尽 300ms、退避 50ms，第二次最多剩 150ms，第三次未必开始，且重试条件必须匹配。
+13. **每代理 maxConnections=50 是否代表只能有 50 HTTP 请求？** 否，HTTP/2 多 stream 和请求阈值分别起作用；限制非严格全局。
+14. **I1 被 P1 outlier eject，P2 也必然不再使用 I1？** 否，被动健康状态按代理/cluster 观察，不是全局 Pod 删除。
+15. **源 proxy 503 UH，应直接给应用加线程池？** 先查无健康 endpoint、路由/标签/就绪和 xDS；扩应用线程不能修复 cluster 无端点。
+16. **只使用 ztunnel 能按 URI /reservations 授权吗？** 不解析 HTTP，需 L7 waypoint 或应用层，并验证所有来源的路径。
+17. **普通代理退出后可假设应用会直接 fallback？** 不可；若捕获仍在，可能无监听或失败。安全方案不应隐式放行。
+18. **Pod 删除后是否所有客户端马上停用该 IP？** 不保证；endpoint 传播与现有连接有竞态，grace/drain、重试语义和业务恢复共同保证结果。
+
+## 九、学习速记
+
+- 路径：Service DNS/ClusterIP -> 捕获 listener -> HTTP route -> cluster -> endpoint -> target proxy -> app；xDS 更新并非跨代理事务。
+- 证书：CA + SAN + 私钥证明；mTLS peer principal 与 HTTP JWT user principal 是两种身份；证书续期和连接生命周期独立。
+- 三层：网络两方向允许集合、服务端认证/授权、最终用户业务权限；空 ALLOW 与 allow-all 差异、DENY 优先、TCP 不具备 HTTP attributes。
+- 版本路由：Subset 标签 + 端点 + 权重；旧流量回滚不撤销提交；mirror 会执行副作用。
+- Retry：attempts=重试次数；deadline/退避/错误位置限制实际次数；连接池与 retry budget 是每源/cluster 的资源保护，不能冒充全系统配额。
+- 生命周期：startup/readiness/liveness、native vs regular sidecar、grace 共用、Job、长连接与 ACK。
+- Sidecar vs Ambient：逐 Pod vs 节点共享 L4，Waypoint 才 L7。用实际路径负例、身份、资源和用户 SLI 决定。
+
+## 十、官方来源与验证边界
+
+以下均为一手资料，核验日期 2027-01-01。使用 Istio 1.32 文档语义（当日 v1.32.2 页面），不是要求所有读者升级至动态 latest；应和安装版本的 CRD/schema、Envoy 版本及 Kubernetes 兼容矩阵比对。Envoy xDS API 以 v3 规范行为为主，以下 latest Envoy 文档当日为 1.41 dev 系列，不将 dev 特性视为 Istio 1.32 保证。Kubernetes 原生 Sidecar 的稳定版本边界 1.33，不依赖未来版本特性。
+
+- [Istio 数据平面模式](https://istio.io/latest/docs/overview/dataplane-modes/)、[Ambient 概览](https://istio.io/latest/docs/ambient/overview/)、[Ambient 数据路径](https://istio.io/latest/docs/ambient/architecture/data-plane/)、[Ambient 捕获](https://istio.io/latest/docs/ambient/architecture/traffic-redirection/)。
+- [Envoy xDS 协议](https://www.envoyproxy.io/docs/envoy/latest/api-docs/xds_protocol)、[Istio proxy-config 排查](https://istio.io/latest/docs/ops/diagnostic-tools/proxy-cmd/)。
+- [Istio Security/身份签发](https://istio.io/latest/docs/concepts/security/)、[TLS 配置](https://istio.io/latest/docs/ops/configuration/traffic-management/tls-configuration/)、[PeerAuthentication](https://istio.io/latest/docs/reference/config/security/peer_authentication/)、[AuthorizationPolicy](https://istio.io/latest/docs/reference/config/security/authorization-policy/)、[RequestAuthentication](https://istio.io/latest/docs/reference/config/security/request_authentication/)、[JWT 授权示例](https://istio.io/latest/docs/tasks/security/authorization/authz-jwt/)。
+- [TLS 1.3 RFC 8446](https://www.rfc-editor.org/rfc/rfc8446)、[Kubernetes NetworkPolicy](https://kubernetes.io/docs/concepts/services-networking/network-policies/)。
+- [VirtualService API](https://istio.io/latest/docs/reference/config/networking/virtual-service/)、[DestinationRule API](https://istio.io/latest/docs/reference/config/networking/destination-rule/)、[Envoy Response Code Details](https://www.envoyproxy.io/docs/envoy/latest/configuration/http/http_conn_man/response_code_details)。
+- [Kubernetes Sidecar Containers](https://kubernetes.io/docs/concepts/workloads/pods/sidecar-containers/)、[Pod 生命周期](https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/)、[Istio 应用健康探针](https://istio.io/latest/docs/ops/configuration/mesh/app-health-check/)、[MeshConfig/ProxyConfig](https://istio.io/latest/docs/reference/config/istio.mesh.v1alpha1/)。
+
+本次实际验证：OpenSSL 3.5.10 在隔离临时目录签出带 URI SAN 的叶证书，以 A 验证成功、B 验证失败（error 20）、A+B 验证成功，SAN 输出与预期相同；实验结束删除临时私钥/证书。Python 3.12.16 的授权模型与流量/预算模型均执行且通过 assertion；它们仅验证教学算术和布尔逻辑，不是代理/网络插件实现测试。8 个 YAML 代码块做语法解析和静态交叉核对（含多文档、镜像片段）。未运行 Kubernetes、Istio、Envoy CLI、真实握手、集成测试、故障注入或性能测试；配置含教学身份、不可解析的 example.invalid 地址和占位镜像，必须在锁定版本的隔离集群替换实际资源并验证以上正反路径，不能直接用在生产。未虚构实测吞吐量或延迟。

@@ -3,53 +3,50 @@
   "path": "05-微服务架构/05-服务治理与可观测性/03-Service-Mesh、Sidecar与零信任通信.md",
   "base_commit_sha": "cf27b5e050f5db9b9c5b09f7e272c8612463fd73",
   "base_blob_sha": "8b5a44e940818b1cf2be4ba2a414f06501b9f4e2",
-  "draft_blob_sha": "eb1192177b2c4ce1561d5a916d37fef263887465",
+  "draft_blob_sha": "20847fd539110896827c2ab1c359e6b5f295f44a",
   "run_token": "afb717ef4dbf47f2ad5156187baead1ae042",
   "lease_epoch": 54,
-  "checkpoint_seq": 3,
-  "previous_checkpoint_commit_sha": "e2c82d6335620f73bb266880686be7730c7b7a5f",
+  "checkpoint_seq": 4,
+  "previous_checkpoint_commit_sha": "137a15f69ebaf8bf8e75efb8afceb9806fef8c4e",
   "knowledge_units": [
     {
       "id": "U1",
       "title": "请求路径、捕获、xDS 与 Ambient",
       "status": "COMPLETED",
-      "checks": "Service/Pod/Endpoint、典型三个连接、捕获、协议与注入、xDS v3 ACK/NACK和两代理版本时序、Ambient ztunnel/waypoint路径；官方文档核验，CLI未运行"
+      "checks": "Service/Pod/Endpoint、典型三个连接、捕获、协议与注入、xDS v3 ACK/NACK和两代理版本时序、Ambient ztunnel/waypoint路径；Service YAML静态检查、官方文档核验，CLI未运行"
     },
     {
       "id": "U2",
       "title": "mTLS、身份、TLS 证书轮换",
       "status": "COMPLETED",
-      "checks": "TLS1.3双向身份、CSR/SDS、SA/SPIFEE映射、续期/时钟/长连接/根轮换演绎；OpenSSL 3.5.10 实际链校验 A成功/B失败/A+B成功、URI SAN一致"
+      "checks": "TLS1.3双向身份、CSR/SDS、SA/SPIFFE映射、续期/时钟/长连接/根轮换演绎；OpenSSL 3.5.10 实际链校验 A成功/B失败/A+B成功、URI SAN一致"
     },
     {
       "id": "U3",
       "title": "NetworkPolicy、身份授权、JWT 与迁移",
       "status": "COMPLETED",
-      "checks": "Sidecar PeerAuthentication/DestinationRule、真实 YAML ALLOW/DENY、空规则、TCP 缺失属性、NetworkPolicy并集/双方向、JWT缺失凭据、用户业务授权和渐进迁移；Python 3.12.16 authz 模型通过"
+      "checks": "Sidecar PeerAuthentication/DestinationRule、真实 YAML ALLOW/DENY、空规则、TCP 缺失属性、NetworkPolicy并集/双方向、JWT缺失凭据、用户业务授权和渐进迁移；Python 3.12.16 authz 模型通过，测试命令未运行"
     },
     {
       "id": "U4",
       "title": "分流、镜像、超时重试、连接与遥测",
       "status": "COMPLETED",
-      "checks": "VirtualService/DestinationRule实际分流、subset与就绪/权重、镜像副作用、attempts重试次数、截止时间/预算/幂等、连接池和 outlier 作用域、代理遥测与故障标志；Python 3.12.16 traffic 模型通过；YAML/链接待最终检查，集群未执行"
+      "checks": "VirtualService/DestinationRule分流、subset就绪及权重、镜像副作用、attempts重试次数、截止时间/预算/幂等、实际retryBudget分母、连接池和 outlier 作用域、代理遥测与故障标志；Python 3.12.16 traffic 模型通过"
     },
     {
       "id": "U5",
       "title": "Sidecar 生命周期、控制面和故障语义",
-      "status": "PENDING",
-      "checks": "尚未复审通过"
+      "status": "COMPLETED",
+      "checks": "Kubernetes普通与原生Sidecar、started/readiness/probe rewrite、30s grace时序、Job/长连接/消费者ACK、控制面断连与数据面/证书故障矩阵；官方文档核验，生命周期 YAML 静态验证，未部署"
     },
     {
       "id": "U6",
       "title": "采用成本、排障、面试及逐节验收",
-      "status": "PENDING",
-      "checks": "尚未复审通过"
+      "status": "COMPLETED",
+      "checks": "选型与资源预算反例、可操作UH/UF/403定位、分阶段发布/回滚与故障域；7组递进面试、18自测及答案；全文原主题/章节边界检查，8 YAML块11文档解析及端口/权重/策略结构检查通过，36围栏成对、46标题无重复、4相对链接存在，官方来源核验；OpenSSL/Python模型通过，无真实集群/性能测试"
     }
   ],
-  "pending_issues": [
-    "U5",
-    "U6"
-  ],
-  "next_action": "U5/U6：完成生命周期、故障域、成本/排障、面试自测与全文验收。",
-  "final_review": "PENDING"
+  "pending_issues": [],
+  "next_action": "全章逐节验收通过，核验默认分支最新 lease/base blob/策略后，原子发布正文与进度。",
+  "final_review": "PASSED"
 }
