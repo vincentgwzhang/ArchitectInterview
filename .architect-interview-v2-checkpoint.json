@@ -1,0 +1,59 @@
+{
+  "quality_standard_id": "mechanism-scenario-v2",
+  "path": "05-微服务架构/05-服务治理与可观测性/05-Golden-Signals、SLO-Dashboard与故障复盘.md",
+  "base_commit_sha": "769fb6afe4cd94f939cd51dd4bda617b4af1d86a",
+  "base_blob_sha": "750232cfe228201124481eab23b8cb03a1939661",
+  "draft_blob_sha": "750232cfe228201124481eab23b8cb03a1939661",
+  "run_token": "a1a5af72-754c-43f7-ba4f-144ccb3307f1",
+  "lease_epoch": 56,
+  "checkpoint_seq": 1,
+  "previous_checkpoint_commit_sha": null,
+  "knowledge_units": [
+    {
+      "id": "U1",
+      "title": "用户旅程、四黄金信号与可推演观测",
+      "status": "PENDING",
+      "checks": "尚未复审通过"
+    },
+    {
+      "id": "U2",
+      "title": "SLI 契约、异步 cohort、窗口及错误预算计算",
+      "status": "PENDING",
+      "checks": "尚未复审通过"
+    },
+    {
+      "id": "U3",
+      "title": "多窗口 burn rate、PromQL 告警规则与数据质量",
+      "status": "PENDING",
+      "checks": "尚未复审通过"
+    },
+    {
+      "id": "U4",
+      "title": "Dashboard 分层、告警响应链和治理决策",
+      "status": "PENDING",
+      "checks": "尚未复审通过"
+    },
+    {
+      "id": "U5",
+      "title": "事故指挥、缓解、恢复、Postmortem 与学习闭环",
+      "status": "PENDING",
+      "checks": "尚未复审通过"
+    },
+    {
+      "id": "U6",
+      "title": "逐节面试追问、自测、来源和验证",
+      "status": "PENDING",
+      "checks": "尚未复审通过"
+    }
+  ],
+  "pending_issues": [
+    "U1",
+    "U2",
+    "U3",
+    "U4",
+    "U5",
+    "U6"
+  ],
+  "next_action": "先完成 U1、U2 核心观测与预算",
+  "final_review": "PENDING"
+}
