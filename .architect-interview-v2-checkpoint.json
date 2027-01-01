@@ -1,0 +1,59 @@
+{
+  "quality_standard_id": "mechanism-scenario-v2",
+  "path": "05-微服务架构/05-服务治理与可观测性/04-服务目录、API治理与依赖关系管理.md",
+  "base_commit_sha": "79c2f8523d0eda8d19c90151c69d86e1a8163874",
+  "base_blob_sha": "98ba5c35dacb3b8a8c14c1dd5ee406a065fe8690",
+  "draft_blob_sha": "98ba5c35dacb3b8a8c14c1dd5ee406a065fe8690",
+  "run_token": "21cf4459-bcfc-45e2-b5a7-2b35496b02ae",
+  "lease_epoch": 55,
+  "checkpoint_seq": 1,
+  "previous_checkpoint_commit_sha": null,
+  "knowledge_units": [
+    {
+      "id": "U1",
+      "title": "实体与部署身份、字段权威来源、同步与对账",
+      "status": "PENDING",
+      "checks": "尚未复审通过"
+    },
+    {
+      "id": "U2",
+      "title": "API契约注册、方向兼容、分页错误语义",
+      "status": "PENDING",
+      "checks": "尚未复审通过"
+    },
+    {
+      "id": "U3",
+      "title": "Guardrail、契约与制品证据、运行策略",
+      "status": "PENDING",
+      "checks": "尚未复审通过"
+    },
+    {
+      "id": "U4",
+      "title": "有类型依赖图、影响分析、关键路径和故障语义",
+      "status": "PENDING",
+      "checks": "尚未复审通过"
+    },
+    {
+      "id": "U5",
+      "title": "团队归属、Tier、容量、恢复及生命周期退役",
+      "status": "PENDING",
+      "checks": "尚未复审通过"
+    },
+    {
+      "id": "U6",
+      "title": "逐节面试追问、自测、来源和验证",
+      "status": "PENDING",
+      "checks": "尚未复审通过"
+    }
+  ],
+  "pending_issues": [
+    "U1",
+    "U2",
+    "U3",
+    "U4",
+    "U5",
+    "U6"
+  ],
+  "next_action": "先完成目录实体模型与同步、接口契约",
+  "final_review": "PENDING"
+}
