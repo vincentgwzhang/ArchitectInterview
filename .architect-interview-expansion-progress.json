@@ -2525,16 +2525,7 @@
       "07-AWS云架构/08-成本优化与FinOps/04-Spot、Savings-Plans、Reserved-Instances的组合策略.md",
       "07-AWS云架构/08-成本优化与FinOps/05-单位经济成本、成本异常检测与FinOps文化.md"
     ],
-    "active": {
-      "path": "05-微服务架构/05-服务治理与可观测性/03-Service-Mesh、Sidecar与零信任通信.md",
-      "base_commit_sha": "cf27b5e050f5db9b9c5b09f7e272c8612463fd73",
-      "base_blob_sha": "8b5a44e940818b1cf2be4ba2a414f06501b9f4e2",
-      "wip_branch": "architect-interview/v2-wip/0b57af3dd26c33ef",
-      "run_token": "afb717ef4dbf47f2ad5156187baead1ae042",
-      "lease_epoch": 54,
-      "lease_until": "2027-01-01T12:57:18.110Z",
-      "last_checkpoint_commit_sha": "137a15f69ebaf8bf8e75efb8afceb9806fef8c4e"
-    },
+    "active": null,
     "lease_epoch": 54,
     "lease_duration_seconds": 900,
     "lease_renew_interval_seconds": 300,
@@ -4039,6 +4030,32 @@
         ],
         "commit_sha": null,
         "checkpoint_commit_sha": "f1d9bc296bc855ab3ecb603eaf146d68c79ebced"
+      },
+      "05-微服务架构/05-服务治理与可观测性/03-Service-Mesh、Sidecar与零信任通信.md": {
+        "path": "05-微服务架构/05-服务治理与可观测性/03-Service-Mesh、Sidecar与零信任通信.md",
+        "status": "REWRITTEN",
+        "quality_standard_id": "mechanism-scenario-v2",
+        "reviewed_at": "2027-01-01T12:49:08.377Z",
+        "base_blob_sha": "8b5a44e940818b1cf2be4ba2a414f06501b9f4e2",
+        "content_blob_sha": "20847fd539110896827c2ab1c359e6b5f295f44a",
+        "coverage": [
+          "请求路径、捕获、xDS 与 Ambient",
+          "mTLS、身份、TLS 证书轮换",
+          "NetworkPolicy、身份授权、JWT 与迁移",
+          "分流、镜像、超时重试、连接与遥测",
+          "Sidecar 生命周期、控制面和故障语义",
+          "采用成本、排障、面试及逐节验收"
+        ],
+        "checks": [
+          "Service/Pod/Endpoint、典型三个连接、捕获、协议与注入、xDS v3 ACK/NACK和两代理版本时序、Ambient ztunnel/waypoint路径；Service YAML静态检查、官方文档核验，CLI未运行",
+          "TLS1.3双向身份、CSR/SDS、SA/SPIFFE映射、续期/时钟/长连接/根轮换演绎；OpenSSL 3.5.10 实际链校验 A成功/B失败/A+B成功、URI SAN一致",
+          "Sidecar PeerAuthentication/DestinationRule、真实 YAML ALLOW/DENY、空规则、TCP 缺失属性、NetworkPolicy并集/双方向、JWT缺失凭据、用户业务授权和渐进迁移；Python 3.12.16 authz 模型通过，测试命令未运行",
+          "VirtualService/DestinationRule分流、subset就绪及权重、镜像副作用、attempts重试次数、截止时间/预算/幂等、实际retryBudget分母、连接池和 outlier 作用域、代理遥测与故障标志；Python 3.12.16 traffic 模型通过",
+          "Kubernetes普通与原生Sidecar、started/readiness/probe rewrite、30s grace时序、Job/长连接/消费者ACK、控制面断连与数据面/证书故障矩阵；官方文档核验，生命周期 YAML 静态验证，未部署",
+          "选型与资源预算反例、可操作UH/UF/403定位、分阶段发布/回滚与故障域；7组递进面试、18自测及答案；全文原主题/章节边界检查，8 YAML块11文档解析及端口/权重/策略结构检查通过，36围栏成对、46标题无重复、4相对链接存在，官方来源核验；OpenSSL/Python模型通过，无真实集群/性能测试"
+        ],
+        "commit_sha": null,
+        "checkpoint_commit_sha": "ccb906b4a5550d3f2fb9d148f4df563d05916d34"
       }
     },
     "checkpoint_protocol": {
