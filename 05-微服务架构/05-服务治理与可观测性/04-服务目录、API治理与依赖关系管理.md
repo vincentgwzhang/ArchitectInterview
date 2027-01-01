@@ -249,45 +249,173 @@ print(old_decode(pending), old_decode({"status": "ACCEPTED"}))
 
 反例：第一页后新增 id=35，则 cursor 第二页会读到 35；并不保证跨页快照。若 id 不唯一，用稳定复合键 (created_at,id) 而非时间单值。游标应绑定已经批准的 filter、sort、租户和页大小约束，编码/签名防篡改；签名不是加密，不把秘密写进去。明确是否支持一致性快照，否则消费者不能认为遍历必为某固定时刻数据全集。
 
-## 三、Guardrail：让正确做法成为默认路径
+## 三、Guardrail（自动化护栏）：从静态声明到可部署的证据（U3）
 
-Guardrail（自动化护栏）是在模板、构建、发布和运行边界落实共同规则，而非让委员会逐个批准所有接口。服务模板可以创建目录声明、健康检查、规范文件、测试骨架和遥测字段；Lint 检查命名与必填元数据；兼容检查比较已发布版本；网关执行认证、请求上限和访问记录。
+### 3.1 门禁不能只比较 Git 主分支
 
-一条可实施的流水线是：契约与代码提交后先验证语法及引用，再做结构差异与安全基线检查，运行提供方/消费者测试，生成绑定制品摘要的契约，部署小流量环境并验证实际行为。合并批准不等于生产发布，注册契约也不应提前宣称已运行。
+假定订单 o7、批处理 reconciliation r3 是生产消费者，inventory p19 正在生产。候选 p20 将 status 增加 PENDING，但不再提供旧 id。消费者驱动契约测试（Consumer-driven Contract Test, CDC 在本节特指契约测试，不是 Change Data Capture）由消费者定义依赖的请求/响应互动、provider state（例如 SKU S1 有 5 件可用）和匹配规则，再由真实 provider 测试环境验证。消费者的 Mock 通过只证明它按该约定发请求并处理示例；还必须让 provider 验证相同契约。
 
-规则要分严重度。缺失认证或公开敏感字段可以阻断；命名偏差可先警告；确需破坏兼容时走有负责人、消费者清单和截止时间的例外。紧急发布可以有受审计的快速路径，但例外要复查，避免“临时关闭检查”永久化。
+| 验证 pair | p19 | p20 | p21（保留 id，旧消费者路径仍返回旧枚举） |
+|---|---|---|---|
+| order o7: 必需 id、ACCEPTED | PASS | FAIL | PASS |
+| reconciliation r3: 旧路径查询预留 id | PASS | 未验证 | PASS |
+| order o8: 认识新值 PENDING，仍能读旧值 | PASS（若已验证） | FAIL（缺 id，同样依赖） | PASS |
 
-网关能验证令牌、限流和请求大小，应用仍需做对象级授权、业务校验和幂等。例如用户具有 orders:read 范围，也不能读取其他租户订单。测试必须包含无令牌、错受众、跨租户、重复请求和过大分页参数等负例；目录中声明“有安全策略”不是运行时执行证据。
+生产发布 p20 必须阻断：一个已知失败加一个 UNKNOWN 都不满足放行条件。p21 只有在矩阵证明与**当前生产和仍可访问的旧版**兼容时才放行。假如 o8 已在 staging，但生产仍是 o7，测试只覆盖 o8 并不够。生产是灰度状态 p19+p21 时，应验证要发布的消费者可与两者交互，或严格路由隔离；回滚窗口中的旧 provider 也要考虑。
 
-治理效果应看未知负责人比例、契约与生产偏差、消费者破坏事故、迁移时长和退役资源残留等指标。不能以 Lint 规则数量或审批数量作为成功标准。对小团队，可先使用仓库声明和简单检查；大型平台再引入门户、插件及集中分析，避免维护平台本身超过获得的收益。
+Pact Broker 是一类真实实现：记录消费者版本发布的 pact、provider 版本验证结果和部署环境，通过矩阵查询候选是否与目标环境相容。以下命令使用支持环境部署记录的 Pact Broker Client（示意，需部署自己的 Broker、配置连接和凭据，本章未调用）：
 
-## 四、依赖图：从服务名连线走向失败语义
+```bash
+# 发布之前：对已经发布验证结果的候选 provider 查询 production
+pact-broker can-i-deploy --pacticipant inventory --version p21 --to-environment production
+# 成功部署之后再登记：不要在构建成功或部署尝试时提前登记
+pact-broker record-deployment --pacticipant inventory --version p21 --environment production
+```
 
-### 4.1 静态声明与运行观测互补
+正式使用版本应为不可变构建标识，例如提交+制品 ID，而非每次覆盖的 latest 标签。生产环境记录更新必须与实际发布和回滚协调；失败发布不报成功，混合版本的运行窗口按拓扑/部署实例补足，不能把单条“已部署”记录当全体副本状态。Pact 矩阵只证明已登记的互动和匹配规则；未登记的脚本、真实网络、授权、交易语义和容量不在其证明范围内。完整的 API 测试实现见[OpenAPI、Contract-First 与消费者驱动契约测试](../../04-Java后端架构/03-API设计/04-OpenAPI、Contract-First与消费者驱动契约测试.md)。
 
-Dependency Map（依赖图）用节点表示服务、数据库、Topic、外部供应商等实体，用有向边表达调用或数据关系。静态声明表达设计意图和低频路径，运行 Trace、网关和 Broker 观测反映实际发生。两者都不完整：声明会过期，Trace 会采样并漏掉夜间批任务，Broker 关系也未必出现在一次请求 Trace 中。
+合并、发布、部署和验证为不同状态：
 
-每条边应包含来源证据、环境、最后观测时间、协议、同步/异步、必需/可选、超时重试、数据级别及负责人。未观察到不等于不存在，长期未确认的边要标为未知或待复核；不能直接删除。区分客户端尝试数与业务请求数，否则重试风暴会把依赖强度夸大。
+```text
+Git commit C21 + 契约快照 h21
+    -> lint/引用检查、与 prod 基线做 diff
+    -> 构建 image d21、以 d21 对消费者契约验证
+    -> 记录 d21 与 h21 的不可变关联及测试结果
+    -> 对当前环境矩阵判断可发布性
+    -> 部署灰度 d21 -> 检查真实路由、状态码、业务行为
+    -> 确认推广成功 -> 更新目录部署与注册中心发布指针
+```
 
-事件关系可建为 producer → Topic → consumer，而非简单说两个服务“解耦”。消费者依赖生产者事件语义和保留期，生产者可能依赖 Broker 可用性，业务流程还依赖消费者及时完成。异步降低同步等待，不能消除业务依赖和恢复责任。
+若 CI 先验证了 C21，实际部署却使用重新构建的 mutable tag d22，结果不能自动继承，因为测试的二进制和发布的二进制不同；若运行网关还指向 A1 不兼容的路由，规范通过也不能证明真实流量正确。因此制品摘要、契约摘要、配置版本、目标环境、消费者版本及验证时间应一同入证据。若在 can-i-deploy 后又发生消费者发布，旧审批可能失效；在发布前重新核对目标环境基线或使用组织的发布协调机制，并控制灰度可见性。
 
-### 4.2 关键路径、单点、循环与 Fan-in
+### 3.2 把规则落在能执行的位置，例外必须可失效
 
-Critical Path（关键路径）是在给定用户操作中决定完成时长的依赖链。并行调用不能全部相加，父调用包含子调用时间也不能重复累计。高延迟边若不在关键路径上，优化后可能不改善用户耗时。静态依赖图提供候选路径，需结合具体 Trace 和工作流验证。
+模板（Golden Path）创建服务声明、规范、测试骨架、健康检查与遥测字段。护栏不是架构委员会逐个过目，而是让错误在产生处被明确拒绝或提示。以下是小团队也可实现的决策表（阈值为示例政策）：
 
-Single Point of Failure（单点故障）是某组件失败足以使目标能力不可用。三个应用副本共用一个数据库仍可能有共同单点；两个区域依赖同一身份服务、DNS 或控制面，也不一定是真正独立。应从用户能力反推共同故障域，而不是按副本数判定高可用。
+| 规则 | 输入与执行位置 | PASS / FAIL 时行为 |
+|---|---|---|
+| Owner、API 引用可解析 | PR lint 查目录/签名快照 | 缺失阻止新服务；格式建议可警告 |
+| 已发布契约结构差异 | CI 比 provider h21 和生产 h19；方向按 U2 | 已知 breaking 拒绝，允许规范例外需验迁移 |
+| 消费者版本兼容 | 候选制品验证，发布前矩阵 | FAIL 或缺关键证据=阻断，不是零测试=绿 |
+| 鉴权、数据约束和分页上限 | 网关和应用负例验证 | 缺认证/公开敏感字段阻断上线 |
+| 发布行为 | canary 验证成功率、状态码和库存不变量 | 未达阈值暂停推广/回滚，旧成功指针不推进 |
 
-循环依赖如 A 同步调用 B，B 又必须回调 A，容易形成启动顺序、超时和变更耦合。检测到图上的环不等于一定死锁，但必须检查是否存在同时等待、锁持有和资源池耗尽。可通过明确领域边界、传递必要上下文、引入状态机或异步通知解环；异步化会增加最终一致性、重复处理和排障成本，不能只为让图好看而引入消息。
+例如网关策略接受 audience=inventory、scope=reservation:read 的 token，并限制 pageSize≤100。用户属于 tenant-A，携带合法 token 请求 tenant-B 的 reservation R9；网关仅知道令牌和路由，若应用未按 tenant 条件查询，仍可能泄露 R9。必须在应用查询按 resource owner/tenant 判定，预期 403 或约定的 404；目录中有安全策略标签不等于请求被正确授权，网关自身也不能验证任意领域不变量。负例还包括无令牌、错误 audience、超大 pageSize、同幂等键不同 payload；结合真实集成环境测试。Service Mesh/网关负责的认证与转发边界不替代业务授权。
 
-Fan-in 是一个服务被多少上游依赖。高 Fan-in 的身份、定价或配置服务需要谨慎发布、容量隔离和故障演练，但连接数量不是风险的全部：一个关键支付消费者可能比一百个非关键报表更重要。评估调用量、业务等级、失败是否降级、恢复窗口及共享数据影响。
+例外对象可包含 ruleId、serviceId、候选 digest、适用环境/期限、批准者、受影响消费者确认、替代控制和到期复核。例如 E12 仅豁免命名规则至 1 月 31 日，不豁免跨租户授权，不能复用于另一个 digest。紧急发布可经受审计快速批准，但保留原因、证据、后续改正日期，不关掉全组织检查。
 
-### 4.3 变更影响分析与故障推理
+目录故障的例外判断：既有服务只改日志，且有 10 分钟前签名的 Owner/兼容基线快照，策略允许 15 分钟内使用快照（还需独立可验证的安全检查）；目录不可用 20 分钟后或新服务没有 owner/身份时应拒绝或走紧急有记录的人工路径。读到了空列表不是“全部通过”。如果组织标记某安全规则不得豁免，则即使有批准也不能绕过。
 
-虚构场景：inventory 准备移除 v1 预留接口。目录显示 order 同步调用它，夜间 reconciliation 作业每周调用一次，还有 Topic 消费者用于库存对账。只看一天 Trace，可能漏掉后两种流程。正确做法是合并声明、代码引用、网关身份、事件订阅和负责人确认，分别验证各消费者是否已迁移。
+衡量治理效果用分母明确的数据：假设 50 个 Active 服务中 4 个 Owner 不可达，则 8% 未知责任；30 个已发布 API 中 3 个契约 digest 与部署不符，则 10% 漂移。要先定义观测时间、环境、未知值并分开计数。统计版本迁移覆盖率、消费者破坏事故、实际退役资源残留，优于统计 lint 数量。小团队可先以版本库声明+CI+查询索引实施；需要跨上百仓库/组织有高查询频率时再引入门户/集成，目录本身的维护、访问控制、收敛与可用性也有成本。
 
-依赖图支持事故时估计 Blast Radius（影响范围），但“上游连着故障服务”不代表上游必然不可用。缓存、超时、熔断和可选路径可能允许降级；反过来，恢复上游进程也不代表积压已处理完。Runbook 应给出服务级和端到端业务恢复证据。
+## 四、Dependency Map（依赖图）：从候选影响到因果推演（U4）
 
-多服务可靠性也不能机械相乘。只有在明确独立等假设下，串行必需依赖的可用性才可作近似乘积；共同区域故障、重试和缓存会改变结果。面试更应说明假设和共同故障域，而非给一个看似精确的总可用率。
+### 4.1 有类型的边和证据，而非只有箭头
+
+统一约定：**同步依赖边 A → B 表示 A 需要 B 的能力**；分析 B 失败/变更时沿反向边找 A。事件画出消息流与依赖方向，不能直接把 producer→consumer 的流向复制为故障依赖方向。
+
+教学数据（生产环境）：
+
+```text
+web -> order -> inventory -> inventory-db
+          |                   |          -> pricing (可选，允许缓存)
+          -> payment -> payment-db
+reconciliation -> inventory (每周一次，使用 A1)
+order --publish--> orders.accepted --deliver--> audit
+                            |
+                            +----> inventory-projector
+```
+
+消息流 order→Topic→audit 是数据路径；audit 依赖 Topic/Broker、order 提供语义及可重放窗口；order 是否依赖 audit 的及时完成，要看业务合规承诺（不能由箭头自动推出）。图中 D1 节点不必是“服务”，可为 DB、Topic、外部支付、DNS、身份或共享集群。若依赖某 API，边应尽量引用 A1 而非 S17：A1 退役只影响使用它的消费者，不一定影响使用 A2 的调用者。
+
+建议每条边保存 (caller, target, env, protocol, contractId, required, timeout/retry, dataClass, source, lastSeen, freshness, owningTeam)。例如：
+
+| caller→target | intent/observation | 决策信息 |
+|---|---|---|
+| order→inventory:A2 | 声明 + Trace，今天有流量 | sync, required, 120ms 超时 |
+| reconciliation→inventory:A1 | 代码+调度，每周一；今日未观测 | sync, required for reconciliation |
+| inventory→pricing | Trace 出现、声明未登记 | 先作 pending；Owner 确认缓存是否可降级 |
+| audit→orders.accepted | Broker group 订阅与 offset 证据 | async，延迟目标 60s，事件保留 7 天 |
+
+Trace（分布式调用链）只能显示已采到/已传播上下文的请求；夜间任务、未插桩应用、采样、共享身份、Broker 异步都可能漏边。7 天没有 trace 的边不能自动删除；用 gateway client identity、静态声明、代码调用/部署配置、调度、Topic 授权/订阅和人工核实补证。运行边频率也要区别 attempt 数与逻辑请求数：100 个请求中 10 个各重试 2 次，共 120 次尝试，不能当作 120 个独立业务调用。不同环境不能混图，且不能从 trace 新边自动授权。
+
+### 4.2 反向遍历、Fan-in 与环
+
+Fan-in 是直接依赖目标的上游数量，Fan-out 是目标直接依赖的下游数量。间接上游要递归求传递闭包。假设使用上图的同步关系，D1 故障后计算“候选影响”，包含可选边，但不是全部失败。下面用 Python 3 建反向索引、BFS（广度优先搜索，队列）并使用 visited 防环：
+
+```python
+from collections import defaultdict, deque
+
+deps = [
+    ("web", "order", True), ("order", "inventory", True),
+    ("order", "payment", True), ("inventory", "inventory-db", True),
+    ("payment", "payment-db", True), ("inventory", "pricing", False),
+    ("reconciliation", "inventory", True),
+]
+
+def impacted(failed, edges, required_only=False):
+    rev = defaultdict(list)
+    for caller, target, required in edges:
+        if not required_only or required:
+            rev[target].append(caller)
+    seen, todo = {failed}, deque([failed])
+    while todo:
+        for caller in rev[todo.popleft()]:
+            if caller not in seen:
+                seen.add(caller)
+                todo.append(caller)
+    return sorted(seen - {failed})
+
+print(impacted("inventory-db", deps))
+print(impacted("pricing", deps))
+print(impacted("pricing", deps, required_only=True))
+print(impacted("inventory-db", deps + [("inventory", "order", True)]))
+```
+
+预期：
+
+```text
+['inventory', 'order', 'reconciliation', 'web']
+['inventory', 'order', 'reconciliation', 'web']
+[]
+['inventory', 'order', 'reconciliation', 'web']
+```
+
+D1 的直接 Fan-in 是 1，但候选影响四个上游；pricing 虽同样可达四个，却是可选依赖，可以用缓存维持核心功能。required_only 仅是保守模型中的“纯必需依赖链”，仍不能判定真实失败：某条边也许有多个可用实例、容错或按请求条件才必需。图构建和遍历时间 O(V+E)，空间 O(V+E)；如果高频查询可缓存索引，但必须绑定 graph snapshot 与环境，变更后失效。按契约 ID、环境、版本过滤才能定位移除 A1 的具体消费者。
+
+为什么环不一定死锁？若 A 调 B 只读并立即返回，B 的 callback 是独立异步事件，就没有同步互等。但是设 A 的工作线程池只有 2，两个外部订单占满并同步等待 B；B 在返回前同步回调 A，回调进 A 队列无人执行，双方等待直至超时，造成线程饥饿。若取消 callback、在 A 请求 B 时传递所需数据，或分开处理回调资源，等待环可消失；单纯増加 2 个线程可能在下次高并发重现。异步化需处理状态、重复、重放和最终一致性，不能为消除图上的环强行加 Broker。
+
+### 4.3 关键路径、Blast Radius、共同故障域
+
+Critical Path 是特定请求/工作流决定完成时间的最长因果路径，不是最长单个 span 或静态依赖图。设同一请求中 order 自身入口 10ms，之后并行发起库存和支付，再用 10ms 汇总：
+
+| 时间区间 (ms) | 工作 |
+|---|---|
+| 0–10 | order 验证 |
+| 10–90 | inventory 80ms，其中 DB 60ms 被包含在内 |
+| 10–60 | payment 50ms |
+| 90–100 | order 汇总 |
+
+总时间 10+max(80,50)+10=100ms，库存是关键路径。不能把 60ms DB 重复加到 80ms，也不能把并行两支相加。支付从 50 降为 20，仍约 100ms；库存降为 30，支付仍 50，则约 70ms。若 payment 改为必须在库存成功后才执行，则串行 10+80+50+10=150ms。实际 Trace 需处理父子跨度、重叠、异步 link 和时钟误差；p95 也不能用每支 p95 直接相加（联合分布不同）。
+
+故障推演（假设关键流量路径库存必须成功且未命中可降级缓存）：
+
+| 故障 | 直接效果 | 对外效果/验证 |
+|---|---|---|
+| inventory-db 不可用 | inventory 三副本都不能可靠提交预留 | order 拒绝新订单，不应返回成功；查端到端成功率 |
+| pricing 500 | inventory 使用仍在允许新鲜度内的缓存 | 核心预留仍可用；缓存过期时按定价业务约束拒绝或降级 |
+| audit 消费停止 | Topic 积压，发布仍成功（Broker 可用） | 若 60s 合规延迟目标，超过则业务 SLO 已失败，即使 HTTP 成功 |
+| inventory 恢复进程 | 健康检查通过 | 仍需确认数据库可写、重试幂等、积压清空 |
+
+Blast Radius（影响半径）是给定故障下受影响的能力、用户或交易，不只是图可达节点数。高 Fan-in 的身份、定价、配置需要更谨慎发布、容量隔离和演练，但应按实际流量、业务等级和失败可选性区分优先级。
+
+Single Point of Failure（单点故障）指某资源独立失效足以使目标能力不满足要求。三服务副本共用一个 DB，两个区域共用权限服务/DNS/控制面，可能形成共同故障域。如果仅假定 inventory 和 payment 两个必需依赖独立，成功概率各 0.999 与 0.998，串行（或并行但两者都必需）联合成功概率为 0.999×0.998=0.997002，即 99.7002%；若共享故障域造成相关性，不可直接相乘，重试/缓存也改变成功事件。用用户能力划分故障域、模拟实际依赖，而非看副本数量或一串百分数。
+
+### 4.4 变更影响分析怎么落地
+
+A1 停用候选：查询静态关系显示 reconciliation 每周一调用；HTTP 网关记录 order o7 上周仍调用过 A1；Trace 仅有今日 A2。用契约键 A1+prod、客户端身份与版本筛选，得到 {reconciliation r3, order o7}，再核对夜间作业、共享凭据、Topic 订阅及旧 SDK。若 order 已升级 o8 但有旧离线任务或回滚到 o7 的可能，需要迁移证据和回滚策略；不能仅凭 24 小时 trace 删除 A1。对于 Topic 消费者，验证其是否依赖同一旧事件契约和保留期，不能凭 HTTP 图推断全部已迁移。生命周期的具体退出门禁见下一单元。
+
+边界：同步/异步通信选型、服务发现路由细节见[API Gateway、BFF、服务发现与负载均衡](../02-服务通信/02-API-Gateway、BFF、服务发现与负载均衡.md)；遥测采样与传播细节见[Metrics、Tracing、OpenTelemetry 与告警设计](02-Metrics、Tracing、OpenTelemetry与告警设计.md)。本节专注关系数据如何支持变化及故障分析，不将目录图充当监控、消息投递或事务系统。
 
 ## 五、Ownership：把责任写进交接与运营
 

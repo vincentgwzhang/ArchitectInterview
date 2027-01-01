@@ -3,11 +3,11 @@
   "path": "05-微服务架构/05-服务治理与可观测性/04-服务目录、API治理与依赖关系管理.md",
   "base_commit_sha": "79c2f8523d0eda8d19c90151c69d86e1a8163874",
   "base_blob_sha": "98ba5c35dacb3b8a8c14c1dd5ee406a065fe8690",
-  "draft_blob_sha": "46b5a7f5542c38db1a8ebdb3cfe59f02029ccebe",
+  "draft_blob_sha": "0bb8ce19af7d6c8a65d57d660656049d6e59a3a4",
   "run_token": "21cf4459-bcfc-45e2-b5a7-2b35496b02ae",
   "lease_epoch": 55,
-  "checkpoint_seq": 2,
-  "previous_checkpoint_commit_sha": "5541333656349a7243a99b59fa6b724c68dee431",
+  "checkpoint_seq": 3,
+  "previous_checkpoint_commit_sha": "4676074b8351c487f46b25bee7fd0a1e476e2110",
   "knowledge_units": [
     {
       "id": "U1",
@@ -24,14 +24,14 @@
     {
       "id": "U3",
       "title": "Guardrail、契约与制品证据、运行策略",
-      "status": "PENDING",
-      "checks": "尚未复审通过"
+      "status": "COMPLETED",
+      "checks": "实际Pact版本矩阵与发布命令、制品绑定、例外/安全负例、目录不可用策略；官方文档核验，外部Pact未执行。"
     },
     {
       "id": "U4",
       "title": "有类型依赖图、影响分析、关键路径和故障语义",
-      "status": "PENDING",
-      "checks": "尚未复审通过"
+      "status": "COMPLETED",
+      "checks": "关系方向/异步证据、反向遍历与环、关键路径/共同失效/候选影响；Python 3.12.16 BFS四组输出实测一致。"
     },
     {
       "id": "U5",
@@ -47,11 +47,9 @@
     }
   ],
   "pending_issues": [
-    "U3",
-    "U4",
     "U5",
     "U6"
   ],
-  "next_action": "继续 U3 门禁与制品证据、U4 依赖图与故障推演",
+  "next_action": "继续 U5 Owner/Tier/容量/生命周期退役，随后 U6 全章面试与验收",
   "final_review": "PENDING"
 }
