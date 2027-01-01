@@ -3,11 +3,11 @@
   "path": "05-微服务架构/05-服务治理与可观测性/02-Metrics、Tracing、OpenTelemetry与告警设计.md",
   "base_commit_sha": "5489f3cbd0fc48f9237e2967c3400f20f61f3de8",
   "base_blob_sha": "6f7aefa32b5a1f1c31eb2fc9769b20fe3959cfed",
-  "draft_blob_sha": "98266b5fbe8b39e8579acee6252a0e637a98bb09",
+  "draft_blob_sha": "2acb366e0e3e2cc188c707e143004d64c3617990",
   "run_token": "198b4f60-2692-43c1-8fe2-91c422d3543a",
   "lease_epoch": 53,
-  "checkpoint_seq": 3,
-  "previous_checkpoint_commit_sha": "f9f88c26aa44e5ab48adbe3ab90bef4786c5f3f2",
+  "checkpoint_seq": 4,
+  "previous_checkpoint_commit_sha": "de5a4441a36e86fda172a9225e0e31b95c981852",
   "knowledge_units": [
     {
       "id": "U1",
@@ -44,8 +44,10 @@
     {
       "id": "U5",
       "title": "Burn Rate、多窗口规则、无数据/低流量/通知生命周期、规则测试",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "SLO错误预算与流量变化、14.4/6/1阈值、双窗口分钟推演、PromQL record与set matching/for/keep_firing_for、Alertmanager route/inhibit/group计时、空/低流量/后台与规则测试；Python 双窗口和state通过、6个YAML语法校验（实际数量待最终核对），promtool/通知未运行"
+      ]
     },
     {
       "id": "U6",
@@ -55,9 +57,8 @@
     }
   ],
   "pending_issues": [
-    "Burn Rate、多窗口规则、无数据/低流量/通知生命周期、规则测试",
     "Exemplar 联动排障、完整复审、递进面试与自测及一手来源"
   ],
-  "next_action": "U5：Burn rate 与告警规则和通知验证",
+  "next_action": "U6：关联排障、面试自测与完整验收",
   "final_review": "PENDING"
 }

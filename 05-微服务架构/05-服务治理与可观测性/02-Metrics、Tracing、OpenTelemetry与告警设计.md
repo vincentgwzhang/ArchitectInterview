@@ -512,63 +512,241 @@ App 完成操作→SDK 内存队列/聚合→receiver→processor→sending queu
 
 资源预算同时算不同信号：上例全量 trace 约172.8GB/day原始，不是实际计费；头采样10%可大致减少已记录 trace 数据，尾采样若保留10%则后端出口下降，但前段 transport/缓存仍全量。先去除重复 span、高基数/无消费属性，按目标设代表性样本、服务优先级、冷热留存；不能靠采样扭曲 SLI。传输及存储权限/加密、资源隔离、源端最小化（禁止 token、完整 URL query、SQL bind、异常中的敏感内容），Collector 再兜底，展示隐藏不能回收已进入内存/网络的秘密。OTel 自监控例如 exporter queue size/capacity、拒收/失败/丢弃 counters、tail 早期驱逐与迟到计数（具体名及稳定性查发行版），用独立 synthetic probe 和告警送达 heartbeat；三信号共用一条故障通路不构成三份独立证据。
 
+## 5. 告警设计：将用户影响转换成可计算的状态机与通知时序
+
+### 5.1 SLO/Error Budget/Burn Rate 不是同一个量
+
+假设订单入口30天滚动、联合 good SLO=99.9%，允许不合格比例 e=1−0.999=0.001。期间恰10,000,000个合格完成事件，允许 bad=10,000个；若已经有2500个 bad，按这批已知分母计算消耗25%，剩7500。滚动窗会有新事件进入/旧事件移出，不是每月1日固定清零账本。Burn Rate = 近期窗口 bad/events 除以 e；若5min 100,000个合格请求中2000 bad，bad ratio=2%，BR=20x；窗口实际消耗当期预算2000/10000=20%，并不是20倍就等于耗尽20%或20分钟。两者需要的分母不同。
+
+在流量大致恒定的简化模型，T=30×24=720小时，长窗口 L 小时，burn b 时占周期预算约 b×L/T。想在1h 消耗2%时通知，阈值 b=0.02×720/1=14.4；6h 消耗5%阈值6；72h(3d) 消耗10%阈值1。相同阈值对应实际 bad 比例分别 0.0144、0.006、0.001。99.99%目标时 e=0.0001，同 b=14.4 只容许0.144%，阈值不能硬复制。若高峰1h流量占整周期10%，BR14.4 意味着该小时 bad≈14.4×0.1%=1.44%，消耗周期预算约14.4×10%=144%，而非2%；真实预算应按事件总量计量并考虑滚动窗口/未来分母变化。不能把时间近似当精确预算。
+
+双窗口条件：长窗口过滤仅短时波动、确认预算损失；短窗口确认损伤仍在发生。例已稳定60min，流量1000/min，t=0 开始10%失败持续10min后恢复；每分钟100 bad。忽略采集/评估外推且用整数分钟的精确计数窗口：
+
+| t | 最近60min bad/60000 | 近5min bad/5000 | 两窗是否 >1.44% |
+|---:|---:|---:|---|
+| 1 | 100/60000=0.167% | 100/5000=2% | 否，长窗口未超 |
+| 8 | 800/60000=1.333% | 500/5000=10% | 否 |
+| 9 | 900/60000=1.5% | 500/5000=10% | 是 |
+| 10 | 1000/60000=1.667% | 500/5000=10% | 是 |
+| 14 | 1000/60000=1.667% | 100/5000=2% | 是 |
+| 15 | 1000/60000=1.667% | 0/5000=0% | 否 |
+
+若只1h窗口，长时间条件依旧满足，可能继续通知已恢复的问题；短窗口单独会在t=1触发一次小尖峰，忽略累计损失。如果改为持续0.8%错误，低于14.4x但 BR8，高于6x；6h 与30m 双窗口在累积够阈值后能发现慢性消耗。3d/6h BR>1适合较慢的人工处理。每个条件仍按具体业务延迟/流量/响应时间判断；这组阈值不是规定每个 SLO 通用。
+
+### 5.2 完整 Prometheus rule：rate→record→match→alert
+
+以下文件 rules.yml 示意 Prometheus 3.x，评估1m，以同一SLO契约的 service/region 为分组、保留区域风险。若目标是单一全局 SLO，则以全局同口径聚合另建规则、不是对各 region ratio 做平均。例如 A=10请求5错，B=990请求5错，平均(50%+0.505%)/2=25.25% 错误；全局10/1000=1%。不同目标/产品应通过配置或明确标签匹配允许比例。bad 初始化为0是**必要条件**；分母0时 NaN 比较不成立，不代表健康。下面同时定义快 Page、慢 Page（同一通知）及慢性 Ticket：
+
+~~~yaml
+groups:
+  - name: order-slo
+    interval: 1m
+    rules:
+      - record: service_region:slo_bad_ratio:5m
+        expr: |
+          sum by (service, region) (rate(slo_requests_total{service="order",outcome="bad"}[5m]))
+          / sum by (service, region) (rate(slo_requests_total{service="order"}[5m]))
+      - record: service_region:slo_bad_ratio:1h
+        expr: |
+          sum by (service, region) (rate(slo_requests_total{service="order",outcome="bad"}[1h]))
+          / sum by (service, region) (rate(slo_requests_total{service="order"}[1h]))
+      - record: service_region:slo_bad_ratio:30m
+        expr: |
+          sum by (service, region) (rate(slo_requests_total{service="order",outcome="bad"}[30m]))
+          / sum by (service, region) (rate(slo_requests_total{service="order"}[30m]))
+      - record: service_region:slo_bad_ratio:6h
+        expr: |
+          sum by (service, region) (rate(slo_requests_total{service="order",outcome="bad"}[6h]))
+          / sum by (service, region) (rate(slo_requests_total{service="order"}[6h]))
+      - record: service_region:slo_bad_ratio:3d
+        expr: |
+          sum by (service, region) (rate(slo_requests_total{service="order",outcome="bad"}[3d]))
+          / sum by (service, region) (rate(slo_requests_total{service="order"}[3d]))
+      - alert: OrderSLOBurning
+        expr: |
+          (
+            (service_region:slo_bad_ratio:1h / 0.001 > 14.4)
+            and on (service,region)
+            (service_region:slo_bad_ratio:5m / 0.001 > 14.4)
+          ) or on (service,region) (
+            (service_region:slo_bad_ratio:6h / 0.001 > 6)
+            and on (service,region)
+            (service_region:slo_bad_ratio:30m / 0.001 > 6)
+          )
+        for: 2m
+        labels:
+          severity: page
+          team: order
+        annotations:
+          summary: "Order SLO burning in {{ $labels.region }}"
+      - alert: OrderSLOSlowBurn
+        expr: |
+          (service_region:slo_bad_ratio:3d / 0.001 > 1)
+          and on (service,region)
+          (service_region:slo_bad_ratio:6h / 0.001 > 1)
+        for: 15m
+        labels:
+          severity: ticket
+          team: order
+        annotations:
+          summary: "Order SLO slow burn in {{ $labels.region }}"
+~~~
+
+Recording rules 把重复的查询结果定期写入新 series（ratio 的 sample），同组依次执行，后续告警读当前结果，代价是额外 series 和评估延迟；rule name 中 : 用于 recording rule 命名习惯。PromQL 比较不带 bool 时是过滤：条件不满足的 series 被移除；and on(service,region) 只保留左侧具有右侧匹配 label 的元素，or 是集合并；若两个 page 条件都真，只产生一组同 label 的告警。错误写法 (ratio > bool threshold) 后直接 and 会把值为0但存在的 series 当作匹配；告警表达式判断的是 vector 元素存在，不是值是否非零。不能把两窗口 ratio 相加或相乘，也不能让 alert labels 含动态 $value（值每次变化将形成不同身份，for 无法持续）。template 动态值放 annotations。另应明确部署历史数据不足时的行为；rate[3d] 若只有近期样本，仍可能按已有点估算，不保证已有完整3天历史，发布或监控迁移需先补足历史/明确 warm-up。
+
+### 5.3 从 inactive→pending→firing→resolved，到真正收通知
+
+Prometheus 对每个 alert label set 维护状态。假设使用5.1中快窗口条件，不考虑慢分支，t=9 首次满足；interval=1m，for=2m，无 keep_firing_for。每次 eval t=9 pending、10 pending、11 firing、12–14 firing、15 表达式空解除。若 t=10 因 5min ratio 掉下阈值/缺样本，pending 被清空；t=11再次满足才重新计时，13才 firing。没有 for 则 t=9 首次就 firing；keep_firing_for=3m 可在最后满足后继续保持 firing 一段时间降低 flapping，但也延迟恢复通知，不能掩盖数据中断；采用配置前核对版本。本例从观测到值班 Page 还包括抓取、规则评估、Prometheus→Alertmanager、group_wait、通知服务；不是只看 for。
+
+Alertmanager 接收 firing/resolved 通知，通过 routing tree（label match）选择 receiver、group_by 聚合、抑制、静默与重发。假设 t=11:00 firing；group_wait=30s，若无新故障且仍 firing，约11:30首发；同一 group 的新增实例在 group_interval=5m 时批量通知；持续未变故障按 repeat_interval=4h（并受去重状态/保留周期）重送。若11:20已 resolved、未到 group_wait，则该组可能根本不发首条。t=15 解警后下一次组检查才可能通知 resolved；受 send_resolved、发送失败、HA和去重状态影响。Alertmanager 不是精确一次送达队列；关键链路用值班确认/升级/独立 heartbeat 验证。
+
+下面是单独 alertmanager.yml 示意，示例域名非真实通知站点，未执行。生产需要真实内部 receiver、认证/TLS、Prometheus alerting 配置，并以最小权限限制 silence 操作。
+
+~~~yaml
+route:
+  receiver: ticket
+  group_by: [alertname, service, region]
+  group_wait: 30s
+  group_interval: 5m
+  repeat_interval: 4h
+  routes:
+    - matchers: ['severity="page"']
+      receiver: oncall
+receivers:
+  - name: oncall
+    webhook_configs:
+      - url: https://oncall.example.test/alerts
+        send_resolved: true
+  - name: ticket
+    webhook_configs:
+      - url: https://ticket.example.test/alerts
+        send_resolved: true
+inhibit_rules:
+  - source_matchers: ['alertname="OrderSLOBurning"', 'severity="page"']
+    target_matchers: ['alertname="OrderSLOSlowBurn"', 'severity="ticket"']
+    equal: [service, region]
+~~~
+
+example inhibition：相同 service/region 的 Page firing 时抑制重复 slow ticket，不抑制其他 region 或独立用户影响。若 equal 两方都缺 label 会被视作相同，规则需保证 service/region 存在。Silence 是某人在有限时间内匹配 label 的临时静默，留责任人/原因/到期；不是删除规则或宣称恢复。对同一故障的实例按 region+service 聚合有助降噪，不要把每个新值作为 label 或静默所有下游告警，独立系统影响仍须显示。
+
+Page 必须需要及时行动，Ticket 允许工作时排期，Dashboard 是诊断。磁盘100min耗尽且人工恢复要2h，可以提前 Page；正常 cache warm-up CPU80%且用户 SLI 正常、无容量风险，趋势图或工单即可。实际 Page 字段包括 owner/team、severity、region/service、触发窗、SLI与预算、dashboard/runbook链接以及有可执行操作。上述 rules.yml 只有告警计算示例，实际应添加真实内部 links/owner/oncall，避免编造本仓库不存在的值班地址。
+
+### 5.4 低流量、无数据与数据质量必须单独建规则
+
+一次失败发生在2个请求的低流量服务，bad rate=50%，BR500；不能机械下限“至少100请求”后忽略低频关键交易。可同时监测关键业务单笔超时/失败、合成链路探测，或较长窗口与明确最少事件条件（非关键服务适用，需说明漏报风险）。对后台任务检测 deadline cohort，以及 last_success_timestamp、过期未判定个数/最老消息年龄，而非每条消息处理次数或 CPU。
+
+状态要区分：
+
+| 情况 | 信号组合 | 行动 |
+|---|---|---|
+| 无请求但进程健康 | up=1、total rate=0、ratio NaN、probe成功 | 显示 N/A，无用户比例可测；探针验证路径 |
+| 目标抓取失败 | up=0、业务 sample 缺失/陈旧 | 触发采集故障调查，不把 bad 当0 |
+| 指标改名或 outcome 缺失 | up=1、total 有值、bad 无 series，ratio为空 | 契约/迁移失败，报警而非填补0 |
+| 目标从 discovery 消失 | up 可能也消失 | 用独立预期清单与实际目标差集 |
+| 真实 bad >0、入口量降低 | ratio高或无数据 | 核对接入层流量、合成和用户影响，不能认为恢复 |
+
+PromQL absent_over_time(matcher[5m]) 检测整个选择无样本，不生成每个消失的未知实例。若已知预期 service/region（例如由独立 inventory exporter 提供 expected_slo_target=1），用集合差逐组检测：
+
+~~~promql
+# 预期有 bad 指标但最近5min没有任何样本的 service/region
+(expected_slo_target{service="order"} == 1)
+unless on (service,region)
+count by (service,region) (
+  count_over_time(slo_requests_total{service="order",outcome="bad"}[5m])
+)
+
+# 已发现但抓取失败的目标
+up{job="order"} == 0
+# 整个 job 是否没有 up 样本（需配合更细清单）
+absent_over_time(up{job="order"}[5m])
+~~~
+
+差集在 region 还有一个健康 instance 时不会检测同 region 另一实例缺指标；实例级清单另行检查。expected_slo_target 自身必须独立监控，若它也空无法发现失明。不能无条件用 or vector(0) 填空；除了掩盖无数据，还可能因标签不匹配产生额外 series。独立探针、源事件计数与监控链路 heartbeat 能区分业务正常/失明。MetricReader、Collector/exporter 问题第4节。非严格比例型关键任务由 deadline 告警直接表达。
+
+### 5.5 验证：规则时序与通知必须分别验证
+
+本地 Python 模型验证上表的精确整数事件与告警状态，不模拟 PromQL range extrapolation，也不发送通知：
+
+~~~python
+from math import isclose
+def ratio(t,w):
+    # t=第t分钟结束；故障分钟1..10，其余正常
+    return sum(100 for m in range(t-w+1,t+1) if 1<=m<=10)/(w*1000)
+def fast(t):
+    return ratio(t,60)>.0144 and ratio(t,5)>.0144
+assert not fast(1) and not fast(8) and fast(9) and fast(14) and not fast(15)
+pending, states=None,{}
+for t in range(1,17):
+    if not fast(t):
+        pending=None
+        states[t]="inactive"
+    else:
+        if pending is None:
+            pending=t
+        states[t]="firing" if t-pending>=2 else "pending"
+assert [states[t] for t in (9,10,11,14,15)]==["pending","pending","firing","firing","inactive"]
+assert isclose(.02*720/1,14.4)
+assert isclose(.05*720/6,6)
+assert isclose(.1*720/72,1)
+assert isclose(.02/.001,20)
+assert isclose(2000/(10_000_000*.001),.2)
+assert (5+5)/(10+990)==.01
+print("burn budget, dual windows, pending/firing and regional ratio: PASS")
+~~~
+
+具体 rules.yml 的 promtool 测试文件 test.yml（需保存上一节规则文件与测试在同一临时目录，**未实际运行 promtool**，本地无该二进制；下面是可复现实验计划）。使用相同每分钟递增样本构造持续2%错误、正常、无请求三个情形，每条样本 series 独立，eval_time=70m 时有足够1h样本且已持续2m。对于3d慢规则仍需另做>=3天历史模拟；这里仅检查 OrderSLOBurning。
+
+~~~yaml
+rule_files: ["rules.yml"]
+evaluation_interval: 1m
+tests:
+  - name: sustained-2-percent
+    interval: 1m
+    input_series:
+      - series: 'slo_requests_total{service="order",region="eu",instance="a",outcome="good"}'
+        values: "0+98x90"
+      - series: 'slo_requests_total{service="order",region="eu",instance="a",outcome="bad"}'
+        values: "0+2x90"
+    alert_rule_test:
+      - eval_time: 70m
+        alertname: OrderSLOBurning
+        exp_alerts:
+          - exp_labels: {service: order, region: eu, severity: page, team: order}
+            exp_annotations: {summary: "Order SLO burning in eu"}
+  - name: no-errors
+    interval: 1m
+    input_series:
+      - series: 'slo_requests_total{service="order",region="eu",instance="a",outcome="good"}'
+        values: "0+100x90"
+      - series: 'slo_requests_total{service="order",region="eu",instance="a",outcome="bad"}'
+        values: "0+0x90"
+    alert_rule_test:
+      - eval_time: 70m
+        alertname: OrderSLOBurning
+        exp_alerts: []
+  - name: no-traffic
+    interval: 1m
+    input_series:
+      - series: 'slo_requests_total{service="order",region="eu",instance="a",outcome="good"}'
+        values: "0+0x90"
+      - series: 'slo_requests_total{service="order",region="eu",instance="a",outcome="bad"}'
+        values: "0+0x90"
+    alert_rule_test:
+      - eval_time: 70m
+        alertname: OrderSLOBurning
+        exp_alerts: []
+~~~
+
+~~~bash
+promtool check rules rules.yml
+promtool test rules test.yml
+amtool check-config alertmanager.yml
+~~~
+
+语法通过不证明端到端通知：补充 reset 样本、A/B区域流量不同、短突发/持续慢性错误、恢复、抓取 staleness/缺样本、低流量、ready 但无业务指标样本。通知演练在合成隔离队列注入受控依赖延迟：确认探针→采集→记录规则→pending→firing→Alertmanager route/group/inhibit→值班收到并确认→撤销注入后恢复通知；记录实际时间和责任动作。不要为了测试在生产人为制造故障。
+
 
 <!-- WIP: 以下为尚待复审原始章节 -->
-## 五、告警设计：把用户影响变成明确动作
-
-### 5.1 从错误预算推导 Burn Rate
-
-错误预算（Error Budget）是 SLO 允许的不合格事件份额。成功率目标 99.9% 允许不合格比例 0.001；Burn Rate 定义为观察窗口的不合格比例除以允许比例。若当前 1% 请求失败，燃烧率为 0.01/0.001=10，即按当前事件占比消耗预算的速度是基准的 10 倍。
-
-对于 30 天、流量大致平稳的教学情形，持续 1 小时处于燃烧率 14.4，约消耗月预算的 14.4×1/720=2%。请求型 SLO 在流量昼夜差异很大时，真实预算消耗应使用失败事件数除以该周期允许失败事件数，不能把时间近似当成精确预算账本；滚动窗口还会有旧事件移出。
-
-采用多窗口告警：长窗口确认持续消耗，短窗口确认问题仍在发生。一个示例条件是 1h 与 5m 的燃烧率都高于 14.4；另用更长窗口和较低阈值发现慢性消耗。阈值是按响应时间、预算容忍度推导的选择，不能无脑复制到所有业务。
-
-下面约定入口完成事件 Counter 为 `slo_requests_total`，每个合格完成请求恰有一个 `outcome="good"` 或 `"bad"`，且 bad 至少被初始化为零。分别建立 5m、1h 的 recording rule：
-
-```promql
-# 记录为 service:slo_bad_ratio:5m
-sum by (service) (rate(slo_requests_total{outcome="bad"}[5m]))
-/
-sum by (service) (rate(slo_requests_total[5m]))
-
-# 记录为 service:slo_bad_ratio:1h
-sum by (service) (rate(slo_requests_total{outcome="bad"}[1h]))
-/
-sum by (service) (rate(slo_requests_total[1h]))
-
-# 示例 Page 条件：两个窗口都确认仍有显著消耗
-(service:slo_bad_ratio:1h / 0.001 > 14.4)
-and on (service)
-(service:slo_bad_ratio:5m / 0.001 > 14.4)
-```
-
-以上不是可直接部署的完整规则文件；还需配置评估间隔、分组、通知路由、无数据策略及规则测试。不要混用不同服务的 SLO 目标；99.99% 服务的允许比例是 0.0001，分母常量不同。延迟和业务完成时效也能各自定义好/坏事件，使用相同的预算推导。
-
-### 5.2 低流量、无数据和后台任务
-
-低流量服务一次失败便可能超过比例阈值。可结合绝对失败量、较长窗口和合成探针（Synthetic Probe，主动执行受控检查）判断影响，但最小请求数门槛可能让低频关键支付完全漏报。关键业务需要按单笔失败后果设计独立通知，而非只有比例门槛。
-
-无请求、采集失败、规则失效和查询返回空序列是不同状态。结合入口流量、探针、抓取状态与采集通路健康识别，不把空值填零后宣布健康。定时任务关注“应在截止时间前完成却未完成”，队列关注最老待处理年龄和业务截止时间；仅看队列长度无法反映一条关键消息卡住很久。
-
-对异步业务，按唯一业务操作统计受理、最终完成与超时状态。消息被处理三次不代表三笔订单成功；技术重试和业务结果要分开。正在处理但尚未到截止时间的任务，也不能提前算成失败。
-
-### 5.3 Page、Ticket 与诊断信号
-
-Page 是需要立即打断值班人员的通知；Ticket 是可以在工作时间排期处理的事项。两者都应有责任人。CPU 持续偏高若尚有容量且无明显风险，可形成扩容工单；磁盘即将写满且没有自动恢复能力，则可能需要立即处理。
-
-每条 Page 必须给出 Owner、Severity、影响范围、触发证据、Runbook、Dashboard 和可执行动作。Runbook 不能只写“检查服务”，而应明确：先确认区域和用户影响，核对最近变更与采集健康，验证数据库等待或队列年龄，再决定回滚、限流、扩容或切流，并说明操作风险和停止条件。
-
-例如“订单创建 SLO 快速消耗”告警先链接入口错误/延迟和版本区域对比，再链接连接池等待、Trace 样本和业务完成率。若刚发布版本仅在一个区域异常，可在容量允许并保留证据后回滚或切流；若数据库已过载，盲目扩应用可能增加连接压力。告警不是自动给出根因，它负责把人引向下一步可验证判断。
-
-对同一故障的实例告警按服务/区域分组；已确认根因时抑制重复下游通知，但不能隐藏独立业务影响。维护窗口应有期限和责任人。没有行动的告警应删除、改为图表或降为工单；真正有动作却长期无人响应，应修正责任和流程，而非静默掉。
-
-### 5.4 如何验证告警可用
-
-验证包括计算、时序和通知三部分。用合成时间序列覆盖正常、突发错误、慢性消耗、恢复、低流量、零分母、实例重启与数据中断；验证窗口和持续条件不会让故障过早或过晚通知。规则工具能检查语法，不代表指标契约正确。
-
-预发布演练可注入受控依赖延迟，确认采集、规则、分组、路由、值班确认和恢复通知完整走通。演练必须限制范围并有撤销条件。记录检测时间、行动是否明确和误报原因，事故后调整阈值与 Runbook。告警数下降本身不是成功指标，漏掉关键用户影响同样是失败。
-
 ## 六、Trace–Metric–Log 关联与真实排障路径
 
 Exemplar（示例关联）把某个指标观察值与一个 Trace 上下文连接，供用户从延迟图跳到代表样本；它不是给每条指标加 Trace ID 标签，也不保证每次跳转都有存活的 Trace。采样、索引延迟、权限与 Trace 保留期更短，都可能导致跳转空白。应明确提示样本已过期或无权限，而不是认为指标计算失败。
