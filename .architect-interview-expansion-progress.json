@@ -2530,9 +2530,9 @@
       "base_commit_sha": "769fb6afe4cd94f939cd51dd4bda617b4af1d86a",
       "base_blob_sha": "750232cfe228201124481eab23b8cb03a1939661",
       "wip_branch": "architect-interview/v2-wip/cfb307a7e16a7339",
-      "run_token": "a1a5af72-754c-43f7-ba4f-144ccb3307f1",
+      "run_token": null,
       "lease_epoch": 56,
-      "lease_until": "2027-01-01T22:55:14.018Z",
+      "lease_until": null,
       "last_checkpoint_commit_sha": "0a4c50f010ef96e551d1066b80af95b8571981ea"
     },
     "lease_epoch": 56,
