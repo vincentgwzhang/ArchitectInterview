@@ -1,0 +1,59 @@
+{
+  "quality_standard_id": "mechanism-scenario-v2",
+  "path": "05-微服务架构/05-服务治理与可观测性/03-Service-Mesh、Sidecar与零信任通信.md",
+  "base_commit_sha": "cf27b5e050f5db9b9c5b09f7e272c8612463fd73",
+  "base_blob_sha": "8b5a44e940818b1cf2be4ba2a414f06501b9f4e2",
+  "draft_blob_sha": "8b5a44e940818b1cf2be4ba2a414f06501b9f4e2",
+  "run_token": "afb717ef4dbf47f2ad5156187baead1ae042",
+  "lease_epoch": 54,
+  "checkpoint_seq": 1,
+  "previous_checkpoint_commit_sha": null,
+  "knowledge_units": [
+    {
+      "id": "U1",
+      "title": "请求路径、捕获、xDS 与 Ambient",
+      "status": "PENDING",
+      "checks": "尚未复审通过"
+    },
+    {
+      "id": "U2",
+      "title": "mTLS、身份、TLS 证书轮换",
+      "status": "PENDING",
+      "checks": "尚未复审通过"
+    },
+    {
+      "id": "U3",
+      "title": "NetworkPolicy、身份授权、JWT 与迁移",
+      "status": "PENDING",
+      "checks": "尚未复审通过"
+    },
+    {
+      "id": "U4",
+      "title": "分流、镜像、超时重试、连接与遥测",
+      "status": "PENDING",
+      "checks": "尚未复审通过"
+    },
+    {
+      "id": "U5",
+      "title": "Sidecar 生命周期、控制面和故障语义",
+      "status": "PENDING",
+      "checks": "尚未复审通过"
+    },
+    {
+      "id": "U6",
+      "title": "采用成本、排障、面试及逐节验收",
+      "status": "PENDING",
+      "checks": "尚未复审通过"
+    }
+  ],
+  "pending_issues": [
+    "U1",
+    "U2",
+    "U3",
+    "U4",
+    "U5",
+    "U6"
+  ],
+  "next_action": "先改写U1/U2：实际捕获与xDS、身份签发/TLS和轮换推演。",
+  "final_review": "PENDING"
+}
