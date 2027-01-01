@@ -3,23 +3,27 @@
   "path": "05-微服务架构/05-服务治理与可观测性/01-集中日志、结构化日志与关联ID.md",
   "base_commit_sha": "05127983cc513af0e8d4bc1a4a16a4c73445702a",
   "base_blob_sha": "4e9c8f58e9096897d2e3e3c9476773ce7ef0634c",
-  "draft_blob_sha": "4e9c8f58e9096897d2e3e3c9476773ce7ef0634c",
+  "draft_blob_sha": "77658c302f200749a54ad096853b085e06137ce6",
   "run_token": "31728eb1-4719-433f-8494-8d4bd8dfb49a",
   "lease_epoch": 52,
-  "checkpoint_seq": 1,
-  "previous_checkpoint_commit_sha": null,
+  "checkpoint_seq": 2,
+  "previous_checkpoint_commit_sha": "623e8ec139d3d0592c98939e34036c54fd5e3201",
   "knowledge_units": [
     {
       "id": "U1",
       "title": "日志语义、结构化记录、OTel数据模型、时间、Schema与索引",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "日志事件/持久业务状态、时钟偏差和单调时间、OTel字段、Elasticsearch8.19 mapping与查询/Schema失败；Python JSON类型和过滤实验实际通过、JSON合法"
+      ]
     },
     {
       "id": "U2",
       "title": "标识作用域、因果与HTTP/gRPC/Kafka传播",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "7类业务与链路身份及记录身份，W3C v00 严格示例、propagator Scope，gRPC/Kafka4.1消息与Span Links；Python header解析/出站链路实验实际通过；SDK未连接运行"
+      ]
     },
     {
       "id": "U3",
@@ -47,13 +51,11 @@
     }
   ],
   "pending_issues": [
-    "日志语义、结构化记录、OTel数据模型、时间、Schema与索引",
-    "标识作用域、因果与HTTP/gRPC/Kafka传播",
     "Java MDC、线程池/响应式生命周期、日志级别与异常边界",
     "日志安全、注入、授权、审计与留存",
     "采集投递、轮转、缓冲、索引、采样容量成本及故障边界",
     "端到端排障、验收、连续面试、自测及一手来源"
   ],
-  "next_action": "U1–U2：日志事件模型、Schema/索引、关联和传播机制",
+  "next_action": "U3–U4：MDC/异步、级别与异常、日志安全",
   "final_review": "PENDING"
 }
