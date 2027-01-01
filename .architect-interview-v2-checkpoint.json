@@ -1,0 +1,59 @@
+{
+  "quality_standard_id": "mechanism-scenario-v2",
+  "path": "05-微服务架构/05-服务治理与可观测性/02-Metrics、Tracing、OpenTelemetry与告警设计.md",
+  "base_commit_sha": "5489f3cbd0fc48f9237e2967c3400f20f61f3de8",
+  "base_blob_sha": "6f7aefa32b5a1f1c31eb2fc9769b20fe3959cfed",
+  "draft_blob_sha": "6f7aefa32b5a1f1c31eb2fc9769b20fe3959cfed",
+  "run_token": "198b4f60-2692-43c1-8fe2-91c422d3543a",
+  "lease_epoch": 53,
+  "checkpoint_seq": 1,
+  "previous_checkpoint_commit_sha": null,
+  "knowledge_units": [
+    {
+      "id": "U1",
+      "title": "SLI事件契约、观测点、RED/USE、异步业务截止时间",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U2",
+      "title": "Prometheus 数据模型、Counter/Gauge、rate/restart、Histogram/Summary/PromQL、基数",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U3",
+      "title": "Tracing Span/Context/并发关键路径、传播、采样与偏差",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U4",
+      "title": "OTel API/SDK/数据模型/Collector 配置、身份演进、安全与故障容量",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U5",
+      "title": "Burn Rate、多窗口规则、无数据/低流量/通知生命周期、规则测试",
+      "status": "PENDING",
+      "checks": []
+    },
+    {
+      "id": "U6",
+      "title": "Exemplar 联动排障、完整复审、递进面试与自测及一手来源",
+      "status": "PENDING",
+      "checks": []
+    }
+  ],
+  "pending_issues": [
+    "SLI事件契约、观测点、RED/USE、异步业务截止时间",
+    "Prometheus 数据模型、Counter/Gauge、rate/restart、Histogram/Summary/PromQL、基数",
+    "Tracing Span/Context/并发关键路径、传播、采样与偏差",
+    "OTel API/SDK/数据模型/Collector 配置、身份演进、安全与故障容量",
+    "Burn Rate、多窗口规则、无数据/低流量/通知生命周期、规则测试",
+    "Exemplar 联动排障、完整复审、递进面试与自测及一手来源"
+  ],
+  "next_action": "U1：业务事件契约与信号",
+  "final_review": "PENDING"
+}
