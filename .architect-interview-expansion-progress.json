@@ -2525,16 +2525,7 @@
       "07-AWS云架构/08-成本优化与FinOps/04-Spot、Savings-Plans、Reserved-Instances的组合策略.md",
       "07-AWS云架构/08-成本优化与FinOps/05-单位经济成本、成本异常检测与FinOps文化.md"
     ],
-    "active": {
-      "path": "05-微服务架构/05-服务治理与可观测性/04-服务目录、API治理与依赖关系管理.md",
-      "base_commit_sha": "79c2f8523d0eda8d19c90151c69d86e1a8163874",
-      "base_blob_sha": "98ba5c35dacb3b8a8c14c1dd5ee406a065fe8690",
-      "wip_branch": "architect-interview/v2-wip/0beadf8dd8abb263",
-      "run_token": "21cf4459-bcfc-45e2-b5a7-2b35496b02ae",
-      "lease_epoch": 55,
-      "lease_until": "2027-01-01T17:58:53.434Z",
-      "last_checkpoint_commit_sha": "2f55612787ae1cbe18a430e76f18345e51713ced"
-    },
+    "active": null,
     "lease_epoch": 55,
     "lease_duration_seconds": 900,
     "lease_renew_interval_seconds": 300,
@@ -4065,6 +4056,32 @@
         ],
         "commit_sha": null,
         "checkpoint_commit_sha": "ccb906b4a5550d3f2fb9d148f4df563d05916d34"
+      },
+      "05-微服务架构/05-服务治理与可观测性/04-服务目录、API治理与依赖关系管理.md": {
+        "path": "05-微服务架构/05-服务治理与可观测性/04-服务目录、API治理与依赖关系管理.md",
+        "status": "REWRITTEN",
+        "quality_standard_id": "mechanism-scenario-v2",
+        "reviewed_at": "2027-01-01T17:48:21.148Z",
+        "base_blob_sha": "98ba5c35dacb3b8a8c14c1dd5ee406a065fe8690",
+        "content_blob_sha": "b8b8afab39105b6f335590695a144a2d9134d59a",
+        "coverage": [
+          "实体与部署身份、字段权威来源、同步与对账",
+          "API契约注册、方向兼容、分页错误语义",
+          "Guardrail、契约与制品证据、运行策略",
+          "有类型依赖图、影响分析、关键路径和故障语义",
+          "团队归属、Tier、容量、恢复及生命周期退役",
+          "逐节面试追问、自测、来源和验证"
+        ],
+        "checks": [
+          "U1: 实体身份、字段、版本同步与冲突场景；Python 3.12.16 合并实验实测六步一致；Backstage官方资料核验。",
+          "U2: OpenAPI 3.1.1/AsyncAPI 3.0.0核验；方向兼容、旧解码器、错误幂等与分页推演；Python解码实验实测一致。",
+          "U3: 实际Pact版本矩阵与发布命令、制品绑定、例外/安全负例、目录不可用策略；官方文档核验，外部Pact未执行。",
+          "U4: 关系方向/异步证据、反向遍历与环、关键路径/共同失效/候选影响；Python 3.12.16 BFS四组输出实测一致。",
+          "U5: Owner交接状态、容量与RTO/RPO数字、按API粒度退役时间线、资源/回滚；Python停流条件五组实测一致，RFC 8594核验。",
+          "U6: 五组连续面试练习、十二题完整自测；全文逐节核对原主题、核心机制和反例；四段Python实测，JSON/PyYAML解析，六处相对链接存在，围栏平衡；外部产品未执行并说明。"
+        ],
+        "commit_sha": null,
+        "checkpoint_commit_sha": "91418c3df06d6942fbf8263cb87d7d7476274e1f"
       }
     },
     "checkpoint_protocol": {
