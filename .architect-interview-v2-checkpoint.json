@@ -3,11 +3,11 @@
   "path": "05-微服务架构/05-服务治理与可观测性/01-集中日志、结构化日志与关联ID.md",
   "base_commit_sha": "05127983cc513af0e8d4bc1a4a16a4c73445702a",
   "base_blob_sha": "4e9c8f58e9096897d2e3e3c9476773ce7ef0634c",
-  "draft_blob_sha": "636e0f23157a80970411a08859610977821c568d",
+  "draft_blob_sha": "ba71361fb03658b15296ff56e85776eca90f5ff3",
   "run_token": "31728eb1-4719-433f-8494-8d4bd8dfb49a",
   "lease_epoch": 52,
-  "checkpoint_seq": 4,
-  "previous_checkpoint_commit_sha": "3cb1edf13bc79ca50ba6e407b49edee679d1ca27",
+  "checkpoint_seq": 5,
+  "previous_checkpoint_commit_sha": "562ed4975129634f0ca31ab1f5283bb40fb8f74c",
   "knowledge_units": [
     {
       "id": "U1",
@@ -22,7 +22,7 @@
       "title": "标识作用域、因果与HTTP/gRPC/Kafka传播",
       "status": "COMPLETED",
       "checks": [
-        "7类业务与链路身份及记录身份，W3C v00 严格示例、propagator Scope，gRPC/Kafka4.1消息与Span Links；Python header解析/出站链路实验实际通过；SDK未连接运行"
+        "8类业务与链路身份及记录身份，W3C v00 严格示例、propagator Scope，gRPC/Kafka4.1消息与Span Links；Python header解析/出站链路实验实际通过；SDK未连接运行"
       ]
     },
     {
@@ -52,13 +52,13 @@
     {
       "id": "U6",
       "title": "端到端排障、验收、连续面试、自测及一手来源",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "具体 O42/P7 的跨请求与异步时间/因果、晚到与重复、独立账本调查、变体及整改；7组完整递进面试题、15项答案、全部原主题与章节边界逐节复核；8个Python实验实际通过、4 JSON/1 XML/1 YAML解析通过、54围栏成对、42标题无重复、两个相对链接存在、版本官方来源；Java未编译及外部平台集成未执行"
+      ]
     }
   ],
-  "pending_issues": [
-    "端到端排障、验收、连续面试、自测及一手来源"
-  ],
-  "next_action": "U6：端到端排障、验收、连续面试、自测及来源",
-  "final_review": "PENDING"
+  "pending_issues": [],
+  "next_action": "整章通过V2，待默认分支原子发布及远端核验",
+  "final_review": "PASSED"
 }
