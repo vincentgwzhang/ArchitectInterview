@@ -3,11 +3,11 @@
   "path": "05-微服务架构/05-服务治理与可观测性/01-集中日志、结构化日志与关联ID.md",
   "base_commit_sha": "05127983cc513af0e8d4bc1a4a16a4c73445702a",
   "base_blob_sha": "4e9c8f58e9096897d2e3e3c9476773ce7ef0634c",
-  "draft_blob_sha": "8778e03b712da9c3883ac814bbd9b858194e4ee3",
+  "draft_blob_sha": "636e0f23157a80970411a08859610977821c568d",
   "run_token": "31728eb1-4719-433f-8494-8d4bd8dfb49a",
   "lease_epoch": 52,
-  "checkpoint_seq": 3,
-  "previous_checkpoint_commit_sha": "b711061a95dbe2eea5fddbc87d6af92bb73998f6",
+  "checkpoint_seq": 4,
+  "previous_checkpoint_commit_sha": "3cb1edf13bc79ca50ba6e407b49edee679d1ca27",
   "knowledge_units": [
     {
       "id": "U1",
@@ -44,8 +44,10 @@
     {
       "id": "U5",
       "title": "采集投递、轮转、缓冲、索引、采样容量成本及故障边界",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "端到端ACK/OTLP partial、Logback1.5 阈值参数、Kubernetes 轮转和offset、Collector 持久队列/批量和retry、ES8.19 bulk/重复、容量与采样；Linux文件轮转、队列数学、SQLite事务审计与重投三个实验实际通过；平台配置静态未连外部"
+      ]
     },
     {
       "id": "U6",
@@ -55,9 +57,8 @@
     }
   ],
   "pending_issues": [
-    "采集投递、轮转、缓冲、索引、采样容量成本及故障边界",
     "端到端排障、验收、连续面试、自测及一手来源"
   ],
-  "next_action": "U5–U6：端到端采集、投递/容量、采样、排障与验收",
+  "next_action": "U6：端到端排障、验收、连续面试、自测及来源",
   "final_review": "PENDING"
 }
