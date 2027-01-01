@@ -3,11 +3,11 @@
   "path": "05-微服务架构/05-服务治理与可观测性/04-服务目录、API治理与依赖关系管理.md",
   "base_commit_sha": "79c2f8523d0eda8d19c90151c69d86e1a8163874",
   "base_blob_sha": "98ba5c35dacb3b8a8c14c1dd5ee406a065fe8690",
-  "draft_blob_sha": "0bb8ce19af7d6c8a65d57d660656049d6e59a3a4",
+  "draft_blob_sha": "b8b8afab39105b6f335590695a144a2d9134d59a",
   "run_token": "21cf4459-bcfc-45e2-b5a7-2b35496b02ae",
   "lease_epoch": 55,
-  "checkpoint_seq": 3,
-  "previous_checkpoint_commit_sha": "4676074b8351c487f46b25bee7fd0a1e476e2110",
+  "checkpoint_seq": 4,
+  "previous_checkpoint_commit_sha": "2f55612787ae1cbe18a430e76f18345e51713ced",
   "knowledge_units": [
     {
       "id": "U1",
@@ -36,20 +36,17 @@
     {
       "id": "U5",
       "title": "团队归属、Tier、容量、恢复及生命周期退役",
-      "status": "PENDING",
-      "checks": "尚未复审通过"
+      "status": "COMPLETED",
+      "checks": "Owner交接状态、容量与RTO/RPO数字、按API粒度退役时间线、资源/回滚；Python停流条件五组实测一致，RFC 8594核验。"
     },
     {
       "id": "U6",
       "title": "逐节面试追问、自测、来源和验证",
-      "status": "PENDING",
-      "checks": "尚未复审通过"
+      "status": "COMPLETED",
+      "checks": "五组连续面试练习、十二题完整自测；全文逐节核对原主题、核心机制和反例；四段Python实测，JSON/PyYAML解析，六处相对链接存在，围栏平衡；外部产品未执行并说明。"
     }
   ],
-  "pending_issues": [
-    "U5",
-    "U6"
-  ],
-  "next_action": "继续 U5 Owner/Tier/容量/生命周期退役，随后 U6 全章面试与验收",
-  "final_review": "PENDING"
+  "pending_issues": [],
+  "next_action": "全文通过V2；确认当前租约、默认分支原blob与规则后原子发布",
+  "final_review": "PASSED"
 }
