@@ -202,48 +202,442 @@ rm -rf "$d"
 
 A -> OK、B -> verify error、A+B -> OK；输出 URI SAN 为 order。即使链校验通过也仍需按应用/网格期望的身份匹配，此处 openssl verify 默认不校验 SPIFFE URI 授权。使用另一个账户叶证书并由 A 签发，一样能通过链校验，但不应自动通过 order 的授权。
 
+## 三、零信任的三道关：连接认证、服务授权、用户业务授权
 
-### 3.2 加密不代表有权访问
+零信任（Zero Trust）拒绝以“在内网”作为身份可信的充分条件。连接认证证明 peer，授权判断此主体能否执行操作；授权不要求每个包都去问控制面。以下以 Sidecar 路径和第 1 节 shop 环境为准，默认端口 HTTP，所有 Pod 已注入、策略生效，例外单独说明。
 
-零信任（Zero Trust）的核心是不能因“在内网”就默认可信。它要求明确身份、最小授权和持续维护信任条件，并非每个数据包都重新访问控制平面。
+### 3.1 PeerAuthentication 与 DestinationRule 是两个方向
 
-授权策略应先描述谁能对哪个服务执行哪些操作。例如允许 order 服务调用 inventory 的预留库存接口，不意味着允许它执行库存管理员接口。服务端代理执行服务级/操作级规则；应用仍需验证最终用户身份、资源归属和业务条件。被允许调用退款服务的订单服务，也可能携带一个无权退款的用户请求。
+PeerAuthentication 配置接收端接受哪种连接，DestinationRule 的 trafficPolicy.tls 配置调用端使用哪种 TLS。Istio Auto mTLS 在未显式覆盖 outbound TLS 的场景根据目标能力自动选择；不能将入站 STRICT 理解为替未入网客户端安装证书。
 
-不能信任任意 HTTP 头声称的调用者身份。若网关向应用传递认证结果，必须删除外部伪造字段，保护网关到应用的通路，并明确应用接受哪种签名或受信身份。JWT 验签还需验证签发者、受众、有效期等条件；有合法 Token 也不自动拥有所有对象权限。
+~~~yaml
+apiVersion: security.istio.io/v1
+kind: PeerAuthentication
+metadata:
+  name: inventory-strict
+  namespace: shop
+spec:
+  selector:
+    matchLabels:
+      app: inventory
+  mtls:
+    mode: STRICT
+~~~
 
-### 3.3 NetworkPolicy 与默认拒绝
+| 客户端 outbound | 目标 inbound | 本次新连接（假设可信证书、匹配端口） |
+|---|---|---|
+| ISTIO_MUTUAL | STRICT | mTLS 成功；随后再授权 |
+| DISABLE（明文） | STRICT | 传输失败，应用不会收到 HTTP 请求 |
+| 明文 | PERMISSIVE | 连接成功，peer principal 为空；权限规则仍可拒绝 |
+| ISTIO_MUTUAL | PERMISSIVE | mTLS 成功，带 peer principal |
+| ISTIO_MUTUAL | DISABLE | 不匹配；不应期待成功 |
+| 无 sidecar 的普通 HTTP 客户端 | STRICT | 不能凭 DNS 名自动 mTLS，除非本身按兼容协议提供有效凭据 |
 
-NetworkPolicy 控制哪些网络主体可以建立通信，身份授权控制受信服务能执行什么操作，业务授权控制某个用户能访问哪个对象。三层互补。例如网络层只允许 order 到 inventory 的端口，网格限制 order 身份只能预留库存，应用确认请求对应的订单合法。
+STRICT、PERMISSIVE、DISABLE、UNSET（继承上级）是 Istio PeerAuthentication 模式。常见效力优先级是 workload > namespace > mesh（root namespace，通常 istio-system）；重叠同级规则有产品特定选择语义，不要将多个同层规则当作编排优先级。portLevelMtls 需要 workload selector，其端口填 workload 8080 而非 Service 80。仅改 Service port 为 80 不会改变目标监听端口。迁移期例外应只允许确定的端口/来源，独立限制，不通过全网 DISABLE 修复局部失败。
 
-默认拒绝是先不授予访问，再显式开放必要路径。上线不能只验证合法流量成功，还应验证未知身份、明文连接、错误方法和直接绕过代理的路径被拒绝。产品默认行为不能凭直觉猜测；在 Istio 中是否存在匹配的授权策略会影响允许语义，需验证策略实际选择了哪些工作负载。
+DestinationRule tls.mode 常见 DISABLE、SIMPLE（单向 TLS）、MUTUAL（显式客户端证书配置）、ISTIO_MUTUAL（使用 Istio 自动签发的凭据）。对外部 HTTPS SIMPLE 属 TLS origination，不等于双方 workload mTLS；显式 DestinationRule 覆盖 Auto mTLS 可能造成一侧发明文、另一侧要求 mTLS。检查 cluster transport socket 与 endpoint metadata，不仅检查 CRD 文本。
 
-迁移期同时接收明文与 mTLS 的宽容模式可以减少切换中断，却不能作为“已强制加密”的证据。先盘点未入网客户端、探针和批任务，逐步迁移并观测，然后强制受保护路径；保留例外应有责任人、期限及独立限制。紧急回滚也不能随意把严格认证改成全网允许。
+### 3.2 AuthorizationPolicy 的求值，如何做真正的默认拒绝
 
-## 四、流量治理：一致策略不等于业务正确性
+目标是 order 可读库存及预留，report 只读库存，其他服务不得调用；任何来自 report 的 POST 都明确拒绝。库存管理接口 /admin/recount 不对二者开放。采用以下配置（同一组，先在隔离环境验证）；本例允许不用最终用户 Token 的内部库存读取，用户写入权限另见 3.4。
 
-### 4.1 分流与金丝雀
+~~~yaml
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: inventory-allow
+  namespace: shop
+spec:
+  selector:
+    matchLabels:
+      app: inventory
+  action: ALLOW
+  rules:
+  - from:
+    - source:
+        principals: ["cluster.local/ns/shop/sa/order"]
+    to:
+    - operation:
+        methods: ["GET"]
+        paths: ["/stock/*"]
+        ports: ["8080"]
+    - operation:
+        methods: ["POST"]
+        paths: ["/reservations"]
+        ports: ["8080"]
+  - from:
+    - source:
+        principals: ["cluster.local/ns/shop/sa/report"]
+    to:
+    - operation:
+        methods: ["GET"]
+        paths: ["/stock/*"]
+        ports: ["8080"]
+---
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: inventory-deny-report-post
+  namespace: shop
+spec:
+  selector:
+    matchLabels:
+      app: inventory
+  action: DENY
+  rules:
+  - from:
+    - source:
+        principals: ["cluster.local/ns/shop/sa/report"]
+    to:
+    - operation:
+        methods: ["POST"]
+        ports: ["8080"]
+~~~
 
-Traffic Split 按规则或权重把流量分配给版本，用于金丝雀（Canary）发布。需要确保目标版本标签与实例集合一致，否则 5% 权重可能指向零个健康实例。小流量下实际比例会波动，连接复用、长连接与会话亲和也影响观察，不能期待每连续 100 次请求恰好 5 次进入新版本。
+Istio 求值并非文件从上往下遇到第一条就退出。仅对被 selector/namespace 或 targetRefs 选中的目标工作负载：
 
-虚构场景中，先将内部测试用户路由到 inventory-v2，验证兼容，再逐步扩大普通流量。按版本比较用户错误率、延迟、资源消耗和业务结果，触发阈值即停止扩量。回滚路由只会影响后续匹配流量，不会撤销已提交数据库变更或已经发出的消息；数据库和事件格式必须支持版本共存。
+1. CUSTOM（外部授权扩展）若匹配且返回拒绝，则拒绝；外部授权故障的行为依扩展配置，需定义 fail-closed 等条件。
+2. 匹配任意 DENY -> 拒绝，ALLOW 不能覆盖。
+3. 没有适用的 ALLOW 策略 -> 允许（若前两步未拒绝）。
+4. 有至少一条适用 ALLOW 策略 -> 任意规则匹配就允许，否则拒绝。
+5. AUDIT 只做审计标记，不改变允许结果；为实际产生审计还需支持插件和配置。
 
-流量镜像（Mirroring）复制请求供旁路观察时，目标可能仍执行真实副作用。写操作应使用隔离环境、禁用实际外部动作或设计安全回放，不能因为“响应不返回用户”就认为不会重复扣款。
+规则中 from 列表是 OR，to 列表是 OR，from/to/when 三部分相交；一个 source 内列出的字段需同时满足，一个 operation 内方法、路径、端口需同时满足。多个 policy 的 ALLOW 并集不是交集。没有 rules 的 ALLOW 一条都不匹配（可作为 default deny）；rules: [{}] 则任何请求匹配，含义正好相反。空 selector 作用于整个 namespace（root namespace 有更大范围）；错把 app=inventory 写为 app=inventroy 将策略选不到目标，若无其他 ALLOW，反而可能开放。检查实际 Pod labels 和 envoy 生成的 authz 配置。
 
-### 4.2 超时与重试预算
+| 输入请求 | peer principal 已验证 | 规则命中 | 结果 |
+|---|---|---|---|
+| O1 GET /stock/A | order | allow order GET | 交应用处理，可返回 200 或业务错误 |
+| O1 POST /reservations | order | allow order POST | 交应用进一步校验用户/业务条件 |
+| O1 GET /admin/recount | order | 不匹配任何 ALLOW | HTTP 403（目标代理） |
+| R1 GET /stock/A | report | allow report GET | 交应用 |
+| R1 POST /reservations | report | DENY | 403，即使另一个策略后来允许 report POST |
+| 另一合法证书主体 billing GET /stock/A | billing | 无 ALLOW | 403；证书认证成功不等于请求有权 |
+| 明文未入网 GET /stock/A | 无 | STRICT 在前面失败 | 不到授权规则 |
 
-超时（Timeout）约束等待，重试（Retry）尝试恢复瞬时失败，熔断或异常实例剔除减少持续向坏目标发送流量。三者不相互替代。代理请求超时后，目标业务可能仍继续执行；返回超时不证明事务回滚。
+若为 HTTP 可解析流量，403 适用于代理授权拒绝（也可能是业务应用自身的 403，需要日志区分）；传输失败/纯 TCP 不保证 HTTP 状态码。改变协议为 TCP 时 methods/paths 等 HTTP 字段不可用，ALLOW 使用这些字段的规则不匹配；DENY 会把缺失 HTTP 属性视为匹配，所以 report 在该 8080 TCP 端口可能连 GET 对应的连接也被拒绝。这是配置必须限定 port 和正确声明协议的原因。不是为修复故障改成 ALLOW all。
 
-假设入口总预算 1 秒，应用计划调用一次依赖，最多两次尝试，每次上限 300ms，加一次 50ms 退避，理论等待可达 650ms，还要为排队、序列化和其他步骤留空间。若应用、Mesh 和入口各最多尝试 3 次，最坏可能放大为 27 次后端尝试，而非 9 次；具体是否发生还受总截止时间与失败位置限制。
+路径规范化也有边界：例如 /stock/../admin/recount、重复斜杠、百分号编码在不同代理/后端解析下可能不同；不依赖字符串前缀自己实现全部安全策略。核对产品 normalization 配置和应用框架对编码路径的行为；涉及敏感接口让应用再次校验权限，拒绝不需要的异常路径并添加负例。
 
-重试策略需写明责任层、可重试错误、最大尝试数、单次超时、总截止时间、退避抖动和重试预算。不要假定所有 Mesh 默认启用相同重试。读取也可能昂贵，写入更需幂等键与持久化去重；仅凭 HTTP 方法或连接重置不能判定业务是否已提交。
+### 3.3 NetworkPolicy：TCP 连通不等于身份
 
-重试预算可以限制重试量相对原始请求的比例，避免故障时无限增加负载。应用知道业务幂等与剩余截止时间，通常应持有业务重试决策；代理只负责明确允许的传输层恢复。配置时验证有效策略，而非只看声明文件。
+网络层控制哪些 Pod/namespace/IP 可以连接到目标端口，无需知道 HTTP。需要支持 NetworkPolicy 的 CNI；仅创建资源不代表插件实现了规则。默认 Pod 在某方向未被策略隔离则该方向允许；存在适用策略后，允许集合取所有这些策略的并集，源 egress 与目标 ingress 必须都允许，响应流量通常隐含允许。Kubernetes 特殊节点流量、NAT/Service 转换、hostNetwork、现存连接对策略变化的处理依规范/插件边界。以下是普通同 namespace Pod 直连逻辑（需确认 Istio+CNI 组合捕获、实际端口规则；探针、DNS、istiod egress 等额外路径需另外设计）。
 
-### 4.3 统一遥测的边界
+~~~yaml
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: inventory-ingress
+  namespace: shop
+spec:
+  podSelector:
+    matchLabels:
+      app: inventory
+  policyTypes: [Ingress]
+  ingress:
+  - from:
+    - podSelector:
+        matchLabels:
+          app: order
+    - podSelector:
+        matchLabels:
+          app: report
+    ports:
+    - protocol: TCP
+      port: 8080
+~~~
 
-语言无关代理可提供请求量、状态码、耗时、连接和握手指标，使服务间比较更一致，但不知道 HTTP 200 内的业务失败，也看不到应用内部锁等待的具体原因。代理 Trace 仍需应用正确传播上下文；没有入站到出站的关联，不能凭空恢复完整调用链。
+假设无其他相关 NetworkPolicy，且插件以 workload 端口 8080 执行。R1 的 TCP 可以建立，但 POST 后由网格拒绝；billing 的 TCP 被网络拒绝，即使身份有效；O1 的 egress 若后来被 default-deny 且未增加 inventory 例外，双方无法建立连接。Kubernetes 策略的 ingress.from 里多个 peer 块是 OR；同一 peer 块同时 namespaceSelector 和 podSelector 表示 AND。比如仅允许 shop namespace 之外标 project=frontend 且 app=gateway 的 Pod，必须把两个 selector 放同一项，拆成两个 item 会扩大权限。添加 ingress: [] 也不会覆盖另一个放行策略，NetworkPolicy 没有 Istio 那样的 DENY 优先语义。
 
-排障要区分应用日志、源代理、目标代理和控制平面事件。代理返回 503 可能是无健康上游、连接拒绝、TLS 失败或资源过载，不能直接归因应用崩溃。请求 ID、时间、服务版本和代理配置版本应可关联，敏感请求头和正文默认不记录。
+注意网格捕获对安全很关键：对 sidecar 之外的业务监听端口、未注入 Pod、直连 Pod IP、外部出口、同节点流量都应做负例。Istio Sidecar 资源、ServiceEntry、outboundTrafficPolicy REGISTRY_ONLY 有助于管理服务可见性/路由，但不能独立成为防绕过的出站安全边界；必要时 CNI/防火墙强制全部指定出口/egress gateway。网络策略也不是“拦住所有已被攻陷的特权进程”。资源权限要限制创建特权 Pod、修改捕获和 ServiceAccount 的能力。环境边界详见后续 Kubernetes 网络章节，不在此展开各种 CNI 实现。
+
+### 3.4 用户 JWT 和 workload principal 必须分开
+
+设 Alice 是 tenant-A 的用户，持有 issuer=https://id.example.invalid 签发、aud=inventory-api、sub=alice、exp 未到期的 access token；order 服务收到用户请求后携带 Token 调 inventory POST /reservations。mTLS 的 source.principal 仍是 order，不是 Alice；JWT 的 request.auth.principal 是 issuer/sub 组合。Token 是请求凭据，不是 TLS 证书。RequestAuthentication 验证签名/JWKS（发行者公钥集合）、配置的 issuer/audience、有效时间等；配置了验证规则也不会自动要求每个请求必须有 Token，缺失凭据可通过认证层但无用户 principal。
+
+下面是**替换**前述 order POST 允许规则的策略设计片段：先启用 RequestAuthentication，再修改原 ALLOW，不能仅新增一个 ALLOW 就试图使已有宽权限更严格。示例域名不可解析，需替换隔离环境发行者和公钥发现地址；不是可直接部署的生产配置。
+
+~~~yaml
+apiVersion: security.istio.io/v1
+kind: RequestAuthentication
+metadata:
+  name: inventory-user-jwt
+  namespace: shop
+spec:
+  selector:
+    matchLabels:
+      app: inventory
+  jwtRules:
+  - issuer: https://id.example.invalid
+    audiences: ["inventory-api"]
+    jwksUri: https://id.example.invalid/.well-known/jwks.json
+    forwardOriginalToken: true
+---
+# 这是 inventory-allow 的替换版本，保留两个读规则
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: inventory-allow
+  namespace: shop
+spec:
+  selector:
+    matchLabels:
+      app: inventory
+  action: ALLOW
+  rules:
+  - from:
+    - source:
+        principals:
+        - cluster.local/ns/shop/sa/order
+        - cluster.local/ns/shop/sa/report
+    to:
+    - operation:
+        methods: ["GET"]
+        paths: ["/stock/*"]
+        ports: ["8080"]
+  - from:
+    - source:
+        principals: ["cluster.local/ns/shop/sa/order"]
+        requestPrincipals: ["https://id.example.invalid/*"]
+    to:
+    - operation:
+        methods: ["POST"]
+        paths: ["/reservations"]
+        ports: ["8080"]
+~~~
+
+forwardOriginalToken 让下游应用可直接对原始 Token 做独立验证；若只依赖代理传递的可信 claim，必须删除外部伪造同名头并限制应用入口只来自受信代理，不能直接使用 X-User: alice 作认证。实际 Token 选择/Token Exchange 与 OAuth2/OIDC 的细节见 Java Spring-Security 专章。
+
+| 输入 | Proxy 结果 | 应用结果 |
+|---|---|---|
+| order + 合法 Alice token + Alice 自己的订单 | 通过 mTLS、JWT、两主体 ALLOW | 业务验证 tenant、订单所有权、库存条件后才提交 |
+| order + 合法 Alice token + tenant-B 订单 | Proxy 同样通过 | 应用拒绝，不能由 mesh 推出 DB 行归属 |
+| order + 无 token POST | 无 request principal，ALLOW 不匹配 | 代理 403 |
+| order + 错 aud、过期或无效签名 token | 请求认证拒绝（典型 HTTP 401） | 不到应用 |
+| report + 合法 Alice token POST | DENY；用户凭据不能提升 workload 权限 | 不到应用 |
+
+若业务服务调用不代表用户（后台补货），另设计独立主体、接口及精确规则，不在现有用户接口上无限制省略 Token。用户在 TLS 之前已经由 Gateway 验证也不能意味着下游自动拥有用户上下文；传输 canary 头或 X-User 不能用作未经验证的权限依据。
+
+### 3.5 从 PERMISSIVE 到 STRICT 的迁移操作和验收
+
+初始 inventory 1000 请求/分钟，900 来自已入网 order/report，100 来自旧批任务无 sidecar。若直接 STRICT，这 100 次在无兼容身份情况下不能建立连接；仅网格请求可用率看起来仍高。迁移顺序：
+
+- 先清点实际调用者（源/目标 principal、明文比率、DNS、探针、Job、长连接、直接 Pod IP）。将批任务迁入、为其单独签发受控身份，仅开所需操作；不要赋予 order 的身份。
+- PERMISSIVE 期间分别测两类流量，看明文是否仍可进入。关于 dry-run（Istio 的试验性授权策略模式）、AUDIT 与实际拦截的区别需以版本支持为准；统计不等于执行拒绝。
+- 选 inventory 的一组实例/隔离环境先严格认证和明确 ALLOW。测试正确/错误证书、请求有/无 Token、正确/错误 method、网络源 egress 与直接 Pod IP，观察拒绝计数和用户 SLI。
+- 所有必要客户端迁完且轮换/冷启动可行，再扩 STRICT，移除迁移例外；保留经过审查的上一个安全策略版本。回滚最新错误策略而非全网允许；发现不受保护路径即作为安全问题隔离。
+
+此处三层规则彼此独立；从外向内的必要条件可抽象成 network_allowed AND transport_authenticated AND workload_allowed AND business_allowed。下列 Python 小模型检验授权并集、DENY、默认语义，不模拟 Envoy 或 CNI：
+
+~~~python
+def allow(matching_allows, any_allow_policy, matching_denies, custom_deny=False):
+    if custom_deny or any(matching_denies):
+        return False
+    return not any_allow_policy or any(matching_allows)
+
+assert allow([], False, [])                        # 没有适用 ALLOW -> 放行
+assert not allow([], True, [])                     # 存在空 ALLOW -> 拒绝
+assert allow([False, True], True, [False])         # ALLOW 并集
+assert not allow([True], True, [True])             # DENY 优先
+assert not allow([True], True, [], custom_deny=True)
+network_src, network_dst = False, True
+assert not (network_src and network_dst and allow([True], True, []))
+print("authz model: OK")
+~~~
+
+## 四、流量治理：路由、重试、连接容量与遥测
+
+### 4.1 金丝雀的正确对象：Route、Subset、Endpoint 三者缺一不可
+
+Service 仍叫 inventory，包含三个 Pod；VirtualService 决定 HTTP 请求进哪个版本的 cluster，DestinationRule 定义 subset 的 label 过滤与路由后连接行为。只有 Deployment 标签还不足以改变路由，只有 VirtualService subset 无实际 endpoint 也不行。先为 v2 准备可接流量副本，兼容 DB schema/API，对端 route 全部可用后再加权。
+
+以下是 inventory 的一组完整示例 CRD（不含 Deployment/Service，前置见 1.1；与第 3 节 STRICT 配套，业务调用无特殊 header，测试 header 只由可信测试入口设置，不能作为授权）。用 GET /stock/ 为读流量启用有限 retry；其他（含写入）不自动 retry。
+
+~~~yaml
+apiVersion: networking.istio.io/v1
+kind: DestinationRule
+metadata:
+  name: inventory
+  namespace: shop
+spec:
+  host: inventory.shop.svc.cluster.local
+  trafficPolicy:
+    tls:
+      mode: ISTIO_MUTUAL
+    loadBalancer:
+      simple: ROUND_ROBIN
+    connectionPool:
+      tcp:
+        maxConnections: 50
+      http:
+        http1MaxPendingRequests: 20
+        http2MaxRequests: 100
+    outlierDetection:
+      consecutive5xxErrors: 3
+      interval: 5s
+      baseEjectionTime: 30s
+      maxEjectionPercent: 50
+      minHealthPercent: 0
+  subsets:
+  - name: v1
+    labels:
+      version: v1
+  - name: v2
+    labels:
+      version: v2
+---
+apiVersion: networking.istio.io/v1
+kind: VirtualService
+metadata:
+  name: inventory
+  namespace: shop
+spec:
+  hosts:
+  - inventory.shop.svc.cluster.local
+  http:
+  - name: internal-probe-v2
+    match:
+    - method:
+        exact: GET
+      uri:
+        prefix: /stock/
+      headers:
+        x-canary:
+          exact: trusted-test
+    route:
+    - destination:
+        host: inventory.shop.svc.cluster.local
+        subset: v2
+        port:
+          number: 80
+    timeout: 700ms
+    retries:
+      attempts: 0
+  - name: read-canary
+    match:
+    - method:
+        exact: GET
+      uri:
+        prefix: /stock/
+    route:
+    - destination:
+        host: inventory.shop.svc.cluster.local
+        subset: v1
+        port:
+          number: 80
+      weight: 95
+    - destination:
+        host: inventory.shop.svc.cluster.local
+        subset: v2
+        port:
+          number: 80
+      weight: 5
+    timeout: 700ms
+    retries:
+      attempts: 1
+      perTryTimeout: 260ms
+      backoff: 50ms
+      retryOn: "connect-failure,refused-stream,503"
+  - name: other
+    route:
+    - destination:
+        host: inventory.shop.svc.cluster.local
+        subset: v1
+        port:
+          number: 80
+    timeout: 700ms
+    retries:
+      attempts: 0
+~~~
+
+解释：HTTP 路由按声明顺序匹配，测试请求命中第一条则不继续；普通 GET /stock/A 命中第二条；POST /reservations 走最后一条 v1。这里的 port.number 是 Service port=80，与 PeerAuthentication 等目标 workload port=8080 不同。负载均衡先根据路由选择 subset，再在 subset 的健康端点间选；不会先把三 Pod 平均分再调整权重。
+
+假设所有端点健康、读流量 1000/s（无测试请求、忽略重试与流量变化），期望 v1 950/s，I1/I2 若均匀各约 475/s；v2 I3 50/s。扩 v2 至 2 副本，权重仍 5%，期望约 25/s 每副本。若删除 v2 唯一可用实例而权重仍 5%，命中该 cluster 的请求可能无健康 upstream 返回 503；不应依赖网格自动把缺失版本权重重分到 v1。恢复应先修端点或将 v2 权重归零。
+
+权重是统计分布而非严格计数。在独立 per-request 近似下，100 个请求一个 v2 都没有的概率为 0.95**100 ≈ 0.592%，并非不可能。长 TCP、WebSocket、gRPC stream 选定的 upstream 不会每条消息重新选择；对 HTTP 流量一般按请求/stream 路由，连接复用、stickiness、负载、重试都会改变观察与独立抽样假设。自动化监测要分别按版本比较分母、业务结果、P99、错误和容量，不仅看 route 权重是否是 5%。
+
+回滚动作：把 read-canary 的 v2 权重调整为 0 或删除该 destination（内部测试路由也要决定是否关闭），查全部源 proxy 配置、确认新请求分流停止；已有 stream/正在执行请求仍可能到 v2；数据库迁移、已写数据、发布事件不能靠路由回滚。遵循 expand/contract schema 演进和业务补偿。
+
+### 4.2 流量镜像（Mirroring）不是无副作用的流量采样
+
+在隔离的只读 shadow 服务中，给 read-canary 配置类似：
+
+~~~yaml
+# VirtualService 的某个 http route 内的片段，不单独 apply
+mirror:
+  host: inventory-shadow.shop.svc.cluster.local
+  port:
+    number: 80
+mirrorPercentage:
+  value: 10
+~~~
+
+假设 shadow Service 已存在且接收相同 API 格式，10% 请求旁路复制，主响应不等待 mirror 的业务结果。1000/s 下期望 shadow 100/s，主路径仍约 1000/s；代理、网络和镜像端仍消耗资源。若漏写 mirrorPercentage，单 mirror 字段默认全部复制。镜像 host/authority 可能带 shadow 标识，后端应明确支持。不能将真实 POST 扣款直接镜像给共享数据库：镜像响应不返回用户，副作用照样发生，真实邮件/支付/事件都可能重复。采用只读、脱敏合成流量或隔离数据库并禁用外部动作；需验证 shadow 的认证和容量，镜像不会提供用户可见回滚。
+
+### 4.3 Timeout 和 Retry：次数、deadline、错误位置与写入语义
+
+timeout 限制调用者等待；不保证服务端停止。Istio VirtualService HTTPRetry.attempts 是**额外重试次数**，例如 attempts: 1 最多两次总尝试，attempts: 0 禁用。perTryTimeout 约束每次（初始及重试），route timeout 是整个请求的外层预算；退避带抖动、实际次数受错误类型和预算限制。retryOn: "503" 指上游实际返回 503，并非所有被代理翻译成 503 的故障；connect-failure、refused-stream、reset 等具体条件各自含义需查有效策略。对上面的读 route，不应假设所有 perTryTimeout 都必然满足 retryOn，以下按明确符合重试条件的失败推演。
+
+假设外部请求总 deadline=1000ms，order 在 t=100ms 已完成用户验证，读取 inventory 的路由 timeout=700ms，perTryTimeout=260ms，假设本次实际退避 60ms（配置 backoff 是最小/基础值，不是恒定 50ms）：
+
+| 时间 | 情况 | 剩余 |
+|---|---|---|
+| t100 | 尝试 A 开始 | route 700ms |
+| t300 | A 返回真正上游 503，耗时 200ms | route 500ms |
+| t360 | 退避 60ms 后尝试 B | route 440ms |
+| t570 | B 成功，耗时 210ms | route 230ms，入口 deadline 剩 430ms |
+| t800 | 若等待超过 route 预算 | 路由超时返回，不应无限等 |
+
+改变条件：route timeout=300ms，A 在 t300 失败，t360 才重试，第二次最多剩 t400-t360=40ms（实际可提前放弃），不能再无条件等待 260ms。若应用、mesh、gateway 分别允许最多 3 次**总尝试**，最坏嵌套 3*3*3=27 次后端调用（假设每个上层失败触发全套下层且 deadline 没有限制）。将 Istio attempts 配成 3 则该层是 4 次，不是 3 次。
+
+失败放大推导：假设 1000 原始请求/s，上游有 200/s 首次连接失败；每次重试都成功或至多额外一次，则最多 1200 后端尝试/s（若连不上，某些尝试可能根本未到应用）。若健康容量只有 1100/s，重试本身就造成超载。以 10% 重试预算为教学目标，额外尝试只允许 100/s，不足的 100/s 返回可识别的失败。预算是系统级控制目标，不能把 Istio attempts=1 当作实现此比例；可以用客户端 token bucket 或产品支持的 circuit breaker retry budget，并核验其分母和每代理作用域。
+
+POST 的反例：order 带 reservation-id=R51，inventory 在 220ms 成功提交，响应在网络丢失，源在 260ms 超时。如果另一层重试，库存可能再扣一次。禁用 mesh 写重试也无法禁止用户、应用、入口再提交；在业务表使用 idempotency key/唯一约束和事务性写入，重复请求返回已有结果或查询结果，不让连接行为承担 exactly-once 语义。详情见 [幂等键与去重表](../03-分布式数据一致性/05-幂等键、去重表与一致性校验.md) 与 [超时和重试](../04-弹性与稳定性/01-Timeout、Retry、Circuit-Breaker与Bulkhead.md)。
+
+### 4.4 连接池、异常端点剔除与熔断不是一回事
+
+DestinationRule 配置出站 cluster 的连接/并发上限和负载均衡策略：tcp.maxConnections=50 控制到 cluster 的连接限制；http1MaxPendingRequests=20 是 pending 请求上限（名字历史原因也用于其他 HTTP 版本的 pending）；http2MaxRequests=100 是活跃 HTTP 请求上限，适用于 HTTP/1.1 和 HTTP/2 的连接池（名称不是只影响 HTTP/2）；HTTP/2 一条 TCP 可多路复用多个 stream。因此连接数 50 不一定等于请求并发 50。实际阈值作用方式、线程局部连接池及并发竞态依 Envoy 实现，不能当作全局严格 semaphore。
+
+教学边界：单源代理的单 upstream cluster 已有 100 个活跃请求，新增一个请求，假设未完成请求且正受到该请求阈值约束，会溢出/失败而非保证无限排队；若只有两个上行 HTTP/2 连接、每条允许并发 100 stream，配置的请求限制仍可能先触发。对于 10 个源代理各有 cluster，100 并发配置不是整个 inventory 的 100，而可能总达约 1000（不计其他来源、subset/优先级、实际池限制）。跨源公平/全局配额需独立限流或服务端保护。
+
+Outlier Detection 是按代理观察的 endpoint 异常剔除，不是 Kubernetes 把 Pod 杀掉，也不是 resilience4j 那样对逻辑调用打开/半开/关闭的一致状态机。以 v1 的 I1/I2、consecutive5xxErrors=3、maxEjectionPercent=50、baseEjectionTime=30s 为例。假设源 P1 连续观察 I1 三次 5xx（没有中间成功、剔除启用且上限允许），可能将 I1 从其可选池暂时剔除；新的可用请求倾向 I2。P2 也许没观察到失败，仍用 I1。首轮剔除最短约 30s，重复剔除可延长，间隔扫描及配置决定恢复；不能保证精确第 30 秒业务已健康。若 v2 只有一个端点，剔除上限/最小健康量等可能阻止剔除或让路由无健康主机；不能靠异常剔除替代副本数。minHealthPercent 非零可触发健康比例过低时重新允许不健康 host 的行为，需按池大小实验。本例设 0 不启用这一阈值，不代表所有 panic/恢复机制自动消失。
+
+若 I2 只能处理 600/s，而 v1 到达 950/s，剔掉 I1 后 I2 超容量约 350/s；此时不仅看 ejection 次数，还需降低流量或恢复容量。健康探针是服务端就绪/进程检查，outlier 是被动观察，连接池限制保护资源。三者可以共同用，失败位置及返回语义不同。
+
+下面的 Python 教学模型说明上层尝试数、剩余预算及按权重容量，不模拟代理具体调度：
+
+~~~python
+from math import isclose
+
+assert 3 * 3 * 3 == 27
+start, route_timeout = 100, 700
+finish_first, actual_backoff, duration_second = 300, 60, 210
+second_start = finish_first + actual_backoff
+assert second_start == 360
+assert start + route_timeout - second_start == 440
+assert 1000 - (second_start + duration_second) == 430
+assert start + 300 - second_start == 40
+assert isclose(0.95 ** 100, 0.005920529, rel_tol=1e-6)
+assert (1000 * 0.95 / 2, 1000 * 0.05) == (475.0, 50.0)
+assert 950 - 600 == 350
+print("traffic model: OK")
+~~~
+
+### 4.5 可观测性：从 503 找到哪个代理/哪段路径
+
+代理边界能记录 request count、duration、HTTP status、TCP reset、上游 cluster/host、身份/mTLS 状态、连接和字节指标；应用不需要每种语言实现完全相同的指标。但它不能识别 HTTP 200 内 businessStatus=FAILED、DB locks 或异步业务截止时间；应用仍要传播 traceparent 等上下文并插桩。源与目标代理都可能记同一请求，Istio 指标 reporter=source/destination 等维度必须控制，不能简单相加当用户请求数。重试可能令 destination 比 source 多，不能机械丢弃差额。不要把用户 token/请求正文写入 access log。
+
+教学日志字段（Envoy 可通过格式配置，以下为假设输出）：
+
+~~~text
+time         proxy    path      code flags detail               upstream
+12:00:00.01  order    /stock/A  503  UH    no_healthy_upstream  -
+12:00:03.02  order    /stock/A  503  UF    upstream_reset...    10.1.3.23:8080
+12:00:04.03  inv-v1   /admin    403  -     rbac_access_denied... -
+12:00:04.04  inv-v1   /stock/A  200  -     via_upstream         app:8080
+~~~
+
+UH（no healthy upstream）、UF（upstream connection failure）、UO（overflow）、UT（upstream request timeout）等是 Envoy response flags 的例子，具体 status 与 detail 文本按版本/协议而变。UF 可能来自 TCP 连接拒绝、TLS 信任链/明文不匹配等；从源日志看到 503 不代表应用返回 503。可结合 RESPONSE_CODE_DETAILS、UPSTREAM_TRANSPORT_FAILURE_REASON、UPSTREAM_HOST、请求 ID、源/目标记录定位。若目标代理没有本次请求、源有 UF，先查传输而非业务代码；若目标应用明确返回 503 并记录 trace ID，则回到服务内部。若两个代理显示 200 而用户业务失败，转查业务指标而不是改 Envoy 配置。前一章 [Metrics、Tracing 与告警](02-Metrics、Tracing、OpenTelemetry与告警设计.md) 详细解释数据模型、采样与 SLO；本章只讲 mesh 观测边界。
+
 
 ## 五、Sidecar 生命周期与失败语义
 
