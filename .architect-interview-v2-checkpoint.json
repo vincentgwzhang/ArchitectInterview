@@ -3,11 +3,11 @@
   "path": "05-微服务架构/05-服务治理与可观测性/01-集中日志、结构化日志与关联ID.md",
   "base_commit_sha": "05127983cc513af0e8d4bc1a4a16a4c73445702a",
   "base_blob_sha": "4e9c8f58e9096897d2e3e3c9476773ce7ef0634c",
-  "draft_blob_sha": "77658c302f200749a54ad096853b085e06137ce6",
+  "draft_blob_sha": "8778e03b712da9c3883ac814bbd9b858194e4ee3",
   "run_token": "31728eb1-4719-433f-8494-8d4bd8dfb49a",
   "lease_epoch": 52,
-  "checkpoint_seq": 2,
-  "previous_checkpoint_commit_sha": "623e8ec139d3d0592c98939e34036c54fd5e3201",
+  "checkpoint_seq": 3,
+  "previous_checkpoint_commit_sha": "b711061a95dbe2eea5fddbc87d6af92bb73998f6",
   "knowledge_units": [
     {
       "id": "U1",
@@ -28,14 +28,18 @@
     {
       "id": "U3",
       "title": "Java MDC、线程池/响应式生命周期、日志级别与异常边界",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "SLF4J2 MDC snapshot/replace/restore、Scope与 Reactor3.8 逻辑上下文、AsyncAppender snapshot、级别/惰性与异常重试410ms；Python真实线程池实验实际通过，Java缺javac明确未执行"
+      ]
     },
     {
       "id": "U4",
       "title": "日志安全、注入、授权、审计与留存",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "白名单、合成泄露/注入、授权强制、事务审计与留存范围，Python合成Token和CRLF安全测试实际通过"
+      ]
     },
     {
       "id": "U5",
@@ -51,11 +55,9 @@
     }
   ],
   "pending_issues": [
-    "Java MDC、线程池/响应式生命周期、日志级别与异常边界",
-    "日志安全、注入、授权、审计与留存",
     "采集投递、轮转、缓冲、索引、采样容量成本及故障边界",
     "端到端排障、验收、连续面试、自测及一手来源"
   ],
-  "next_action": "U3–U4：MDC/异步、级别与异常、日志安全",
+  "next_action": "U5–U6：端到端采集、投递/容量、采样、排障与验收",
   "final_review": "PENDING"
 }
