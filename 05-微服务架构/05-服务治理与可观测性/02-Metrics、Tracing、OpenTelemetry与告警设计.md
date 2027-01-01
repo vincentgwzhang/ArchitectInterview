@@ -93,7 +93,7 @@ Prometheus 自动生成 up{job,instance}=1/0 反映抓取是否成功；up=1 只
 
 ### 2.2 Counter reset、Gauge 与正确聚合顺序
 
-Counter 非负单调增（重启/重置除外），Gauge 可增加/减少（连接数、队列长度）。Histogram 使用分布，而不是把平均值当最大值。Summary 可输出客户端计算的分位数及 count/sum；它们的分位数不是可相加对象。
+Counter 非负单调不减（重启/重置除外），Gauge 可增加/减少（连接数、队列长度）。Histogram 使用分布，而不是把平均值当最大值。Summary 可输出客户端计算的分位数及 count/sum；它们的分位数不是可相加对象。
 
 两个实例，每分钟抓取一个 samples，单位为次，t=0→1→2→3min：
 
@@ -443,6 +443,22 @@ local Agent -> Gateway Receiver -> Processor(s) -> Exporter -> backend
                         + logs: source/transport security controls
 ~~~
 
+Java Agent 2.x 启动示意（本地测试 JAR 路径需自行准备，未运行；Agent 已配置 SDK 时不要再注册第二套全局 SDK）。接入下文 loopback OTLP 接收器的明确 gRPC 协议/端口配置：
+
+~~~bash
+export OTEL_SERVICE_NAME=order
+export OTEL_RESOURCE_ATTRIBUTES=service.version=v2,deployment.environment.name=staging
+export OTEL_TRACES_EXPORTER=otlp
+export OTEL_METRICS_EXPORTER=otlp
+export OTEL_LOGS_EXPORTER=none
+export OTEL_EXPORTER_OTLP_PROTOCOL=grpc
+export OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4317
+export OTEL_TRACES_SAMPLER=parentbased_always_on
+java -javaagent:opentelemetry-javaagent.jar -jar order-demo.jar
+~~~
+
+指定协议是为了避免 Agent/SDK 默认值不同；若采用 OTLP HTTP/protobuf 使用4318，通用 endpoint按协议追加 /v1/traces 或 /v1/metrics，而信号专用 endpoint应明确完整路径。上例 parentbased_always_on 允许正常根全采样，但远端未采样父仍可能导致 DROP；若候选需完整 tail 决策，确保信任域根策略和上传游一致，不盲从外部标志。不做 tail时可用 parentbased_traceidratio 加 OTEL_TRACES_SAMPLER_ARG=0.1 控制根采样（锁定支持该配置的 Agent/SDK）；指标和日志 exporter 另配置。生产连接不能直接暴露明文端口。
+
 小团队直接 SDK→后端减少一跳，代价是出口配置/认证分散；Agent靠近工作负载可接收本地 telemetry、补资源信息及隔离短期失败，集中 Gateway统一处理/路由；Agent 节点失效仍可能损失；Gateway 水平扩容对于无状态和有状态聚合/尾采样不同。不要同时 scrape exporter 和推同一业务 metric 并当两份独立总量相加；双写做迁移需辨别 replica/来源。
 
 Collector config（示例通用 OTLP gateway；需包含这些组件的发行版并 validate，示例域名非实际出口，未运行）。示例 traces 不启用 tail_sampling，若需采样请将第3节组件放在 trace-affine 决策层、pipeline 列表添加 tail_sampling，顺序 memory_limiter→tail_sampling→batch；指标不进入该 trace processor。
@@ -500,7 +516,7 @@ service:
       exporters: [otlp/metrics]
 ~~~
 
-receiver binds loopback（演示不暴露无认证端口）；跨主机改 bind 必须先配置 TLS/mTLS 或认证扩展、网络准入、租户配额，验证证书/身份、禁止任意跨租户写/读。真实后端域名、证书、权限、磁盘持久目录需独立配置。processor 的声明不等于启用，service.pipelines 中决定顺序。memory_limiter 软阈值（示例 hard=512MiB、spike=128、soft约384）以上会拒收以控制内存，硬阈值触发更积极回收（按组件机制/版本），不保证绝对进程 RSS 上限或业务无丢，须为运行时/尖峰留余量；batch send_batch_size 触发发送而不是天然上限，max_size 限制批大小；timeout 1s 即使凑不满也尝试发送，降低尾延迟但包数增多。export queue_size 在 sizer=requests 时是请求/批，非 span 数；retry 控制可重试错误的退避与重试预算，不等于保证最长队列保留时间。都需核对发行版支持的配置 schema。
+receiver binds loopback（演示不暴露无认证端口）；跨主机改 bind 必须先配置 TLS/mTLS 或认证扩展、网络准入、租户配额，验证证书/身份、禁止任意跨租户写/读。真实后端域名、证书、权限、磁盘持久目录需独立配置。processor 的声明不等于启用，service.pipelines 中决定顺序。memory_limiter 软阈值（示例 hard=512MiB、spike=128、soft约384）以上会拒收以控制内存，硬阈值触发更积极回收（按组件机制/版本），不保证绝对进程 RSS 上限或业务无丢，须为运行时/尖峰留余量；batch send_batch_size 触发发送而不是天然上限，send_batch_max_size 限制批大小；timeout 1s 即使凑不满也尝试发送，降低尾延迟但包数增多。export queue_size 在 sizer=requests 时是请求/批，非 span 数；retry 控制可重试错误的退避与重试预算，不等于保证最长队列保留时间。都需核对发行版支持的配置 schema。
 
 共享 Receiver/进程不意味着隔离：同信号共享 receiver 多 pipeline 时 fan-out 同步序列调用 processor，某条链阻塞可能拖另一条。同一进程共享内存/CPU，分别配置 exporter queue 仍可能一起失明。需要保障核心 SLI 的独立采集/故障域时使用独立 receiver、独立进程/资源及通知通路，不只是复制 pipeline 名称。服务名/版本/环境一致性要在后端验证，升级可在 canary 比较旧新同一输入的 route/unit/status/resource/采样，保留查询兼容期。OTLP 减少 transport coupling，但查询语言、索引、保留、仪表板与告警实现仍有迁移成本；实际双写验证下游各自语义、总量及可恢复性再切换。
 
@@ -745,91 +761,167 @@ amtool check-config alertmanager.yml
 
 语法通过不证明端到端通知：补充 reset 样本、A/B区域流量不同、短突发/持续慢性错误、恢复、抓取 staleness/缺样本、低流量、ready 但无业务指标样本。通知演练在合成隔离队列注入受控依赖延迟：确认探针→采集→记录规则→pending→firing→Alertmanager route/group/inhibit→值班收到并确认→撤销注入后恢复通知；记录实际时间和责任动作。不要为了测试在生产人为制造故障。
 
+## 6. Trace–Metric–Log 关联：一条慢链不能替代整体分布
 
-<!-- WIP: 以下为尚待复审原始章节 -->
-## 六、Trace–Metric–Log 关联与真实排障路径
+### 6.1 Exemplar（样本关联）如何从 aggregate 跳到单个观察
 
-Exemplar（示例关联）把某个指标观察值与一个 Trace 上下文连接，供用户从延迟图跳到代表样本；它不是给每条指标加 Trace ID 标签，也不保证每次跳转都有存活的 Trace。采样、索引延迟、权限与 Trace 保留期更短，都可能导致跳转空白。应明确提示样本已过期或无权限，而不是认为指标计算失败。
+对 metric latency histogram 的每次 record(value,attributes,context)，SDK 可在有限 reservoir 中选择某次观察作为 Exemplar；数据点保存记录值/时间、可选 trace_id/span_id、被过滤的属性（按 filter/reservoir/版本实现）。Exemplar value 已进入 histogram 的 count/sum/bucket_counts，不是额外一次请求。后端是否支持 exemplar 存储/查询、图表 datasource 是否正确配置、Trace 是否存活是另一回事。示例 OpenMetrics 概念输出（仅示意含 exemplar 的一条 bucket，不是完整可抓取文档）：
 
-Trace 页面使用 Trace ID 查日志，日志还要有时间、服务、实例等字段。统一 service name、version、region 和 deployment 标识才能对比发布前后及跨信号过滤；字段名相同但含义不同仍会误关联。并非所有日志都有 Trace ID，例如启动和后台资源事件，不应伪造一个请求归属。
+~~~text
+request_duration_seconds_bucket{service="order",route="/orders",le="1.0"} 395 # {trace_id="4bf92f3577b34da6a3ce929d0e0e4736",span_id="00f067aa0ba902b7"} 0.875
+~~~
 
-虚构故障：入口 P99 升高但错误率暂时正常。先看请求量和区域/版本分布，确认不是单个低流量桶抖动；再选高延迟 Exemplar 查看并行依赖和连接获取等待。如果业务 Span 中主要时间在数据库前等待连接，再结合等待者增多、事务持有时间与相关错误日志验证原因。不能看到一个慢 SQL 样本就宣称所有 P99 由它导致。
+这是给某条聚合样本附带一条受控索引关联，而非把每个 Trace ID 都作为普通 series label。不能保证每个桶、每次慢请求一定有 exemplar，也不保证 exemplar 是 P99 的精确样本；上下文缺失、采样 filter、尾部 drop、索引延迟、TTL（Trace 常短于 Metrics）和权限不匹配都可能让链接查不到。不能因 trace lookup 404 就否认 metric；先检查 trace ID、环境/租户、选择时间范围、后端保留与传输健康。Exemplar 可含敏感 filtered attributes，仍需要白名单及权限。
 
-若 Trace 查不到，回到采样率、传播边界、Collector 丢弃与保留期检查；若三种信号同时归零，先检查采集和网络，不把“三者相互印证”当成三份独立证据，因为它们可能共用同一个失效 Collector。
+Trace 页面使用 traceId 查询同权限域日志（需 time、service、instance、operationId 等），长流程用业务操作/事件关联。没有 traceContext 的进程启动日志无需伪造。保证 service.name/version/environment/region 的一致含义并用实际映射和权限查询测试，不能把相同字符串视为身份凭据。
 
-## 七、面试完整回答与深入追问
+### 6.2 Scenario：发布后区域延迟突变，怎样验证而不是猜故障
 
-### 7.1 “如何为新微服务设计可观测性？”
+虚构窗口 W0/W1 各10min，EU 订单服务 v2 刚发布（US继续v1）。以下为独立入口全量数据假设，与第2节桶例独立。失败定义为系统错误；快且成功 good 为 SLO：
 
-参考回答：“我先把用户操作与后台完成结果分别定义成 SLI，固定成功、延迟、分母和截止时间。入口服务用 RED，线程池、连接池和队列用 USE，直方图边界围绕 SLO，禁止订单 ID 等无界标签。Trace 覆盖入口到数据库及消息消费，明确线程和消息上下文；自动插桩补基础边界，手工 Span 解释业务步骤。通过 OTel 统一语义和导出，Collector 设缓冲上限、脱敏与通路自监控。用户影响通过多窗口预算燃烧告警通知负责人，Runbook 给出验证和缓解路径。最后演练数据丢失和通知链路，并按实际价值调整采样与保留期。”
+| 窗口/区域 | eligible | bad系统错误 | 快且成功 | slow或bad（联合 bad） | pool active/max | 等待者/获取连接 P95 |
+|---|---:|---:|---:|---:|---|---|
+| W0/EU v1 | 60000 | 30 | 59940 | 60(0.1%) | 10/20 | 0 / 5ms |
+| W1/EU v2 | 60000 | 30 | 58800 | 1200(2%) | 20/20 | 15 / 200ms |
+| W1/US v1 | 540000 | 270 | 539460 | 540(0.1%) | 10/20 | 0 / 5ms |
 
-追问“预算有限先做什么？”回答：“先保留可信的业务 SLI、核心资源饱和和通知通路，再用少量有代表性的 Trace 配合错误日志诊断。先删高基数和重复数据，之后调整 Trace 采样与热存储周期；不能先把 SLI 也改成错误偏置采样，否则省了成本却失去真实影响判断。”
+W1 EU 系统错误率还是0.05%，但联合 SLI=98%，BR20；US SLI99.9%，BR1。全局联合 bad=1740/600000=0.29%（BR2.9），A/B区域错误比例不能等权平均；单看全球成功率/错误率可能错过EU体验。短窗口5m若均匀故障 ratio≈2%，长1h若之前50min均0.1%、流量平稳则约(50×0.1%+10×2%)/60≈0.417%（BR4.17），快 Page 尚不会触发；需根据风险设置区域、持续和针对明确高价值任务的策略。若一直2%且旧好窗口均0.1%，要约43分钟才令1h比率>1.44%；当持续时间达43min，(43×2%+17×0.1%)/60≈1.462%。实际规则按抓取/评估与分母计算，不保证固定43min。不是“任何用户损失都应该立刻报 BR14.4 Page”，应通过目标及通知预算选择其余风险告警与回滚监控。
 
-### 7.2 “为什么用了链路追踪，还需要指标？”
+调查步骤：
+1. 固定环境/region/route/version、事件定义与窗口，确认真实独立入口流量和探针未失明，查看按 region 的 ratio、duration bucket、in-flight，按发布分组对比。若需要按 version 查询，则确保指标确有受控 version 标签（第2节基本 SLI 无该标签，版本可在分流实例级映射或独立指标加入，不从聚合里反推）。
+2. 在 EU 大延迟桶点 Exemplar，选 Trace T（本例入口900ms，prework 50ms、并行依赖 max=120ms、pool.acquire 600ms、DB query 80ms、响应50ms）；计算50+120+600+80+50=900，证据指向连接获取等待，不是 DB 单次 query 慢。查多个样本（不同 instance 和 time）、resource version 与连接池等待指标，核实是否有连接长期持有、事务未关闭、下游锁等待或池配置变更。若只有一个样本，提出假设不宣布根因。
+3. 日志检索同 Trace 与业务操作，确认 pool.acquire timeout 类事件；检查采集队列/丢弃，与业务检查状态区分超时、未完成和回调。若 Trace 查不到，先检查 head→tail 路由及采样、晚到/过期、租户权限，不把缺观测当没发生。
+4. 将候选原因转成可验证假设：v2 持有连接不归还（active=20，等待持续增长，DB实际活跃 queries 不高），vs DB 变慢（大量长事务/锁、连接都忙）。受控回滚 v2 至 v1 或切流前判断旧版本兼容、DB schema、流量容量和失败预算；若 DB已达安全并发上限，盲目将应用 pool 20→40 或增加 replicas 会放大 DB压力。先限流并减少重试、保留证据，再小流量验证修复。若实际发现依赖超时，使用已验证的超时/回退策略而非重复扣款。
+5. 恢复验收：EU 新5min 联合 bad从2%降至≤0.1%、pool waiting回到基线，成熟业务 cohort 成功率/最老消息年龄恢复、独立探针成功且采集健康，之后短窗口停止持续 burn，长窗口预算损失仍保留。告警解除与用户恢复分别按契约判断，incident 报告保留事实/假设/证据缺口。
 
-参考回答：“Trace 解释单次操作路径，但通常被采样，且错误保留策略会改变样本分布。指标在固定维度上聚合所有合格事件，适合可靠计算错误率、延迟达标比例和预算。先用指标确定影响，再用 Trace 找执行瓶颈，日志补细节。”
+可复算本例和第4节队列模型：
 
-追问“能否从 Span 生成 RED？”回答：“可以，但要确认生成发生在采样之前还是之后、是否所有请求都有 Span、重试和入口如何去重。采样后生成的 RED 不一定是全量 SLI；若有丢弃或传播缺口，也要用独立入口计数对照。”
+~~~python
+from math import isclose
+total=60_000+540_000
+bad=(60_000-58_800)+(540_000-539_460)
+assert isclose(bad/total,.0029)
+ratio=lambda t: (.001*(60-t)+.02*t)/60
+assert ratio(42)<.0144<ratio(43)
+assert 50+120+600+80+50==900
+incoming=2000
+cap=5000*200
+assert cap/incoming==500
+assert incoming*600-cap==200_000
+assert cap/(2500-incoming)==2000
+assert 2500>incoming>1900
+print("regional SLI, burn crossing, sample path and queue recovery: PASS")
+~~~
 
-### 7.3 “如何保证保留所有慢请求和错误？”
+改变条件：若 W1 EU 所有指标消失，但探针仍900ms、投诉不断，先查 scrape/Collector 与业务分流实际请求。若版本 v2 的错误日志数量少、tail drop 多，不能据记录数量推翻独立 SLI。若两 region 同时异常且共享数据库，优先故障域/依赖与变更证据，不按“v2时间相近”无条件归因。此处专注信号和告警机制，面板布局、Golden Signals 和复盘流程在[同目录后续章节](./05-Golden-Signals、SLO-Dashboard与故障复盘.md)深化。
 
-参考回答：“普通头采样无法预知结果。尾采样更接近该目标，但需要数据先到达统一决策点，并承担缓存、等待和路由成本。我会在预算内优先保留错误、超时与关键操作，同时保留随机基线，观测迟到和丢弃。进程崩溃及通路故障使绝对保证不成立，必须保留独立错误计数和必要审计记录。”
+## 7. 逐节验收与实验边界
 
-追问“全量记录不就行了？”回答：“全量仍不能避免未结束 Span 或导出故障，还会增加业务和采集系统压力。若特定低流量关键操作确需全留，可以给它独立预算和通路，但仍需区分诊断记录与业务可靠凭证。”
+教学示例 2027-01-01 本地 Python 3.12 做确定性算术和状态模型，不调用任何生产/云资源。5段 Python 均实际运行并通过断言；YAML/JSON 通过语法解析（YAML检查配置引用，不保证组件识别）；没有 prometheus/promtool、amtool、OTel SDK/Collector 服务可运行，Java API片段未编译，PromQL/规则测试及通知演练没有实际执行。版本键、属性映射、采样策略和配置需以真实锁定版本验收。下表区分已核实的模型和还须完成的集成测试：
 
-### 7.4 “CPU 告警为何不能代替 SLO 告警？”
+| 知识单元 | 输入与验证目标 | 实际范围 |
+|---|---|---|
+| U1/U2 | 1000 请求联合 SLI、A/B reset、bucket 插值与基数组合；真实抓取含 reset/stale/多 instance | Python 验证算术；Prometheus engine未运行 |
+| U3 | 并行→串行、库存优化、trace context、晚到12s与窗口10/15s | Python路径/采样模型；Java、W3C传播集成、Contrib路由未运行 |
+| U4 | delta/cumulative、bucket转换、配置引用、隔离与5000批满时机 | Python数据模型、YAML/JSON解析；未启动 Collector、无故障注入/实测容量 |
+| U5 | 1h/5m的 t=1..15，pending/firing/恢复、低流/N/A | Python状态与预算模型；promtool 测试计划、Alertmanager 真通知未运行 |
+| U6 | EU/US 的 ratio、连接等待 Trace 的关键路径、Exemplar 查不到的替代路径 | Python 区域 SLI/路径/容量复核通过；非真实事故、未运行后端联调 |
 
-参考回答：“CPU 是原因线索，不能直接代表用户影响。缓存预热可能 CPU 很高但请求正常；连接池耗尽可能 CPU 很低却全站超时。SLO 告警按用户损失确定响应，CPU、队列和连接等待帮助定位与预测。资源即将耗尽时可以提前告警，但必须有明确预测和动作。”
+集成验收最低闭环：部署已锁版本的单一服务与测试 Collector、使用固定合规合成业务 ID，产生 100 次确定请求（已知好/坏、耗时分布），检查源端 Counter 与实际 scrape/export count 对照、reset、bucket le=0.3、PromQL 告警规则测试、Trace parent/link、尾采样失效的独立错误计数。断连→填队列→恢复分别验证 loss/duplicate/lag，独立探针与告警确认；模拟 missing metric 与零分母，确认未被当成成功；所有示例配置中的 .example.test 不可直接用于真实服务。每次升级在 canary 比较前后契约、资源足迹与接收端查询结果，而不是依赖 SDK 名称相同。
 
-追问“多个服务同时报警谁先处理？”回答：“先按用户入口和区域确定影响，结合依赖与变更定位共同故障域，合并重复通知并指定事件负责人。根因假设未验证前不把所有下游告警压掉；先采取有风险边界的缓解，再持续验证业务 SLI 恢复。”
+## 8. 面试练习：机制、推导和多层追问
 
-## 八、扫雷自测：答案与推理
+以下均为本章自制练习，不是任何公司官方真题。
 
-1. **两个实例 P99 分别为 100ms 和 1s，全局是否为 550ms？**  
-   不是。分位数不能算术平均，流量权重与各自分布都未知。合并兼容直方图计数再估算；无法获得分布时，不能从两个 P99 恢复全局 P99。
+### 8.1 如何为新微服务设计可观测性，而非列出三种工具？
 
-2. **300ms 内请求占比 99%，是否证明“99% 请求成功且快”？**  
-   不能，快速失败也算快。必须在同一次完成事件上判定成功与延迟的交集，或在保留结果维度的分布中正确统计，不能相乘成功率和快请求比例。
+**答：** 先定义业务操作、成功与时效及终态唯一记录。同步入口按成功且300ms内、一请求一次的 good/bad；异步订单按 deadline cohort 与持久状态唯一判定。RED 观测流量/错误/耗时，USE 解释连接池和队列饱和；Histogram围绕SLO边界设桶，限制 label 基数。Trace 跨HTTP/消息执行链保留正确 Context，日志补细节；OTel 将 API 与 SDK/Collector 分离，不保证存储/查询/告警。用预算燃烧多窗口匹配区域及负责人并测试最终通知。若 HTTP202 但消息一直未处理，入口 SLI 和后台 SLI 会得不同结论，这恰是合理设计。
 
-3. **1% 头采样后，用尾采样保留全部错误，能得到所有错误链路吗？**  
-   不能，已经丢弃的 99% 没有数据可恢复。尾采样只对收到的数据做决策，且还受晚到、路由和容量限制。真实失败比例应用独立全量指标计算。
+**追问：** 预算有限先删什么？去掉无界标签、重复 instrumentation 与敏感/无消费属性，调整 Trace 采样与冷热周期；保留独立全量合格事件、核心饱和与通知。若在尾采样后构造 SLI，错误偏置令分母失真，省钱却失去真实影响判断。
 
-4. **99.9% SLO 下，窗口错误率 0.5%，燃烧率是多少？**  
-   是 5，因为 0.005/0.001=5。它说明近期不合格占比相对于允许占比的倍数；不等于已有 5% 月预算耗尽，后者还需要窗口流量与周期总预算。
+### 8.2 Counter reset 为什么必须先 rate 再 sum？
 
-5. **Collector 重试队列持久化后是否可用于证明订单恰好完成一次？**  
-   不可。遥测重试可能重复、排队可能丢失，Span 也不必对应一次业务提交。业务完成由幂等状态转换和持久化业务记录证明，遥测用于诊断。
+**答：** 两实例 100→160→10→70 与1000→1200→1400→1600，A下降为reset，逐条可计算观察增量130+600=730；先和的序列单调，差570，掩盖重置。PromQL rate 对单序列内下降作 reset 修正并外推到窗口边缘，因此使用 sum(rate(...))，不要从本表跨度假定精确 PromQL 结果。
 
-6. **队列从 1000 条降到 100 条，是否可以关闭告警？**  
-   不能只据数量决定。剩下的可能是卡住一天的关键订单；需看最老年龄、业务截止时间、成功完成速率与死信，确认用户目标已恢复。
+**追问：** 先 sum by(service) 后用 subquery rate 可以吗？语法上可能构造 range，但 reset 已被隐藏，不能再恢复。若标签 instance 变了，旧新是两条独立 series；采样点不足仍不能算真实速率。Gauge 降低不是 reset。
 
-7. **Trace ID 哈希后放指标标签是否安全且省成本？**  
-   不会降低不同取值数量，仍会造成基数膨胀；也不自动匿名化。把个体关联放到有权限和保留期限的 Trace/日志或 Exemplar，指标只保留有界维度。
+### 8.3 Histogram 与 Summary 怎么选？
 
-8. **所有图表突然归零而业务投诉持续，第一步是什么？**  
-   先区分零流量与数据缺失，检查独立探针、入口真实请求、采集健康和通知通路。多个信号共用采集器时可能一起失明，不能据空图宣布系统恢复。
+**答：** Classic Histogram 保留每个 le 的累计计数，先聚合各实例同边界的增量，再算分位数。Summary 在客户端算 quantile，无法通过平均各实例的 P99 得全局 P99，count/sum 可算总体 mean。若 SLO=300ms，直接用0.3桶/count 算快比例，若还要求成功，需要联合 Counter，而不是估计分位数代替比例。Classic 桶粗导致插值误差，native histogram 用含多个桶的 histogram sample，查询/协议支持需锁版本。
 
-## 九、速记：把判断串成闭环
+**追问：** P99 估计落在 +Inf 如何理解？经典实现返回最大有限边界，实际延迟可能更高；检查超时区和桶配置，不能声称最大值等于边界。
 
-- 先定义用户操作和好/坏事件，再建立指标；异步受理不等于业务完成。
-- RED 看请求，USE 看资源等待；平均值、错误数和 CPU 都不能单独代表体验。
-- 直方图先合并分布再算分位数；SLO 边界适合直接统计达标比例。
-- 控制标签组合，ID 哈希仍高基数；单位和语义迁移必须带着查询一起验收。
-- Trace 看关键路径，父子和并行耗时不能重复相加；上下文要捕获、激活、恢复。
-- 头采样不知道结果，尾采样救不回源头丢弃；全留策略也有通路失败边界。
-- OTel 统一采集契约，后端仍负责存储查询告警；有界缓冲、脱敏和自身健康不可缺。
-- Burn Rate = 不合格比例 / 允许比例；Page 必须有人、有动作、有验证恢复的方法。
-- Metrics 找影响，Trace 找路径，Log 找细节；交叉关联要防采样、保留期与共享故障误导。
+### 8.4 Trace/Span 上下文错误为什么会造成“孤岛”？
 
-## 十、一手来源与适用范围
+**答：** A发 W3C traceparent，B从头提取 remote context，建立同 Trace 新 Span，以传入 parent-id 为父，再注入当前调用者 span ID；原样转发使父子拓扑错误。进入异步池前捕获 Context，在执行时激活、结束 restore/end；否则 worker 自己的旧 Context 可能串链。batch 可用 Links 关联多来源、每次重投产生新 attempt span，但不替代消息幂等。Span end 与 scope.close 是两项独立职责。
 
-以下用于核验与可选追溯，正文已给出答题所需解释。核验日期均为 2026-12-12。
+**追问：** 为什么父子 span 时间不能相加？父包含子、并行路径重叠；关键路径在已知 join 下取 max，优化短分支未必降低延迟。跨机器时钟偏差与遗漏 span 都影响时间轴。
 
-- [Prometheus：Histograms and summaries](https://prometheus.io/docs/practices/histograms/)：直方图、Summary 与分位数聚合。本文 PromQL 明确使用经典直方图；原生直方图需另行验证兼容性。
-- [OpenTelemetry：Metrics Data Model](https://opentelemetry.io/docs/specs/otel/metrics/data-model/)：页面标示规范 1.63.0，用于聚合与数据模型边界，不代表具体语言组件版本。
-- [W3C Trace Context Level 1，2021-11-23 Recommendation](https://www.w3.org/TR/2021/REC-trace-context-1-20211123/)：HTTP 上下文传播格式与安全边界；应用业务关联字段另行定义。
-- [OpenTelemetry：Traces](https://opentelemetry.io/docs/concepts/signals/traces/)：Span、属性、上下文与 Link 的概念范围。
-- [OpenTelemetry：Sampling](https://opentelemetry.io/docs/concepts/sampling/)：头/尾采样概念；具体策略参数和组件行为以锁定版本为准。
-- [OpenTelemetry Collector：Architecture](https://opentelemetry.io/docs/collector/architecture/)：接收、处理、导出与部署结构；不同发行版所含组件不同。
-- [OpenTelemetry：Semantic Conventions](https://opentelemetry.io/docs/concepts/semantic-conventions/)：语义约定与版本治理，具体属性键应对照所用约定。
-- [Google SRE Workbook：Alerting on SLOs](https://sre.google/workbook/alerting-on-slos/)：错误预算告警与多窗口思路。本文阈值与订单情境为教学推导，不是通用生产默认值。
+### 8.5 能否只保留错误、慢请求的 Trace？
+
+**答：** Head 在开始决策不知错误；若1%头采样，只把到达尾部的少量候选送去 tail，不可能恢复已 DROP 的99%。Tail 必须按 traceID 聚合，decision_wait=15s、500/s约7500条待决策；变1500/s而num_traces=15000，缓存约10s即驱逐，错误第12s到达可能被漏。配置 error/slow+random baseline、容量/速率控制与独立 SLI，明确晚到故障。
+
+**追问：** 扩两台普通 LB 就行吗？随机把同 trace 分到不同缓存会导致部分 keep/drop；consistent traceID routing 且后端集合一致，扩容重映射也需控制在途。若所有错误都 high traffic 会突破预算，不保证“全留”。
+
+### 8.6 OpenTelemetry 的 API 和 OTLP 并不保证 metric 与日志完整？
+
+**答：** API 录测量，SDK采样/聚合/处理/export，Collector 将 receiver→processor→exporter 串起来，OTLP传输不提供查询和事务。Delta 50,70,20 与累积50,120,140不能混作 Counter；转换需维护 writer/window 状态。OTel histogram bucket_counts 是区间，Prometheus classic 是累计；对照最终输出。共享 receiver fan-out/进程资源可造成一条慢 pipeline 阻塞其他信号；持久 queue只覆盖已入队数据，ACK/partial_success/重投/重试过期不能保证 exactly-once。
+
+**追问：** 扩 queue 而下游恢复为1900/s、输入2000/s能恢复吗？不行，净积压每秒100；增加容量只延后耗尽，需要限输入或增安全吞吐。与业务账本仍要独立。
+
+### 8.7 SLO 告警为什么使用多窗口、不能只配 CPU？
+
+**答：** 目标99.9%，e=.001，1.5%坏率=15x。若平稳流量且 30d，14.4x 持续1h约2%预算，长窗确认；5m短窗确认仍损伤。若窗口流量不平稳要按实际坏事件除以周期预算。for要求同标签连续活跃，Alertmanager分组/等待/抑制影响最终通知。CPU低也可能连接池满，只有用户 SLI和资源等待一起看才能做行动决定。
+
+**追问：** 发现 ratio NaN 或 absent 后直接填0否？不可，可能是无请求、坏指标没有初始化、采集失明；用 up、预期清单、独立探针及低流量关键事件监测。真正紧急的低频超时不能因为少于100请求被忽略。
+ 
+**再追问：** 两个区域同名 Page 怎样处理？按 service/region聚合相同影响，核对根因与共享依赖，抑制同组的慢 ticket 但不隐藏别的区域，runbook 先确认真实影响与可逆动作。若 trace exemplar 指向一个慢SQL不能说所有P99都是SQL，必须从整体量/率和复核样本验证。
+
+## 9. 扫雷自测（含答案与理由）
+
+1. **两个实例 P99 100ms 与1s，能求全局550ms吗？** 否，分布及流量权重不同；不能求精确全局分位数，合并可比较的 Histogram 分布后估计。
+2. **300ms内占比99%等于成功且快99%吗？** 否，快速失败算快；必须同一次合格完成事件判定交集。
+3. **1% head + tail 优先错误可以保留所有错误吗？** 否，head 丢失的 Span 不可恢复，tail还受路由、晚到/驱逐限制。
+4. **99.9% SLO近期0.5%坏率，Burn Rate？** 0.005/.001=5，而非周期预算已用5%；需周期实际预算事件数和窗口坏数。
+5. **Collector持久化重试可证明订单恰好完成一次？** 否，遥测记录并非原子业务事务；可能重复/漏记，权威业务状态和幂等键独立。
+6. **队列从1000降100即可解除业务告警？** 否，可能剩一条关键任务超时1天或被丢弃；看最老年龄、deadline cohort、最终状态及采集健康。
+7. **Trace ID hash 放 labels 降 cardinality？** 否，唯一值数基本不变且不匿名；用 exemplar/日志/Trace，限定属性与权限。
+8. **三信号同时归零说明恢复？** 否，共享 Collector故障可能全部丢数据，检查独立探针、入口计量与采集/通知状态。
+9. **Counter样本 100→160→10→70，没考虑外推的观测增量？** 60+10+60=130；重启前未抓增量未知，不能直接70−100。
+10. **classic le累计[1,2,3,3]表示9次请求？** 否，+Inf=3，互斥桶[1,1,1,0]；不能对累计桶求和。
+11. **OTel delta 50,70,20 直接 rate可正确计量？** 否，delta 不是累计 Counter；转换需有状态，输出累计50,120,140。
+12. **Scope.close会 end Span？** 否，恢复上下文与结束记录是不同职责；实际结束时 finally end，否则导出可能不发生。
+13. **每 trace 4跳独立10%全保留概率？** 10%四次相乘=0.01%，ParentBased 协调根决策才能减少碎片，仍不能保证出口完整。
+14. **采样后100成功/100失败，真实错误率50%？** 未必，若成功仅保留10%、错误全留，原1000/100，真实9.09%。使用独立入口计数。
+15. **PromQL ratio > bool threshold 值0时不会触发告警？** 错，0元素仍存在，alert expression以 label set 存在为active，应使用过滤比较或显式再过滤。
+16. **2min for 第一次满足t=9、第10满足、第11仍满足时何时 firing？** t=11；若第10条件缺失则重新计时。通知还需 group_wait/发送通路。
+17. **2000 span/s,200/batch,5000批 buffer 能扛600秒全断？** 无出队时500s满，余100s约20万 span未入队，磁盘/超时/in-flight还需另测。
+18. **Exemplar需要将 traceId放进每条时序标签？** 否，Exemplar是有限的关联样本，其值已经参与聚合；链路可能因TTL、权限和采样不可查询。
+
+### 速记
+
+- 先定义事件、成功/失败、时间点/分母；受理与完成，以及快速与成功，不可偷换。
+- RED观用户请求，USE观资源排队；先单序列rate再聚合，分位数先合并分布；控制标签。
+- Trace以 SpanContext 传播，Scope恢复与 end 独立；并行关键路径取 max；批处理 Link 多来源，业务幂等独立。
+- Head不知结果，Tail要完整输入、TraceID路由、等待与缓存，错误偏置不能作真实 SLI。
+- SDK聚合/temporality，Collector管道和 OTLP 传输有状态与容量限制；版本需核实。遥测不是事务/审计。
+- Burn=坏率/容许率，多窗口再加告警状态及通知时序；零分母、缺观测、低流量与真正恢复不同。
+- 指标查影响，Trace定位路径，日志补事件；Exemplar跳转不是全量关联，独立观测避免共同失明。
+
+## 10. 一手资料与适用版本
+
+核验日期2027-01-01。这些资料用于版本校对和可选深入学习；理解本章不依赖外部阅读。Prometheus 3.x classic histogram/PromQL例子不宣称原生 histogram 及任意 exporter 兼容；Collector 主线文档随发行版演进，实际必须锁定支持相关选项的发行版并 validate。
+
+- [Prometheus Histograms and summaries](https://prometheus.io/docs/practices/histograms/)、[Query functions](https://prometheus.io/docs/prometheus/latest/querying/functions/)、[Native Histograms specification](https://prometheus.io/docs/specs/native_histograms/)：rate/reset和经典桶/插值、native从3.8稳定；3.9之后显式 scrape_native_histograms、remote write配置按版本检查。
+- [Prometheus Querying basics](https://prometheus.io/docs/prometheus/latest/querying/basics/)、[Configuration](https://prometheus.io/docs/prometheus/latest/configuration/configuration/)：范围、样本、抓取设置和 staleness。
+- [Prometheus alerting rules](https://prometheus.io/docs/prometheus/latest/configuration/alerting_rules/)、[recording rules](https://prometheus.io/docs/prometheus/latest/configuration/recording_rules/)、[unit testing](https://prometheus.io/docs/prometheus/latest/configuration/unit_testing_rules/)、[Alertmanager configuration](https://prometheus.io/docs/alerting/latest/configuration/)：规则、for、keep_firing_for、测试文件、通知分组与抑制。
+- [Google SRE Workbook: Alerting on SLOs](https://sre.google/workbook/alerting-on-slos/)：多窗口多 burn rate 示例；阈值需实际 SLO、流量与响应目标推导，不是所有服务默认值。
+- [W3C Trace Context Level1 (2021-11-23)](https://www.w3.org/TR/trace-context-1/)、[W3C Baggage](https://www.w3.org/TR/baggage/)：v00格式、采样 flags及安全边界。
+- [OpenTelemetry Traces Data Model](https://opentelemetry.io/docs/specs/otel/trace/data-model/)、[Tracing API](https://opentelemetry.io/docs/specs/otel/trace/api/)、[Tracing SDK](https://opentelemetry.io/docs/specs/otel/trace/sdk/)、[Java API](https://opentelemetry.io/docs/languages/java/api/)、[Messaging spans](https://opentelemetry.io/docs/specs/semconv/messaging/messaging-spans/)：Span/Context/Link与采样、异步插桩；不同 instrumentation/semantic convention版本适用行为不同。Java以1.x API示意，未锁定可运行依赖。
+- [OTel Metrics Data Model](https://opentelemetry.io/docs/specs/otel/metrics/data-model/)、[Metrics SDK](https://opentelemetry.io/docs/specs/otel/metrics/sdk/)：temporality、bucket、View、exemplar 与 cardinality；规范版本不是SDK/Collector版本。
+- [OTel service resource conventions](https://opentelemetry.io/docs/specs/semconv/resource/service/)、[Semantic Conventions](https://opentelemetry.io/docs/concepts/semantic-conventions/)：服务身份和可演进命名。
+- [Java Agent getting started](https://opentelemetry.io/docs/zero-code/java/agent/getting-started/)、[SDK environment variables](https://opentelemetry.io/docs/specs/otel/configuration/sdk-environment-variables/)、[OTLP exporter configuration](https://opentelemetry.io/docs/specs/otel/protocol/exporter/)：启动、采样与协议配置。
+- [OTLP Specification 1.12.0](https://opentelemetry.io/docs/specs/otlp/)：gRPC/HTTP传输、partial success不可整包重试及错误语义。
+- Collector：[Architecture](https://opentelemetry.io/docs/collector/architecture/)、[Configuration](https://opentelemetry.io/docs/collector/configuration/)、[Resiliency](https://opentelemetry.io/docs/collector/resiliency/)，[memory_limiter](https://github.com/open-telemetry/opentelemetry-collector/blob/main/processor/memorylimiterprocessor/README.md)、[batch](https://github.com/open-telemetry/opentelemetry-collector/blob/main/processor/batchprocessor/README.md)、[exporterhelper](https://github.com/open-telemetry/opentelemetry-collector/blob/main/exporter/exporterhelper/README.md)：组件引用、同步耦合、限制及 retry/storage 范围。
+- Collector Contrib 主线：[tail_sampling](https://github.com/open-telemetry/opentelemetry-collector-contrib/blob/main/processor/tailsamplingprocessor/README.md)、[load balancing exporter](https://github.com/open-telemetry/opentelemetry-collector-contrib/blob/main/exporter/loadbalancingexporter/README.md)：decision_wait、num_traces、晚到策略与 routing_key。主线组件命名及 beta 特性不作为所有发行版承诺。
+

@@ -3,11 +3,11 @@
   "path": "05-微服务架构/05-服务治理与可观测性/02-Metrics、Tracing、OpenTelemetry与告警设计.md",
   "base_commit_sha": "5489f3cbd0fc48f9237e2967c3400f20f61f3de8",
   "base_blob_sha": "6f7aefa32b5a1f1c31eb2fc9769b20fe3959cfed",
-  "draft_blob_sha": "2acb366e0e3e2cc188c707e143004d64c3617990",
+  "draft_blob_sha": "f58cf04ae0caba629c42ca1142d37d9c7c416f06",
   "run_token": "198b4f60-2692-43c1-8fe2-91c422d3543a",
   "lease_epoch": 53,
-  "checkpoint_seq": 4,
-  "previous_checkpoint_commit_sha": "de5a4441a36e86fda172a9225e0e31b95c981852",
+  "checkpoint_seq": 5,
+  "previous_checkpoint_commit_sha": "fad8c5b9abec0b0f3e769e8e3302172ed55b7486",
   "knowledge_units": [
     {
       "id": "U1",
@@ -52,13 +52,13 @@
     {
       "id": "U6",
       "title": "Exemplar 联动排障、完整复审、递进面试与自测及一手来源",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "Exemplar 数据模型与关联空白、EU/US案例区域联合比率及关键路径、可操作调查与恢复条件；7组完整递进面试、18项自测；复查全部原主题/章界，5 Python模型通过、6 YAML/1 JSON解析和组件引用通过、52围栏成对、53标题无重复、2相对链接存在，官方来源核验；Java/PromQL/Collector及通知未运行"
+      ]
     }
   ],
-  "pending_issues": [
-    "Exemplar 联动排障、完整复审、递进面试与自测及一手来源"
-  ],
-  "next_action": "U6：关联排障、面试自测与完整验收",
-  "final_review": "PENDING"
+  "pending_issues": [],
+  "next_action": "整章通过V2，待默认分支原子发布及远端核验",
+  "final_review": "PASSED"
 }
