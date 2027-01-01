@@ -1,85 +1,206 @@
 # 02. Metrics、Tracing、OpenTelemetry 与告警设计
 
-> 目标：从用户是否受到影响出发，设计可计算、可定位、可行动且成本有界的可观测体系。本文的订单案例与数值均为虚构教学示例；PromQL 是自定义指标契约的示例，未经运行，不是任何框架默认输出。技术核验日期：2026-12-12。OpenTelemetry（OTel）以当日公开文档为范围，指标模型页面标示规范 1.63.0；规范版本不等于 Java SDK、Agent 或 Collector 的发布版本，部署必须分别锁定版本。
+本章沿着“用户动作 → 度量事件 → 聚合/查询 → Trace → 遥测传输 → 告警 → 排障”的知识链学习。在本章结束时，能够计算聚合后的 SLI 与分位数、解释一条 Trace 为什么断裂、根据流量和窗口推导尾采样容量及告警时序，知道何时不能从观测数据推断业务事实。所有订单、负载、容量、时间和配置均为虚构教学数据，不是生产基准。Prometheus 示例以 3.x 的经典 float Counter 与 classic Histogram API 为主，OpenTelemetry（OTel）规范、SDK、Agent 和 Collector 的版本分别管理，末尾给一手资料。日志格式、细粒度日志投递另见同目录前章。
 
-## 一、先定义业务问题，再选择信号
+## 1. 从用户操作定义观测契约：SLI、RED、USE
 
-可观测性（Observability）是利用系统输出推断内部状态的能力。监控不应止于“机器活着”：HTTP 返回成功，订单也可能因异步消费者停止而一直无法履约。
+### 1.1 为什么 HTTP 200、没有 ERROR、CPU 低都不能说明系统正常
 
-指标（Metrics）将大量事件按时间和维度聚合，适合发现趋势与计算比例；链路追踪（Distributed Tracing）保存一次操作的执行关系，适合解释慢在哪个边界；日志（Logs）保存离散事件细节，适合还原特定失败。三者有互补盲区：聚合丢失个体，追踪可能被采样，日志可能未记录或采集失败。任何单一信号都不能证明没有故障。
+Observability（可观测性）利用系统输出推断无法直接看到的内部状态。Metrics 是带时间及有限维度的聚合；Trace 是一次分布式执行的结构化操作记录；Logs 是离散事件（错误、状态变化）。SLA 是对外合同及责任，SLO 是对服务水平设定的目标，SLI 是实际测出来的比例或量。比如同步接口 SLO 为滚动30天内至少99.9%的合格请求成功且300ms内完成；不能仅把机器 uptime 当作这个 SLI。
 
-虚构订单系统先承诺两个目标：同步创建请求足够快且可用，受理的订单在约定时间内完成处理。前者在入口统计延迟和结果，后者在业务状态机统计完成时效；不能把“进入队列”当作“订单完成”。为每个目标写清观测位置、成功定义、分母、排除规则、窗口和责任团队，之后才决定图表和告警。
+订单入口返回202意味着受理，而不是最终履约成功。先定义边界和事件：
 
-SLI（Service Level Indicator）是实际测量的服务水平，例如合格请求中成功完成的比例；SLO（Service Level Objective）是目标，例如 30 天成功率至少 99.9%；SLA（Service Level Agreement）还包含对外合同与违约责任。一个内部 SLO 不自动成为对外 SLA。
+- 从可信入口观测“合格请求”，包含容量不足的503、系统限流429和服务超时；依据已登记的契约排除明显不合法输入/攻击等。正常库存不足是业务拒绝，可视合同定义为正确服务响应，不是系统故障；业务结果另做指标。如果契约把有效库存不足定义为不合格，就必须在统计中一致执行。用户主动取消、客户端超时要区分：例如入口检测超时归 bad，确证用户主动取消另列 excluded，不明取消不得自动排除。
+- 对每个合格完成入口事件恰好加一次 total（下文 good/bad 标签互斥穷尽），同一事件成功且耗时≤0.3s 为 good，否则 bad。重试发生在服务内部不增加入口事件分母；客户重新发起新请求可形成另一次入口事件，而支付业务操作 P7 不一定是新操作。
+- 用单调时钟测服务入口的耗时、用带时区的墙时钟记录时间。入口看不到 SDK 到网关之前的网络；若 SLO 是设备端体验，需要从真实用户端或受控合成探针另测，不能拿后端耗时偷换。
 
-衡量同步接口时应说明用户取消、超时、限流、非法输入如何归类。排除恶意请求可以合理，但把容量不足导致的拒绝全部排除，会把真实故障从分母中删掉。业务拒绝如余额不足可不算系统不可用，却需要独立业务结果指标，避免技术成功掩盖产品问题。
+某分钟有 1,000 个合格完成请求：
 
-## 二、Metrics：把事件变成可信的统计
+| 结果 | ≤300ms | >300ms | 合计 |
+|---|---:|---:|---:|
+| 正确响应 | 970 | 15 | 985 |
+| 系统失败（含429、超时） | 10 | 5 | 15 |
+| 合计 | 980 | 20 | 1000 |
 
-### 2.1 RED 与 USE 分别回答什么
+成功率=98.5%，快请求率=98%，联合 good=970/1000=97%，不是 0.985×0.98。失败往往与延迟相关；若分别承诺成功与耗时两类 SLO，分别定义预算，联合目标必须用同一事件的交集。把15个失败删出分母则快且成功970/985≈98.48%，看起来更好，但事实与契约不符。
 
-RED 面向服务请求：Rate 是每秒请求量，Errors 是失败数量或比例，Duration 是耗时分布。必须同时看量与率：错误从 10 次变为 20 次，可能是故障翻倍，也可能只是流量翻倍。请求量骤降可能意味着上游断流，不能因为错误数下降而判断恢复。
+一个请求可从入口计到完成，若入口崩溃且未记完成，Counter 会漏事件；需与接入层终态计数、in-flight、客户端探针交叉核对。计数器本身不是审计/账本。应用自定义指标契约：
 
-USE 面向资源：Utilization 是占用程度，Saturation 是超出即时处理能力的等待或积压，Errors 是资源层失败。例如线程池活动线程接近上限是占用，等待队列长度和最老任务等待时间是饱和，拒绝执行是错误。CPU 只有 30% 时仍可能因数据库连接池耗尽而全站超时，因此不能仅据 CPU 判断容量充足。
+| Metric（Prometheus 输出命名） | 类型、标签及记点 |
+|---|---|
+| slo_requests_total | Counter，service/region/instance/outcome=good或bad；每合格入口终态+1；实例启动将允许 outcome 初始化为0 |
+| requests_total | Counter，service/route/region/instance/result；所有请求终态分类，区分 excluded 等 |
+| request_duration_seconds | classic Histogram，同一合格入口终态记录秒值，service/route/region/instance；含失败请求，不等同联合 SLI |
+| requests_in_flight | Gauge，入口开始+1、结束 finally -1（取消也要退出） |
+| order_deadline_total | Counter，独立后台 SLI，按已到判定时刻的业务操作 good/bad 唯一归类，不用消费尝试计数 |
 
-| 对象 | 最小观测组合 | 推理与边界 |
+指标全部由契约定义，后文 PromQL 针对这些确切导出名，而非假定 Spring/OTel 自动输出同名。资源标签来自认证的工作负载，不从用户 header 任意产生。生产要固定 region/service 语义及目标表；不同 SLO 类型不混用。
+
+### 1.2 异步任务：截止时间 cohort 与积压年龄
+
+假设订单 O1、O2、O3 在 10:00:00 受理，SLO 为120秒内持久完成。O1 在10:01完成；O2 10:01重试三次，10:02:30完成；O3 到10:03仍 pending。定义某队列“已到截止时间 cohort”：每个唯一 operationId 在截止时刻或之后第一次由可恢复评估器依权威状态的完成时间相对 deadline 判定。10:01:30 时三者未到判定时刻，不能说 2/3 失败；10:02 后 O1 good、O2/O3 bad，完成时效 SLI=1/3。O2 之后完成不会追改过去的超时判定，但业务仍可恢复。及时完成可先记录在权威状态，在 cohort 成熟才计入同一统计窗；否则早完成的 good 和到期的 bad 不在同一时间口径。
+
+真实工程可在持久业务库中记录 accepted_at、finished_at、deadline；以唯一操作ID的判定表防止重跑重复判定，并产生可重放的聚合增量或重算窗口。计数器的内存+1 与事务不是原子联合，崩溃会漏/重，审计型 SLI 要用持久判定/聚合、核对重复传输和评估器延迟，不能宣称 Counter exactly-once。若评估器自身停机，检测 last_successful_evaluation 与未判定过期操作数；不能把无数据当100%。
+
+| 10:03 场景 | 积压量 / 最老年龄 | 结论 |
 |---|---|---|
-| HTTP 服务 | 请求速率、失败率、耗时分布、进行中请求数 | 同时区分路由、区域与结果；实例内部耗时不包含全部客户端网络时间 |
-| 数据库连接池 | 使用中连接、等待者、获取连接耗时、超时数 | 连接满可能是慢查询或事务持有过久，盲目增大连接数可能压垮数据库 |
-| 消息消费者 | 输入/完成速率、积压量、最老消息年龄、重试/死信 | 积压量相同但年龄不同，用户影响不同；重试不能被计为新业务完成 |
-| CPU/内存/存储 | 占用、限额/节流、分配与回收、可用空间和增长率 | 内存占用高可能是正常缓存；持续回收、OOM 或空间耗尽预测更可行动 |
+| 100条新单均刚入队 | 100 / 2s | 暂不超截止，检查输入/出队速率 |
+| 仅 O3 超时未完成 | 1 / 180s | 即使总积压下降仍有实际影响 |
+| consumer 每秒重试100次、成功0 | 大或小 / 增长 | 重试速率不是业务完成速率 |
 
-资源阈值既可解释已发生的用户影响，也可预测即将不可恢复的风险，例如磁盘将在值班响应时间内写满。它们不必全部降为无通知图表，但应说明预测依据和干预动作。
+### 1.3 RED 与 USE 是不同观察面
 
-### 2.2 Counter、Gauge 与 Histogram 的执行语义
+RED（Rate、Errors、Duration）针对请求，USE（Utilization、Saturation、Errors）针对资源。每个字段能回答一个可验证问题：
 
-Counter（计数器）累计发生次数，例如请求完成数；进程重启会重置，应使用能处理重置的速率计算，而不是直接比较绝对值。一次业务事件只能在契约规定的位置加一次：入口请求数和内部重试次数应分开，否则重试风暴会虚增业务吞吐。
+| 对象（初态→变化） | 度量 | 可推导及不能推导 |
+|---|---|---|
+| 请求 100/s→200/s，错误 1/s→2/s | rate、bad ratio、duration histogram、in-flight | 错误绝对数翻倍但比例仍1%；需看实际用户目标，不能仅按错误数比较 |
+| 连接池 max=20，active=20，waiting=15，acquire P95=200ms | utilization=100%、等待、获取耗时、超时、DB耗时 | 即使 CPU 30%，连接已成为候选瓶颈；提高 pool 到40 若 DB 已达20并发安全容量，会把等待转移并恶化 |
+| consumer input 80/s，完成60/s | backlog 每秒净增20、最老待处理年龄、重试、DLQ | 5min 净增6000；队列下降也要确认成功而非丢弃 |
+| 磁盘剩余10GB，净写100MB/min | 可用空间、增长速率、写失败、IO等待 | 无回收时约100min耗尽，可按响应时间提前 Page；突增速率会改变预测 |
 
-Gauge（瞬时值）表示当前连接数、队列长度等可增可减状态。用累计请求 Counter 当“当前并发”会只增不减；反之对 Gauge 直接套计数器速率也会制造错误解释。获取 Gauge 的回调应快速且无副作用，不能为了采集连接池数据再发昂贵数据库查询。
+指标告警先确定用户影响、资源指标用于定位与提前应对有明确后果的耗尽。合成探针与入口计数独立于业务进程采集；当流量骤降、所有指标同时消失，先判断真实无流量还是采集失明。
 
-Histogram（直方图）把观察值归入区间并保留分布。经典 Prometheus 直方图的 `le` 桶是累计计数，另有总次数和总和。例如观测 0.08、0.25、0.8 秒，边界 0.1、0.3、1、+Inf 的累计桶分别为 1、2、3、3。读取区间 0.1～0.3 秒的数量要用相邻桶相减，不能把所有累计桶相加。
+## 2. Metrics：从进程内仪器到时间序列与 PromQL
 
-Summary 可在客户端计算分位数，但多个实例的 P99 不能平均成全局 P99。分位数描述排序位置，不是可相加的计数；一个实例处理 10 个请求，另一个处理 10 万个，等权平均尤其失真。可合并的直方图先聚合分布再求分位数；经典桶需兼容的边界。原生直方图（Native Histogram）使用另一种表示，是否采用要确认客户端、传输、存储和查询全链支持，不能直接套经典 `_bucket` 查询。
+### 2.1 采集与存储对象：标签集合才是身份
 
-### 2.3 桶边界、分位数与 SLO 查询
+Prometheus pull 模型：目标进程将聚合值暴露在 HTTP /metrics；Prometheus 按 scrape_interval 拉取，为返回每个样本赋时间（显式合法时间戳另论），按 metric name+完整 labels（抓取加入 job/instance 等）形成独立 series。在 TSDB 中，某序列是一组 (timestamp,value) 样本；instant vector 是某时刻每个匹配序列的一个值，range vector 是窗口内每条序列多个原始样本，PromQL 的 rate/聚合操作输入类型不同。下面是合成抓取格式（不是原始请求流）：
 
-P95 表示至少约 95% 的观察值不超过该估计耗时，不表示“95% 用户体验一定满足目标”；窗口、观测点、重试和采样都会改变含义。经典直方图只能在桶内估计分位数，边界过粗会降低精度。“没有精确边界就完全无法算 P99”过于绝对；通常仍能估算，但可能不足以决策。
+~~~text
+# TYPE slo_requests_total counter
+slo_requests_total{service="order",region="eu",outcome="good"} 985
+slo_requests_total{service="order",region="eu",outcome="bad"} 15
+# TYPE requests_in_flight gauge
+requests_in_flight{service="order",region="eu"} 7
+~~~
 
-假设延迟 SLO 是 99% 请求在 300ms 内完成，显式设置 0.3 秒桶，可直接计算合格比例，避免拿估计 P99 与 300ms 边界反复比较。低延迟区和目标附近用较细桶，同时覆盖常见超时区；不是桶越多越好，每个桶都会增加序列和采集成本。
+抓取 config 示例，若本地有相应 exporter 可运行（此处未启动服务）：
 
-下面约定 `request_duration_seconds` 是所有合格入口请求的经典直方图，标签有 `service`、`route`、`region`、`instance`；`route` 是模板如 `/orders/{id}`。不混入框架自动指标。示例使用 Prometheus 经典直方图语法：
+~~~yaml
+global:
+  scrape_interval: 15s
+  evaluation_interval: 1m
+scrape_configs:
+  - job_name: order
+    metrics_path: /metrics
+    scrape_timeout: 5s
+    static_configs:
+      - targets: ["127.0.0.1:8080"]
+~~~
 
-```promql
-# 每条路由的 P99：先对每条原始序列求 rate，再合并桶
-histogram_quantile(
-  0.99,
-  sum by (service, route, le) (
+Prometheus 自动生成 up{job,instance}=1/0 反映抓取是否成功；up=1 只证明该端点可抓取，不证明业务正确，不保证指定业务 metric 存在。目标从服务发现消失可能连 up 都没有；配合预期目标清单、absent 与独立探针。抓取值在 15s 间隔之间的所有中间变化不一定可见。Pull 与 OTLP push 的差异是传输/聚合时机而不是谁更“可靠”，见第4节。
+
+### 2.2 Counter reset、Gauge 与正确聚合顺序
+
+Counter 非负单调增（重启/重置除外），Gauge 可增加/减少（连接数、队列长度）。Histogram 使用分布，而不是把平均值当最大值。Summary 可输出客户端计算的分位数及 count/sum；它们的分位数不是可相加对象。
+
+两个实例，每分钟抓取一个 samples，单位为次，t=0→1→2→3min：
+
+| t | A requests_total | B requests_total | A+B |
+|---|---:|---:|---:|
+| 0 | 100 | 1000 | 1100 |
+| 1 | 160 | 1200 | 1360 |
+| 2 | 10（A重启） | 1400 | 1410 |
+| 3 | 70 | 1600 | 1670 |
+
+在教学模型（抓取边界恰当，不考虑边界外推）中 A 增量 60+10+60=130，B 增量600，共730。A 重启前最后抓取之后可能还有未观察请求，无法推断；用 reset 后首值10作为从0起的近似。若先 sum 得一条单调序列，差值570，A的 reset 被B增长隐藏，少算160（reset 前样本）。这就是为什么 **先对每条原始序列执行 rate，再 sum**。实际 PromQL 的 rate 对范围内 Counter 下降作重置修正、按首末样本间距与范围边界外推，返回每秒平均速率；increase 是相同机制按窗口秒数换算，可能非整数。范围选择需有足够样本，Prometheus 的 range 选择左开右闭；本表不是声称执行 rate[3m] 会恰好返回730/180（t=0若恰在左边界会被排除）。若标签变动、实例换名，则是新 series，不是同 series reset；极短生命周期连两个样本都没抓到，无从计算。
+
+~~~promql
+# 入口流量与坏率，按 service/region 聚合，保留定位维度
+sum by (service, region) (rate(slo_requests_total[5m]))
+sum by (service, region) (rate(slo_requests_total{outcome="bad"}[5m]))
+/
+sum by (service, region) (rate(slo_requests_total[5m]))
+
+# 重置诊断
+resets(slo_requests_total[30m])
+# Gauge 按当前值与历史比较，不对其用 Counter rate
+sum by (service, region) (requests_in_flight)
+max_over_time(requests_in_flight[5m])
+~~~
+
+上述为独立查询，非单条拼接表达式。5min 窗口、15s 抓取理论上约20个点，漏抓也可能少；窗口太短噪声大/两个点不足，太长检测迟缓。irate 只用最后两个样本，适合快速可视化而非平稳告警。Gauge 从7变0 是完成不是 reset；若想算队列变化趋势可用 delta/deriv（需理解 Gauge 采样与时间近似），不能解释为请求吞吐。对 Gauge 的采集回调不得查询昂贵 DB 或加会阻塞业务的锁。
+
+### 2.3 Histogram：桶是分布，不是多份独立总量
+
+经典 Prometheus Histogram 的 le 是 inclusive upper bound（含上界）累计**观察计数**。在同一实例 fresh histogram 观测 0.08、0.25、0.8 秒，边界 0.1、0.3、1、+Inf：
+
+| le | 0.1 | 0.3 | 1 | +Inf |
+|---|---:|---:|---:|---:|
+| 累计 count | 1 | 2 | 3 | 3 |
+| 各互斥区间 count | 1 | 1 | 1 | 0 |
+
+_count=3，_sum=1.13s；0.1～0.3 桶真实区间为 (0.1,0.3]，数量2−1=1。不能把1+2+3+3=9当9次请求；累计还跨时间单调变化，需要 rate 后合并。正耗时时 sum 是单调累计。对可能为负的观测，_sum 不保证适合 Counter rate，需另设计。
+
+全局 P95/99 必须合并兼容分布。A有10个请求均100ms，B有990个请求均1s。A P99=100ms，B P99=1s，全局 P99=1s（排序第990/1000），算术平均550ms、按请求量加权平均991ms 都不是全局 P99。Summary 的 count/sum 可合并算均值，但 quantile 值不能。经典桶应在所有实例统一边界；桶不兼容时某个 le 聚合缺少部分实例，分布不可直接合并，应迁移双写或重建兼容指标。
+
+另一个合成窗口有1000次（以窗口增量给出）：
+
+| le(s) | 0.1 | 0.3 | 0.5 | 1 | +Inf |
+|---|---:|---:|---:|---:|---:|
+| A | 300 | 380 | 395 | 400 | 400 |
+| B | 450 | 550 | 580 | 595 | 600 |
+| 合计 | 750 | 930 | 975 | 995 | 1000 |
+
+快比例≤0.3s =930/1000=93%。P95 目标排名950，落在(0.3,0.5]，线性插值 0.3+(950−930)/(975−930)×0.2≈0.389s；P99 落在(0.5,1]，0.5+(990−975)/(995−975)×0.5=0.875s。真实观察值可能集中于桶的某端，因此估计不是精确实际值。若 P99 落在 +Inf 桶，classic histogram_quantile 输出最大有限桶边界（不是证明所有值不超过它），说明超高延迟区需增桶或关注超时。P95 是样本分布位置，不是95%用户一定满意。无观测或无合法 bucket 时结果可能 NaN。
+
+~~~promql
+# P99；先 rate，聚合保留 le，按区域/路由定位
+histogram_quantile(0.99,
+  sum by (service, region, route, le) (
     rate(request_duration_seconds_bucket[5m])
   )
 )
 
-# 300ms 内完成的比例；本指标契约包含全部合格入口请求
-sum by (service) (
-  rate(request_duration_seconds_bucket{le="0.3"}[5m])
-)
+# 300ms 内比例（快但可能失败）
+sum by (service, region) (rate(request_duration_seconds_bucket{le="0.3"}[5m]))
 /
-sum by (service) (
-  rate(request_duration_seconds_count[5m])
-)
-```
+sum by (service, region) (rate(request_duration_seconds_count[5m]))
 
-第一个查询必须保留 `le` 才能解释桶；它合并了 region，因此跨区域问题可能被稀释，排障应增加 region 维度。第二个查询只衡量耗时，不等于“成功且快”的联合 SLI：快速失败也会进入快请求桶。联合 SLI 可在完成时额外统计 `good` 结果 Counter，只有成功且未超阈值才累加，不能简单相乘两个比例，因为二者不独立。
+# 平均耗时（秒），不是按实例简单平均
+sum by (service, region) (rate(request_duration_seconds_sum[5m]))
+/
+sum by (service, region) (rate(request_duration_seconds_count[5m]))
+~~~
 
-`rate` 窗口需容纳多个采集点；部署中根据抓取间隔、流量和所需灵敏度调整。分母为零或序列缺失表示无数据，不应无条件填成 100% 成功。求平均耗时可以用总耗时速率除以总次数速率，但平均值会隐藏少量极慢请求。
+300ms 作为 SLO 阈值时应明确设置 le=0.3，直接计算合格比例比通过 P99 估算更可解释；缺0.3可估 quantile，但不能精确计算恰好≤300ms的比例。Prometheus 原生直方图（Native Histogram，Prometheus 3.8 进入稳定支持；具体摄取、远写、客户端仍需核验）在一个 histogram sample 内包含桶/计数/和，查询不再保留 le，例如 histogram_quantile(0.99, sum by (service,region)(rate(request_duration_seconds[5m])))；标准 exponential bucket 插值不同，不可借用本表线性算法。本文其余查询采用 classic 表示；OTel Histogram 转换详见第4节。
 
-### 2.4 标签基数、统计口径与成本
+本地 Python 模型验证 reset 算术、互斥区间、线性插值与联合 SLI（不模拟 PromQL 外推）：
 
-Label Cardinality（标签基数）是不同标签组合产生的时间序列数量。假设 20 条路由、5 类结果、3 个区域、10 个实例组合全部出现，共 3000 组；若经典直方图有 10 个有限桶，加上 +Inf、sum、count，则约 39000 条序列。这是容量估算，不是实际 benchmark，还未计入其他标签和历史实例变化。
+~~~python
+def delta(xs):
+    return sum(b-a if b>=a else b for a,b in zip(xs,xs[1:]))
+a,b=[100,160,10,70],[1000,1200,1400,1600]
+assert delta(a)==130 and delta(b)==600
+assert delta([x+y for x,y in zip(a,b)])==570
+bounds=[.1,.3,.5,1.]
+counts=[750,930,975,995]
+def q(phi):
+    rank=phi*1000
+    prev_c,prev_b=0,0.
+    for hi,c in zip(bounds,counts):
+        if c>=rank:
+            return prev_b+(rank-prev_c)/(c-prev_c)*(hi-prev_b)
+        prev_c,prev_b=c,hi
+    return bounds[-1]  # highest (+Inf) bucket rule
+assert abs(q(.95)-.388888888888889)<1e-12
+assert abs(q(.99)-.875)<1e-12
+assert q(.999)==1.
+assert counts[1]/1000==.93
+assert [x-y for x,y in zip([1,2,3,3],[0,1,2,3])]==[1,1,1,0]
+assert 970/1000 != (985/1000)*(980/1000)
+print("reset-aware delta=730, sum-first=570, P95/P99, SLI: PASS")
+~~~
 
-原始 URL、用户 ID、订单 ID、Request ID 和 Trace ID 不能作为普通指标标签，否则持续创造新序列。哈希 ID 不会降低基数，也未必消除个人数据风险。改用有限路由模板、结果类别和产品档位；个体定位交给受控日志、Trace 或 Exemplar。长尾租户分析若确有需要，应建立专门的限额与聚合方案，不能默认把所有租户加入所有指标。
+### 2.4 基数（Cardinality）为何首先影响应用与后端
 
-指标口径需要版本治理：分子、分母使用相同路由范围和资格规则，区分入口尝试与业务操作。迁移标签或单位时先双读校验，再切换仪表板与告警；把毫秒改成秒而不改查询，会让阈值误差达到千倍。OTel 到不同后端的名称和属性映射可能不同，应在实际导出结果上验收。
+假设 20条 route（使用模板 /orders/{id} 而不是原始URL）、5类 result、3 region、10 instance 标签组合都出现：20×5×3×10=3000组（独立于本章无 result 的合格延迟示例）。如果每组有10个有限桶，11个累计 bucket（包括 +Inf）、_count、_sum，共13条序列，39,000条潜在序列。15s 抓取，每条 5760 samples/day，约2.2464亿样本/日，不含其他指标、可选 _created、压缩、索引、HA 副本及历史 churn。不能将理论数量直接当 storage bytes。加入100万 orderId 将使组数随业务ID出现而暴涨，SDK 在内存维护属性/聚合状态、collector 传输与 TSDB 索引和查询均受影响；Hash 不降低取值数且不意味着匿名。
 
+做法：稳定路由和结果枚举，不将 traceId/userId/orderId 当常规指标标签；对未知 route 用固定 "unknown" 而非原始 URL；长尾租户专项6类档位或独立限额统计，个体查有权限的日志/Trace/Exemplar。部署滚动改变实例ID必然造成一段 churn，评估 active series 与总 series/天；指标 exporter 配置 cardinality limit 是防护，不可依赖其准确保持所有属性（溢出处理因实现/视图而异）。Metric 改名、ms→s 或标签语义变更需新契约并行导出，用同样事件比对历史查询，再切换规则和仪表板，不能把值100ms直接当100s。
+
+
+<!-- WIP: 以下为尚待复审原始章节 -->
 ## 三、Tracing：重建执行关系，而不是只画时间条
 
 ### 3.1 Trace、Span 与关键路径
