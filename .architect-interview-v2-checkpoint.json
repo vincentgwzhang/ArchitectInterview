@@ -3,11 +3,11 @@
   "path": "05-微服务架构/05-服务治理与可观测性/02-Metrics、Tracing、OpenTelemetry与告警设计.md",
   "base_commit_sha": "5489f3cbd0fc48f9237e2967c3400f20f61f3de8",
   "base_blob_sha": "6f7aefa32b5a1f1c31eb2fc9769b20fe3959cfed",
-  "draft_blob_sha": "9276597b31e72347e96c406f3a85e6ab4820168d",
+  "draft_blob_sha": "98266b5fbe8b39e8579acee6252a0e637a98bb09",
   "run_token": "198b4f60-2692-43c1-8fe2-91c422d3543a",
   "lease_epoch": 53,
-  "checkpoint_seq": 2,
-  "previous_checkpoint_commit_sha": "5ea8da55ffaa1d99e790d81219e0c8fa5f722650",
+  "checkpoint_seq": 3,
+  "previous_checkpoint_commit_sha": "f9f88c26aa44e5ab48adbe3ab90bef4786c5f3f2",
   "knowledge_units": [
     {
       "id": "U1",
@@ -28,14 +28,18 @@
     {
       "id": "U3",
       "title": "Tracing Span/Context/并发关键路径、传播、采样与偏差",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "Span/SpanContext/Status/Scope、关键路径和时间偏差、W3C v00、Java手工传播/线程与batch Links、Head/Tail与路由、晚到/驱逐及采样偏差；Python 关键路径及窗口模型通过；Java与Collector未运行"
+      ]
     },
     {
       "id": "U4",
       "title": "OTel API/SDK/数据模型/Collector 配置、身份演进、安全与故障容量",
-      "status": "PENDING",
-      "checks": []
+      "status": "COMPLETED",
+      "checks": [
+        "OTel API/SDK/Scope/Resource、Instrument/Reader/View/temporality与桶转换，Agent/Gateway、Collector组件配置、ACK/共享接收器/队列容量及安全、演进；Python temporality与bucket转换通过，配置仅静态待最终语法检查"
+      ]
     },
     {
       "id": "U5",
@@ -51,11 +55,9 @@
     }
   ],
   "pending_issues": [
-    "Tracing Span/Context/并发关键路径、传播、采样与偏差",
-    "OTel API/SDK/数据模型/Collector 配置、身份演进、安全与故障容量",
     "Burn Rate、多窗口规则、无数据/低流量/通知生命周期、规则测试",
     "Exemplar 联动排障、完整复审、递进面试与自测及一手来源"
   ],
-  "next_action": "U3：Tracing 和采样",
+  "next_action": "U5：Burn rate 与告警规则和通知验证",
   "final_review": "PENDING"
 }

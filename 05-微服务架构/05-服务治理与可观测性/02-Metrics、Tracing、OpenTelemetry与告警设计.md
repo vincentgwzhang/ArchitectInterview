@@ -199,74 +199,321 @@ print("reset-aware delta=730, sum-first=570, P95/P99, SLI: PASS")
 
 做法：稳定路由和结果枚举，不将 traceId/userId/orderId 当常规指标标签；对未知 route 用固定 "unknown" 而非原始 URL；长尾租户专项6类档位或独立限额统计，个体查有权限的日志/Trace/Exemplar。部署滚动改变实例ID必然造成一段 churn，评估 active series 与总 series/天；指标 exporter 配置 cardinality limit 是防护，不可依赖其准确保持所有属性（溢出处理因实现/视图而异）。Metric 改名、ms→s 或标签语义变更需新契约并行导出，用同样事件比对历史查询，再切换规则和仪表板，不能把值100ms直接当100s。
 
+## 3. Tracing：对象关系、上下文与采样
+
+### 3.1 从 Span 的 state 到真实关键路径
+
+一个 Span 代表一个操作，有 name、kind（SERVER/CLIENT、PRODUCER/CONSUMER、INTERNAL）、start/end timestamp、Status（UNSET/ERROR/OK）、Attributes（键值）、Events（带时间的离散点）、Links（SpanContext 引用）。SpanContext 包含 trace ID（16字节）、span ID（8字节）、flags、tracestate，以及 remote 属性；它不同于包含所有操作数据的 Span 对象。Trace 是共享 trace ID 的多个 spans 及父子关系，一个 span 至多一个直接 parent，Link 可有多个，跨 trace 关联，不强迫多来源消息变成树。典型 SDK 在 startSpan 时取父上下文、生成身份、决定采样；结束 end 后 SpanProcessor 得到可导出的数据；未结束的操作在进程强杀时可能始终不存在于后端。Status=UNSET 通常不等于失败；HTTP 语义约定区分 client/server 错误分类，不能直接把 HTTP code 与 Span Status/业务 SLI 画等号。记录异常 Event 并不自动设置 ERROR；根据操作最终失败语义设置状态，只记录安全字段，SDK 的 recordException 可能采集异常消息和堆栈，先核验脱敏。
+
+订单请求总耗时450ms，假设同一单调时间轴上的真实业务依赖如下：
+
+~~~text
+SERVER  0------------------------------------------------450
+PRE     0--50
+            +--stock 50--250--+
+            +--price 50--170--+--join(250)--DB(250,400)--response(400,450)
+~~~
+
+精确区间：prework[0,50]；stock[50,250]；price[50,170]；DB[250,400] 依赖两个结果；response[400,450]。最长依赖路径=50+max(200,120)+150+50=450。如果价格从120优化为40，仍450；库存从200改到90，使并行阶段由200降到120，总耗时370；若两调用改串行，总耗时570。父 span 时长已包含子调用，不能再加父450和子320等得总耗时。Trace 树记录包含关系，不自动提供每条逻辑依赖边；这里明确业务 join 才可计算关键路径。跨节点时钟偏差50ms可使子节点看似提前开始，不能盲目将时间条全序理解为因果；单进程测 duration 用 monotonic 差值，跨服务用因果与同步时钟证据。
+
+若 DB span 仅50ms，而端到端 1s，可能是获取连接的等待未计入 DB query span、线程池排队、重试/backoff、网络、序列化或缺失 span。加上 pool.acquire [250,900] 与 query[900,950] 才能解释缺口；不是见到 SQL 就宣称 SQL 慢。Trace 是样本而非总体。
+
+### 3.2 W3C Context、线程与异步消息的实际传播
+
+W3C Trace Context Level1 (2021) 的 v00 traceparent 示例：
+
+~~~text
+00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01
+|  | trace-id(32 hex)              | parent-id(16)   | flags
+~~~
+
+小写 hex；v00 格式固定，traceId/parentId 全零无效，版本 ff 无效，其他未来版本按规范兼容解析，不用 v00 的字符串长度规则假定所有版本。flags 低位 sampled=1 只是传播的采样建议/结果，不是授权或对落盘完整性的担保；tracestate 是受限的厂商传播状态，Baggage 是独立传播机制（有独立限额、信任边界，不能放 Token/密码/个人信息）。
+
+A 的 CLIENT span C1 注入 traceparent，B 提取 remote context，建立 SERVER span S2（同 trace、新 span ID、parent=C1），B 调 C 再建立 CLIENT C3（parent=S2），注入 C3 而不是原样转发 C1。缺/非法头启动新根，第三方不可信入口可按本地策略重新建根/有限关联；不能因客户伪造 sampled=1 就承诺全采样。认证身份另外校验。
+
+Java OTel 1.x API 示意（需要项目依赖、已初始化的 SDK 或 Agent，以及适配实际 HTTP carrier 的 getter/setter，未编译）。关键是 OpenTelemetry 实例由运行环境配置，避免 SDK 未注册时 no-op，也不要与 Agent 双建同一 HTTP span。为一个尚未覆盖的入口手工插桩的片段：
+
+~~~java
+// incoming/outgoing 是 Map<String,String> 的教学 carrier；HTTP 框架适配 header
+TextMapGetter<Map<String,String>> getter = new TextMapGetter<>() {
+    public Iterable<String> keys(Map<String,String> c) { return c.keySet(); }
+    public String get(Map<String,String> c, String key) {
+        return c == null ? null : c.get(key);
+    }
+};
+TextMapSetter<Map<String,String>> setter = (c,k,v) -> c.put(k,v);
+TextMapPropagator propagator =
+    W3CTraceContextPropagator.getInstance();
+Context upstream = propagator.extract(Context.root(), incoming, getter);
+Span server = tracer.spanBuilder("POST /orders")
+    .setSpanKind(SpanKind.SERVER).setParent(upstream).startSpan();
+try (Scope s = server.makeCurrent()) {
+    Span client = tracer.spanBuilder("inventory.reserve")
+        .setSpanKind(SpanKind.CLIENT).startSpan();
+    try (Scope c = client.makeCurrent()) {
+        propagator.inject(Context.current(), outgoing, setter);
+        callInventory(outgoing); // 示例假设同步调用，失败抛 RuntimeException
+    } catch (RuntimeException e) {
+        client.setStatus(StatusCode.ERROR);
+        // 不记录未经审查的原始异常消息、请求体或凭据
+        throw e;
+    } finally { client.end(); }
+} catch (RuntimeException e) {
+    server.setStatus(StatusCode.ERROR);
+    throw e;
+} finally { server.end(); }
+~~~
+
+Map 中 key 已归一化（HTTP header 大小写不敏感）；真实实现使用框架适配器及注册的 propagators，按规则处理 tracestate/Baggage；示例不注入 baggage。Scope.close 恢复此前 Context，不会自动结束 Span；end 不会自动从线程移除 active context。嵌套顺序必须先关闭子 scope 再父 scope；不同线程不能任意关闭另一个线程的 scope。
+
+如果 A 线程提交任务到已存在线程池，worker 当前 Context 是 W（甚至空），不捕获上下文就会以 W 建 span。提交时 capture、执行时 makeCurrent、finally close/end；任务还没开始不应提前 end。以下是只度量实际 worker 执行的片段，排队等待需要记录 submit timestamp / 单独阶段；若任务被拒绝则没有 worker span，要在 submit 边界记录拒绝。对取消/超时，确保完成边界和异常路径不泄漏 scope。响应式框架需其逻辑 Context 的桥接而非线程继承。
+
+~~~java
+Context captured = Context.current();
+long submitted = System.nanoTime();
+executor.execute(() -> {
+    try (Scope parent = captured.makeCurrent()) {
+        Span work = tracer.spanBuilder("order.validate").startSpan();
+        try (Scope active = work.makeCurrent()) {
+            double queueSeconds = (System.nanoTime()-submitted)/1_000_000_000.0;
+            work.setAttribute("app.queue_wait_s", queueSeconds);
+            validateOrder();
+        } catch (RuntimeException e) {
+            work.setStatus(StatusCode.ERROR);
+            throw e;
+        } finally { work.end(); }
+    }
+});
+~~~
+
+消息异步传播与业务身份不同：producer 写受控 trace headers（Kafka Headers 支持 byte[]，适配注入/提取，重复 header 需定义处理），consumer 按消息上下文建立处理 span；明确所用 messaging 语义约定对 create/send/process/receive 的 parent/link 选择。举例 batch 消费 E1(T1/S1)、E2(T2/S2)，批处理 span B 建立本地父或根，addLink(S1)、addLink(S2)，而非伪造两个 parent：
+
+~~~java
+// s1, s2 为从两个消息提取的有效 SpanContext
+Span batch = tracer.spanBuilder("orders.process-batch")
+    .setSpanKind(SpanKind.CONSUMER).setNoParent()
+    .addLink(s1).addLink(s2).startSpan();
+try (Scope sc = batch.makeCurrent()) {
+    processBatch();
+} catch (RuntimeException e) {
+    batch.setStatus(StatusCode.ERROR);
+    throw e;
+} finally { batch.end(); }
+~~~
+
+若 E1 处理失败重新投递，同 eventId/business operationId 保持、新 attempt/span；不要复用已经结束的 span 或创建一个两天不结束的 span。长周期回调用新 trace + 业务 ID + causationId 关联，追踪不保证 Link 在后端自动遍历，也不保证业务执行去重。日志详细身份/线程 MDC 机制见[前章](./01-集中日志、结构化日志与关联ID.md)。业务幂等需持久条件写入，独立于 Trace。
+
+### 3.3 Head / Tail Sampling：概率、路由、状态与不可恢复损失
+
+Trace SDK 在 span start 时决定 DROP（不记录）、RECORD_ONLY（记录但 sampled=false）或 RECORD_AND_SAMPLE（记录并标记 sampled），真正导出还受 SpanProcessor、exporter 与故障影响。默认 SDK sampler 规范常为 ParentBased(root=AlwaysOn)，Agent/配置可覆盖；ParentBased 依据 parent 是否存在/本地远端/是否 sampled 委托对应策略，根可使用概率采样（例如 Java 1.x 常用 Sampler.parentBased(Sampler.traceIdRatioBased(0.1))；TraceIdRatioBased 在新规范里已被 ProbabilitySampler 方向替代，迁移看实际 SDK 能力，不假定已替换）。Head decision 只看到操作开始时已有属性，无法预知结束时错误。
+
+假设10000条 Trace，每条4 spans，100条错误，剩余正常。10%随机且独立于错误的根采样期望保留1000 traces/4000 spans，其中10条错误，实际有统计波动。若四跳独立地各10%随机采样，某条全部四段保留概率0.1^4=0.01%，期望只有1条完整链；共享根决策则期望1000条完整（先假设通路无损）。把 1% 头采样后的数据交 tail sampler，原100条错误期望仅1条可到达，不可能恢复前端已 DROP 的99%。要保留错误+慢链，应允许候选数据到达决策点，独立聚合 SLI 不依赖采样。
+
+Tail sampling 流程：以 traceId 为键累积各个 span，在首个到达后等待决策窗口（具体实现支持其他策略），匹配 error status、duration、业务类型、随机 baseline 等；keep 后把缓存 spans 下发，drop 则释放。它不是等“所有 span 已知必然结束”，没有完备的全局结束通知。例 T1：S1 t=0 到决策器，S2 t=2，S3 error t=12；decision_wait=10s，t=10 只看到正常 S1/S2，若它不命中其他保留规则则 drop；t=12 的晚到 error 无法恢复前两段，在已保留决策或 decision cache 中按原决策处理；若决策已被淘汰可能当新 trace 重新决策，因版本/缓存策略而异。若 wait=15s 且未驱逐可看到错误，但内存增长。
+
+Contrib Collector 当前 tail_sampling 示例（仅 processor 配置片段，必须在 traces pipeline 启用；完整 pipeline 示例见第4节。未部署，实际组件版本必须锁定）：
+
+~~~yaml
+processors:
+  tail_sampling:
+    decision_wait: 15s
+    num_traces: 15000
+    expected_new_traces_per_sec: 500
+    decision_cache:
+      sampled_cache_size: 20000
+      non_sampled_cache_size: 20000
+    policies:
+      - name: errors
+        type: status_code
+        status_code: {status_codes: [ERROR]}
+      - name: slow
+        type: latency
+        latency: {threshold_ms: 500}
+      - name: baseline
+        type: probabilistic
+        probabilistic: {sampling_percentage: 5}
+~~~
+
+上述使用正常 positive match 策略的“任一命中则保留”意图；复杂 drop/composite/反向策略有其决策优先级，勿简单套 OR。latency 策略按收到的 trace span 时间范围评估，缺失/偏时会影响。expected_new_traces_per_sec 是容量分配提示，不是限流；num_traces 是缓存 trace 数上限，不是 bytes；cache 保存有限 ID 决策而非永久历史。即使说“所有错误优先”，洪峰会打满下游预算，因此生产还需按输入限额、服务优先级、采样策略和丢弃独立指标设计，不作绝对保证。
+
+容量：每秒500条新 traces、每条平均4 spans、编码后1KB/span，15s 等待内候选约7500条/30,000 spans/30MB有效负载（不含对象、分组、决策缓存、处理开销及 in-flight）。如果到1500/s，等待期22,500条超过 num_traces=15,000；理想缓存年龄仅约10s，尚未决策就可能驱逐；仅增 wait 会加重，需增加实际可用容量或按 traceId 分片、限制到达。2个决策副本若均匀则各750/s，但随机负载均衡会拆散同一 trace：S1→A、S2→B、S3(error)→A，A保留部分，B可能drop。使用前置 Collector load-balancing exporter 依据 traceID（一手当前 type 名 load_balancing，旧 loadbalancing 是兼容别名，按发行版选择）及一致的后端集合分配；滚动扩缩容/哈希环变化使进行中 trace 重映射，需滚动排空、考虑等待窗口与丢失预算/监控；两个决策进程没有天然共享状态。源端缓冲和出口队列也是损失边界。
+
+采样偏差：1000成功、100失败，假设成功恰保留10%、错误全保留，则样本失败率100/(100+100)=50%，真实100/1100≈9.09%。可知且独立的固定概率时可作逆概率估计，但实际尾策略、丢弃和 Trace 数≠入口事件数；不把采样后 spanmetrics 当成精确 SLI，即便尾前生成也会受头采样、未结束、重试及采集丢失影响。
+
+本地模型验证关键路径、缓存估计与样本偏差（不是 SDK/Collector 性能测试）：
+
+~~~python
+def critical(stock,price,parallel=True):
+    return 50+(max(stock,price) if parallel else stock+price)+150+50
+assert critical(200,120)==450
+assert critical(200,40)==450 and critical(90,120)==370
+assert critical(200,120,False)==570
+assert 500*15==7500 and 1500*15>15000
+assert 15000/1500==10
+assert 100/(100+100)==.5
+assert abs(100/1100-.09090909090909091)<1e-12
+assert abs(10000*.1**4-1)<1e-9
+# 首次到达后做一次决策时，改变窗口能否看见 error
+spans=[(0,"ok"),(2,"ok"),(12,"error")]
+keep=lambda wait: any(result=="error" for t,result in spans if t<=wait)
+assert not keep(10) and keep(15)
+print("critical path, sampling probability, wait and capacity: PASS")
+~~~
+
+## 4. OpenTelemetry：从 SDK 的仪器与聚合到传输和存储
+
+### 4.1 API、SDK、Resource、Instrumentation Scope 和 MetricReader
+
+OTel API 是应用与插桩库的稳定编程接口；SDK 实现 Provider、采样、聚合、处理与 export，将测量转数据。API 可在未注册 SDK 时成为 no-op；不是只加依赖就已采集。Java Agent 可通过字节码插桩已有 HTTP/DB/消息框架，自动产生基础 spans/metrics；手工 API 用于明确业务语义（例如 SLI/履约完成），不重复实现自动 span/HTTP 计数。Agent、SDK、Exporter 与语义约定均锁定版本，升级时对同一请求核对 span tree、metric label/unit 与最终查询。
+
+在项目的初始化阶段，用已配置 OpenTelemetry 实例建立 Meter（一种 Instrumentation Scope 标识，如 com.example.order.metrics 及库版本）和 Tracer。Resource 表示被观测服务实体，常见 service.name=order、service.version=v2、service.instance.id=pod-1、deployment.environment.name=staging（按所选 Semantic Conventions 核对），不要把业务每次操作 ID 放进 Resource。属性（Attributes）附着于单个 span 或 metric point 的维度；作用域不是服务归属或租户认证。Instrument 是记录测量的 API，SDK View 选择 stream 名称、属性白名单、聚合类型/桶及 cardinality 限制；MetricReader 控制收集时机，Exporter 发送聚合值。回调 observable Gauge 在 collection 时执行并读状态，不能用回调改业务数据。
+
+以下 Java 1.x API 片段展示 instrument 生命周期及记点（未编译；Context 默认为当前链用于 exemplar，不作为维度）。同 Meter 重复构建不应在每次请求热路径进行；这里明确小写自定义 OTel instrument 名称，**最终转到 Prometheus 时必须核对命名/标签 mapping 是否与第2节一致**，不能从 SDK 名猜自动 suffix：
+
+~~~java
+Meter meter = openTelemetry.getMeter("com.example.order.metrics");
+LongCounter slo = meter.counterBuilder("slo.requests").setUnit("{request}").build();
+DoubleHistogram duration = meter.histogramBuilder("request.duration")
+    .setUnit("s")
+    .setExplicitBucketBoundariesAdvice(List.of(0.1,0.3,0.5,1.0,2.0))
+    .build();
+LongUpDownCounter inflight = meter.upDownCounterBuilder("requests.in_flight")
+    .setUnit("{request}").build();
+// 每次合格入口（示例已分类；真实实现需处理取消、异常及终态唯一性）
+long start = System.nanoTime();
+inflight.add(1);
+boolean success = false;
+try {
+    success = handleOrder(); // 假设返回契约定义的正确响应与否
+} finally {
+    double seconds = (System.nanoTime()-start)/1_000_000_000.0;
+    duration.record(seconds, Attributes.of(AttributeKey.stringKey("route"), "/orders"));
+    String outcome = success && seconds <= 0.3 ? "good" : "bad";
+    slo.add(1, Attributes.of(AttributeKey.stringKey("outcome"), outcome));
+    inflight.add(-1);
+}
+~~~
+
+Counter add 非负测量聚合 Sum(monotonic=true)；UpDownCounter 正负 delta 聚合非单调 Sum 适合可加的 in-flight；Gauge last value 适合温度等不能简单跨实例相加的观测；Histogram record 任意合规非负耗时进入 ExplicitBucketHistogram。边界 advice 可能被 View 覆盖，不是自动确保0.3桶；应检查实际 reader/exposition 与初始化 good/bad streams，独立维度 service/region/instance 由资源映射或受控视图添加。生产对 instrument 命名冲突、版本、采集延迟及 SDK cardinality overflow（规范支持溢出属性聚合，而各版本能力需核对）设测试，不能把 overflow 合并到无损分租户统计。
+
+### 4.2 Delta / Cumulative：OTLP 点模型与 Prometheus classic 的差异
+
+Metrics Data Model：metric type/name/unit + Resource + scope + 属性组合定位流；Sum、Histogram 的点含 (start,end] 时间区间与 aggregation temporality。Delta 表示该时间区间新增量，每次 collection 后新窗口；Cumulative 表示从同 start timestamp 累积，reset 时开始新起点。OTel histogram bucket_counts 为*各区间*计数（含有限上界），与 Prometheus classic le **累计**计数不同；OTel 可以另有 min/max，不能从累计 min/max 精确恢复各 delta 窗口 min/max。
+
+| 窗口（秒） | 实际新增次数 | Delta Sum start→end / value | Cumulative Sum start→end / value |
+|---|---:|---|---|
+| 0–10 | 50 | 0→10 /50 | 0→10 /50 |
+| 10–20 | 70 | 10→20 /70 | 0→20 /120 |
+| 20–30 | 20 | 20→30 /20 | 0→30 /140 |
+| 30重启，30–40 | 8 | 30→40 /8 | 30→40 /8 |
+
+错误地把 [50,70,20] delta 当 Counter 样本，20<70 会被判 reset；错误地把累计50+120+140=310当总140也不对。Delta→Cumulative 需按 writer identity 与时间窗维护状态，重复区间不能再次加、丢掉 delta 70无法从后续20恢复；丢中间累计120通常仍可从50到140观察跨窗口总变化（但不能恢复单窗、重启前未采集部分）。多 writer 共享同一身份交错会破坏 reset 推断；有状态转换需要路由、持久/重置及重叠区间检测。
+
+OTel 示例 point，观测0.08,0.25,0.8：
+
+~~~json
+{"start":0,"end":10,"count":3,"sum":1.13,"explicit_bounds":[0.1,0.3,1.0],"bucket_counts":[1,1,1,0]}
+~~~
+
+这是数据模型示意 JSON（不是 OTLP JSON wire schema，时间用相对秒简化）。转换到 classic exposition：le 0.1=1，0.3=2，1=3，+Inf=3；需保证输入 temporality 与目标 Counter 累积语义，并核对单位与属性。OTel ExponentialHistogram 和 Prometheus Native Histogram 具有各自编码、桶 schema 和转换约束，不保证所有 exporter 能无损映射。
+
+~~~python
+from itertools import accumulate
+assert list(accumulate([1,1,1,0]))==[1,2,3,3]
+assert list(accumulate([50,70,20]))==[50,120,140]
+assert sum([50,70,20])==140 and sum([50,120,140])==310
+# cumulative reset epoch identified via start time, not blindly summing
+samples=[(0,10,50),(0,20,120),(0,30,140),(30,40,8)]
+assert samples[-1][0]!=samples[-2][0]
+assert samples[2][2]+samples[3][2]==148
+print("temporality and bucket conversion: PASS")
+~~~
+
+### 4.3 Collector Pipeline：组件引用、Agent 与 Gateway 的取舍
+
+OTLP 是遥测传输（gRPC 或 HTTP/protobuf，常用4317/4318端口），非存储/查询/告警。一个典型方案：
+
+~~~text
+app API -> SDK(MetricReader/SpanProcessor) -> bounded export
+     | scrape endpoint -> Prometheus (optional alternative metric path)
+     v
+local Agent -> Gateway Receiver -> Processor(s) -> Exporter -> backend
+                        | traces: tail_sampling (TraceID affinity)
+                        | metrics: stream normalization (writer identity)
+                        + logs: source/transport security controls
+~~~
+
+小团队直接 SDK→后端减少一跳，代价是出口配置/认证分散；Agent靠近工作负载可接收本地 telemetry、补资源信息及隔离短期失败，集中 Gateway统一处理/路由；Agent 节点失效仍可能损失；Gateway 水平扩容对于无状态和有状态聚合/尾采样不同。不要同时 scrape exporter 和推同一业务 metric 并当两份独立总量相加；双写做迁移需辨别 replica/来源。
+
+Collector config（示例通用 OTLP gateway；需包含这些组件的发行版并 validate，示例域名非实际出口，未运行）。示例 traces 不启用 tail_sampling，若需采样请将第3节组件放在 trace-affine 决策层、pipeline 列表添加 tail_sampling，顺序 memory_limiter→tail_sampling→batch；指标不进入该 trace processor。
+
+~~~yaml
+receivers:
+  otlp:
+    protocols:
+      grpc:
+        endpoint: 127.0.0.1:4317
+      http:
+        endpoint: 127.0.0.1:4318
+processors:
+  memory_limiter:
+    check_interval: 1s
+    limit_mib: 512
+    spike_limit_mib: 128
+  batch:
+    timeout: 1s
+    send_batch_size: 256
+    send_batch_max_size: 512
+extensions:
+  file_storage:
+    directory: /var/lib/otelcol/storage
+exporters:
+  otlp/traces:
+    endpoint: traces.example.test:4317
+    sending_queue:
+      enabled: true
+      storage: file_storage
+      queue_size: 5000
+      sizer: requests
+      block_on_overflow: false
+    retry_on_failure:
+      enabled: true
+      initial_interval: 5s
+      max_interval: 30s
+      max_elapsed_time: 10m
+  otlp/metrics:
+    endpoint: metrics.example.test:4317
+    sending_queue:
+      enabled: true
+      queue_size: 1000
+      sizer: requests
+service:
+  extensions: [file_storage]
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [memory_limiter, batch]
+      exporters: [otlp/traces]
+    metrics:
+      receivers: [otlp]
+      processors: [memory_limiter, batch]
+      exporters: [otlp/metrics]
+~~~
+
+receiver binds loopback（演示不暴露无认证端口）；跨主机改 bind 必须先配置 TLS/mTLS 或认证扩展、网络准入、租户配额，验证证书/身份、禁止任意跨租户写/读。真实后端域名、证书、权限、磁盘持久目录需独立配置。processor 的声明不等于启用，service.pipelines 中决定顺序。memory_limiter 软阈值（示例 hard=512MiB、spike=128、soft约384）以上会拒收以控制内存，硬阈值触发更积极回收（按组件机制/版本），不保证绝对进程 RSS 上限或业务无丢，须为运行时/尖峰留余量；batch send_batch_size 触发发送而不是天然上限，max_size 限制批大小；timeout 1s 即使凑不满也尝试发送，降低尾延迟但包数增多。export queue_size 在 sizer=requests 时是请求/批，非 span 数；retry 控制可重试错误的退避与重试预算，不等于保证最长队列保留时间。都需核对发行版支持的配置 schema。
+
+共享 Receiver/进程不意味着隔离：同信号共享 receiver 多 pipeline 时 fan-out 同步序列调用 processor，某条链阻塞可能拖另一条。同一进程共享内存/CPU，分别配置 exporter queue 仍可能一起失明。需要保障核心 SLI 的独立采集/故障域时使用独立 receiver、独立进程/资源及通知通路，不只是复制 pipeline 名称。服务名/版本/环境一致性要在后端验证，升级可在 canary 比较旧新同一输入的 route/unit/status/resource/采样，保留查询兼容期。OTLP 减少 transport coupling，但查询语言、索引、保留、仪表板与告警实现仍有迁移成本；实际双写验证下游各自语义、总量及可恢复性再切换。
+
+### 4.4 有界失败：从 ACK 到独立监控的容量预算
+
+App 完成操作→SDK 内存队列/聚合→receiver→processor→sending queue→backend write→searchable，ACK 的具体边界取决于组件；OTLP successful response 可报告 partial_success/rejected_*，不等于全量写入索引；协议要求 partial success 不整包重试，网络结果未知重试可能重复。SDK drop/Collector crash/磁盘损坏/后端永久拒收/重试过期都可能丢，持久队列只降低已入队数据在进程重启的损失，不提供 exactly-once 或业务审计。
+
+定量例：2000 spans/s ×1KB×600s=1.2GB净载荷；假设固定200 spans/request，无出队、初始空、无 in-flight，则 10 requests/s，queue_size=5000 可缓存500秒（100万 spans≈1GB），第501秒开始拒入，600秒后额外20万 spans 未入队。真实批次不固定/处理有并发，需按批的实测大小、编码+磁盘放大和积压时间测算；max_elapsed_time 控制单次发送的重试预算，不能保证等候中的记录安全10min。恢复2500/s、输入2000/s，净500/s，100万积压需2000s（约33.3min）排空；出口1900/s则永远追不上。memory_limiter 与有界 SDK queues 防止监控后端反过来压死业务；block_on_overflow=false 满时拒入可能丢，true 背压沿上游传播，需要超时与独立度量。保存“生成、采集、处理、接受、拒收、重试、导出、落库”的口径/分母；队列空可能是全部丢了，不能作为恢复证据。
+
+资源预算同时算不同信号：上例全量 trace 约172.8GB/day原始，不是实际计费；头采样10%可大致减少已记录 trace 数据，尾采样若保留10%则后端出口下降，但前段 transport/缓存仍全量。先去除重复 span、高基数/无消费属性，按目标设代表性样本、服务优先级、冷热留存；不能靠采样扭曲 SLI。传输及存储权限/加密、资源隔离、源端最小化（禁止 token、完整 URL query、SQL bind、异常中的敏感内容），Collector 再兜底，展示隐藏不能回收已进入内存/网络的秘密。OTel 自监控例如 exporter queue size/capacity、拒收/失败/丢弃 counters、tail 早期驱逐与迟到计数（具体名及稳定性查发行版），用独立 synthetic probe 和告警送达 heartbeat；三信号共用一条故障通路不构成三份独立证据。
+
 
 <!-- WIP: 以下为尚待复审原始章节 -->
-## 三、Tracing：重建执行关系，而不是只画时间条
-
-### 3.1 Trace、Span 与关键路径
-
-Trace 是一次分布式操作的相关执行记录；Span 是一个有起止时间的操作，如一次服务端请求、数据库访问或消息处理。Span 通过 Trace ID 归属链路，通过 Span ID 和 Parent Span ID 表示父子关系，并携带有限属性、事件和状态。
-
-虚构创建订单请求总耗时 450ms，其中并行调用库存 200ms、价格 120ms，随后数据库事务 150ms，其他工作 100ms。关键路径（Critical Path）约为 200+150+100=450ms；把两个并行调用全加得到 570ms 是错误的。父 Span 通常包含子 Span 时间，也不能把父子时长一起累加。优化非关键路径上的价格调用未必降低整体延迟。
-
-看到长空白应考虑排队、未插桩代码、线程调度、连接获取和上下文丢失；只有数据库 Span 并不能解释连接池等待。跨机器时钟偏差会扭曲时间轴，需校时；单进程耗时测量应使用适当的单调时钟。Trace 中的先后与关联是诊断线索，仍需变更、指标和复现实验验证因果。
-
-### 3.2 W3C Context、线程与异步消息
-
-W3C Trace Context Level 1 定义 HTTP 的 `traceparent` 和 `tracestate`。前者包含版本、Trace ID、上游 Span ID 和标志；发送时注入当前上下文，接收时提取并建立本地 Span。它不是身份令牌，不能用 Trace ID 授权或把外部采样标志视为无限采集指令。对不可信入口要校验格式、限制长度并制定信任策略；Baggage 是另一种传播属性的机制，不能顺手塞入密码、令牌或个人资料。
-
-线程池和响应式回调不会因“有一个 ThreadLocal”就自动正确传播。提交任务时捕获调用上下文，执行时激活，结束时恢复先前上下文，Span 在真实操作结束时关闭。忘记恢复可能让线程复用串链；在提交后立即结束任务 Span 则漏算排队与执行。优先使用与框架匹配的插桩能力，并验证自定义 Executor、协程或回调边界。
-
-消息发送把上下文放入受控消息头，消费时提取。一个消费操作若具有单一明确来源，可建立符合所用语义约定的父子关系；批处理、多来源合并或长时间异步任务可通过 Span Link 关联来源。Link 表示相关关系，不必强行把所有操作塞进一个单父树，也不会自动保证后端查询能遍历完整业务流程。Causation ID 是应用表达“由哪个事件触发”的字段，不能当作 W3C 标准字段名。
-
-重投必须创建新的处理尝试 Span，并保留对原消息/来源的关联；Trace 不能代替消息去重或幂等键。每次失败重试都应可见，但业务成功数只在最终业务状态转换处记录。跨天流程通常更适合多个 Trace 加业务关联，避免无界长链和采样等待。
-
-### 3.3 采样为什么不能保证所有错误都留下
-
-Head Sampling 在操作开始时决定是否记录/导出，成本较低，但那时不知道最终是否慢或出错。使用与父上下文协调的策略可减少链路碎片，各服务独立随机采样则容易只留下部分片段。即使决策一致，进程崩溃、队列溢出或网络故障仍可能造成缺失。
-
-Tail Sampling 等待相关 Span 后按错误、耗时或交易类型决策，更适合保留诊断价值高的链路。但前提是所需数据已送到决策点：前端丢弃的 Span 无法在尾采样恢复。“先 1% 头采样，再保证保留全部错误”不成立；最多保留到达尾采样器的全部符合条件的错误。
-
-尾采样需要内存、等待窗口与 Trace ID 一致路由。同一 Trace 分散到不同决策实例，会得到不完整视图；简单随机负载均衡不够。长 Trace 超过等待窗口、晚到 Span、重启和容量驱逐都会影响完整性。“保留错误、慢请求与关键交易”应写成有预算的策略目标，配合随机基线样本，不能承诺绝对全留。错误洪峰时仍要限额并监控丢弃。
-
-重要的是保留可靠的聚合 SLI。按错误偏置的 Trace 样本不能直接算真实错误率；从采样前、独立计量的请求指标计算，或使用经过严格验证的加权估计。若指标由采样后的 Span 生成，也已经受到偏差影响。
-
-## 四、OpenTelemetry：统一采集契约与可控的数据通路
-
-### 4.1 API、SDK、自动插桩和 Collector 的职责
-
-API 是业务代码记录遥测的接口，SDK 负责聚合、处理、采样与导出等执行行为。自动插桩（Auto Instrumentation）可覆盖常用 HTTP、数据库和消息客户端，手工插桩补充“订单校验”“履约完成”等业务语义。两者同时包住同一次调用可能生成重复 Span 或重复计数，需逐条请求验收。
-
-Collector 是独立接收、处理、导出遥测的进程：Receiver 接收数据，Processor 做过滤、批处理或变换，Exporter 发往后端。OTLP（OpenTelemetry Protocol）是遥测传输协议；它不提供查询界面、长期存储或告警系统。接入 OTel 不等于已经有完整可观测平台。
-
-最小接入顺序是：先固定 service 身份和环境，覆盖一个端到端请求，核对指标和上下文，再扩展业务 Span、处理器和采样；不要先全量采集请求体再考虑治理。应用完成一次请求时只负责轻量记录，导出采用有界异步缓冲，避免监控后端故障拖死业务请求。
-
-### 4.2 Agent 与 Gateway 的部署取舍
-
-Agent 模式的 Collector 靠近工作负载，可承担本地接收和资源信息补充；Gateway 模式集中处理跨服务策略。组合部署可把本地收集与集中治理分开，但会增加一跳、运维组件和数据复制成本。小团队低流量服务可以先用 SDK 直连后端，但需要接受后端变更与凭据管理分散的代价。
-
-集中尾采样需按 Trace ID 分配到固定决策点；无状态入口扩容和带缓存的尾采样扩容是不同问题。扩容后哈希路由改变，已有链路可能被拆分，发布必须考虑等待窗口、流量排空与数据不完整的可接受范围。
-
-共享 Receiver 或同步处理路径也可能造成阻塞耦合，不能认为多个 pipeline 天然隔离。对重要信号评估独立实例、独立缓冲和故障域；复制到两个后端只增加出口，不自动提供两份独立可靠性。Exporter 的队列、重试和持久化能力取决于具体组件及配置，应以选定发行版验证。
-
-### 4.3 语义、身份与演进
-
-Semantic Conventions（语义约定）统一同类操作的命名和属性含义，避免一个团队记“耗时”却无法区分单位或操作类型。Resource Attributes 描述产生遥测的实体，如服务名、版本、区域和部署环境；Span/Metric 属性描述具体操作。不要把每笔订单号放到 Resource 上，否则相当于不断创造新实体。
-
-组织内至少维护服务目录到责任团队的映射，并统一 service name、service version、region、deployment/environment 的表达。具体属性键随语义约定版本及稳定性变化，不能把本章概念字段直接当成永不变更的 SDK 配置名。
-
-升级 Agent、SDK 或 Collector 时，验证 HTTP 路由、Span 名称、指标单位、错误分类和属性映射是否改变。先在小流量实例对照历史查询，更新 recording rule 和告警，再推广。统一 API 和 OTLP 降低厂商耦合，但后端的查询语言、索引、保留策略、仪表板和尾采样实现仍可能绑定供应商。退出成本需通过双写演练和可导出的配置验证，不能只看是否支持 OTLP。
-
-### 4.4 失败、安全与成本预算
-
-遥测通路也会故障。后端不可用时，有限重试与缓冲只能吸收有限时长；队列满后必须有可见的丢弃策略。假设每秒进入 2000 个 Span，平均每个编码后 1KB，10 分钟缓冲仅有效载荷就约 1.2GB，实际还要计内存对象、索引和重试开销。此处是教学容量计算，不能用作组件实测内存结论。
-
-持久化缓冲降低进程重启丢失风险，却仍受磁盘、写入确认和重放语义影响；不等于端到端 exactly-once。重试可能产生重复遥测，业务账务和审计不能靠 Trace 的记录数量核对。安全审计若要求强持久性，应单独设计事件保存与校验机制。
-
-传输和接收端应有认证、加密、租户隔离与权限限制。优先在源头限制属性，Collector 再兜底脱敏；仅在展示层隐藏秘密，原始数据仍已流出。SQL 参数、完整 URL 查询串、异常消息和自动插桩都可能泄密。采集端不能暴露任意网络入口，否则攻击者能注入高基数数据耗尽资源。
-
-预算包括应用 CPU/内存、网络、Collector、热索引、长期存储及查询。按数据价值设置不同保留期，删除无消费的属性和重复 Span。监控采集成功率、队列使用、导出失败、拒收与丢弃，并用独立探针检查“告警还能否送达”，避免系统失明却仪表板全绿。
-
 ## 五、告警设计：把用户影响变成明确动作
 
 ### 5.1 从错误预算推导 Burn Rate
